@@ -74,9 +74,52 @@ class ContinuousScrollReaderTest {
         if (view is ViewGroup) for (i in 0 until view.childCount) yieldAll(descendants(view.getChildAt(i)))
     }
 
+    private fun attachedTextViews(): List<ContinuousSelectableTextView> =
+        if (!::composeRoot.isInitialized) emptyList()
+        else descendants(composeRoot.rootView).filterIsInstance<ContinuousSelectableTextView>()
+            .filter { it.isAttachedToWindow && it.text.isNotEmpty() }.toList()
+
     private fun visibleTextViewOrNull(): ContinuousSelectableTextView? =
-        descendants(composeRoot.rootView).filterIsInstance<ContinuousSelectableTextView>()
-            .firstOrNull { it.isAttachedToWindow && it.text.isNotEmpty() }
+        attachedTextViews().firstOrNull {
+            it.getGlobalVisibleRect(android.graphics.Rect())
+        }
+
+    // Reflow cases use distinct chapter content so a prefetched neighbour
+    // cannot accidentally supply the geometry for the target chapter.
+    private fun anchorTextViewOrNull(): ContinuousSelectableTextView? =
+        attachedTextViews().firstOrNull {
+            it.text.toString() == text && it.getGlobalVisibleRect(android.graphics.Rect())
+        }
+
+    private fun anchorTextView(): ContinuousSelectableTextView =
+        checkNotNull(anchorTextViewOrNull()) { "No visible anchor chapter text view" }
+
+    private fun readerState(character: Int? = null): String =
+        "restored=$restored request=${requests.value} index=${list.firstVisibleItemIndex} " +
+            "offset=${list.firstVisibleItemScrollOffset} items=${list.layoutInfo.visibleItemsInfo.map { Triple(it.index, it.offset, it.size) }} " +
+            "views=${attachedTextViews().map { view ->
+                val layout = view.layout
+                val rect = android.graphics.Rect()
+                val visible = view.getGlobalVisibleRect(rect)
+                val expected = character?.let { offset ->
+                    layout?.getLineTop(layout.getLineForOffset(offset.coerceIn(0, layout.text.length)))
+                }
+                "text=${view.text.take(45)} size=${view.textSize} density=${view.resources.displayMetrics.density} " +
+                    "bold=${view.paint.isFakeBoldText} layout=${layout?.lineCount}/${layout?.height} " +
+                    "requested=${view.isLayoutRequested} visible=$visible rect=$rect expected=$expected"
+            }}"
+
+    private fun awaitReaderState(description: String, character: Int? = null, condition: () -> Boolean) {
+        try {
+            compose.waitUntil(15_000) {
+                // runOnIdle also drains native View measure/layout/draw work;
+                // runOnUiThread alone does not synchronize that work.
+                compose.runOnIdle { condition() }
+            }
+        } catch (failure: androidx.compose.ui.test.ComposeTimeoutException) {
+            throw AssertionError("$description; ${compose.runOnIdle { readerState(character) }}", failure)
+        }
+    }
 
     private fun visibleTextView(): ContinuousSelectableTextView =
         checkNotNull(visibleTextViewOrNull()) { "No attached continuous text view is currently visible" }
@@ -85,13 +128,10 @@ class ContinuousScrollReaderTest {
     // interact with text must independently wait for the real AndroidView,
     // its worker-produced text, and native layout. Check View state on Main.
     private fun awaitMeasuredText() {
-        compose.waitUntil(15_000) {
-            compose.runOnUiThread {
-                restored && ::composeRoot.isInitialized &&
-                    visibleTextViewOrNull()?.let { view ->
-                        view.layout != null && !view.isLayoutRequested
-                    } == true
-            }
+        awaitReaderState("Measured text did not become ready") {
+            restored && visibleTextViewOrNull()?.let { view ->
+                view.layout != null && !view.isLayoutRequested
+            } == true
         }
     }
 
@@ -103,28 +143,24 @@ class ContinuousScrollReaderTest {
         compose.runOnIdle {
             assertTrue(requests.tryEmit(ContinuousScrollRequest(0, characterOffset = targetOffset)))
         }
-        compose.waitUntil(15_000) {
-            compose.runOnUiThread {
-                requests.value == null && list.firstVisibleItemIndex == 0 &&
-                    visibleTextViewOrNull()?.layout?.let { layout ->
-                        val expected = layout.getLineTop(layout.getLineForOffset(targetOffset))
-                        expected > 0 && kotlin.math.abs(expected - list.firstVisibleItemScrollOffset) <= 2
-                    } == true
-            }
+        awaitReaderState("Navigation did not reach the target character", targetOffset) {
+            requests.value == null && list.firstVisibleItemIndex == 0 &&
+                anchorTextViewOrNull()?.layout?.let { layout ->
+                    val expected = layout.getLineTop(layout.getLineForOffset(targetOffset))
+                    expected > 0 && kotlin.math.abs(expected - list.firstVisibleItemScrollOffset) <= 2
+                } == true
         }
     }
 
     private fun awaitReflow(character: Int, fontSize: Float) {
-        compose.waitUntil(15_000) {
-            compose.runOnUiThread {
-                list.firstVisibleItemIndex == 0 && visibleTextViewOrNull()?.let { view ->
-                    val layout = view.layout
-                    layout != null && !view.isLayoutRequested &&
-                        kotlin.math.abs(view.textSize - fontSize * view.resources.displayMetrics.density) <= 0.01f &&
-                        kotlin.math.abs(layout.getLineTop(layout.getLineForOffset(character)) -
-                            list.firstVisibleItemScrollOffset) <= 2
-                } == true
-            }
+        awaitReaderState("Reflow did not preserve character at font $fontSize", character) {
+            list.firstVisibleItemIndex == 0 && anchorTextViewOrNull()?.let { view ->
+                val layout = view.layout
+                layout != null && !view.isLayoutRequested &&
+                    kotlin.math.abs(view.textSize - fontSize * view.resources.displayMetrics.density) <= 0.01f &&
+                    kotlin.math.abs(layout.getLineTop(layout.getLineForOffset(character)) -
+                        list.firstVisibleItemScrollOffset) <= 2
+            } == true
         }
     }
 
@@ -664,7 +700,7 @@ class ContinuousScrollReaderTest {
         establishReflowAnchor()
         var character = 0
         compose.runOnIdle {
-            val layout = visibleTextView().layout
+            val layout = anchorTextView().layout
             character = layout.getLineStart(layout.getLineForVertical(list.firstVisibleItemScrollOffset))
             assertTrue("start away from the chapter beginning", character > 0)
             font.value = 26f
@@ -672,7 +708,7 @@ class ContinuousScrollReaderTest {
         // Wait for the new font AND the anchored viewport, not stale geometry.
         awaitReflow(character, 26f)
         compose.runOnIdle {
-            val layout = visibleTextView().layout
+            val layout = anchorTextView().layout
             val expected = layout.getLineTop(layout.getLineForOffset(character))
             assertTrue("expected=$expected actual=${list.firstVisibleItemScrollOffset}",
                 kotlin.math.abs(expected - list.firstVisibleItemScrollOffset) <= 2)
@@ -696,14 +732,12 @@ class ContinuousScrollReaderTest {
             weight.value = 700f
         }
 
-        compose.waitUntil(15_000) {
-            compose.runOnUiThread {
-                visibleTextViewOrNull()?.let { view ->
-                    view.layout != null && !view.isLayoutRequested &&
-                        kotlin.math.abs(view.textSize - 24f * view.resources.displayMetrics.density) <= 0.01f &&
-                        view.paint.isFakeBoldText
-                } == true
-            }
+        awaitReaderState("Visible text did not reach 24dp and bold") {
+            visibleTextViewOrNull()?.let { view ->
+                view.layout != null && !view.isLayoutRequested &&
+                    kotlin.math.abs(view.textSize - 24f * view.resources.displayMetrics.density) <= 0.01f &&
+                    view.paint.isFakeBoldText
+            } == true
         }
         compose.runOnIdle {
             val views = descendants(composeRoot.rootView)
@@ -976,12 +1010,13 @@ class ContinuousScrollReaderTest {
 
     @Test fun majorFontShrinkRecomposesAndRestoresTheOriginalChapterAnchor() {
         currentChapter = 0
+        loadChapter = { index, _ -> if (index == 0) text else "Chapter $index\n$text" }
         val font = mutableStateOf(36f)
         show(fontSize = font, mirrorProgress = true)
         establishReflowAnchor()
         var character = 0
         compose.runOnIdle {
-            val layout = visibleTextView().layout
+            val layout = anchorTextView().layout
             character = layout.getLineStart(layout.getLineForVertical(list.firstVisibleItemScrollOffset))
             assertTrue("start away from the chapter beginning", character > 0)
             font.value = 12f
@@ -989,7 +1024,7 @@ class ContinuousScrollReaderTest {
         awaitReflow(character, 12f)
         compose.runOnIdle {
             assertEquals("still in the anchored chapter", 0, list.firstVisibleItemIndex)
-            val layout = visibleTextView().layout
+            val layout = anchorTextView().layout
             val expected = layout.getLineTop(layout.getLineForOffset(character))
             assertTrue("expected=$expected actual=${list.firstVisibleItemScrollOffset}",
                 kotlin.math.abs(expected - list.firstVisibleItemScrollOffset) <= 2)
