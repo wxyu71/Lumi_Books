@@ -54,6 +54,12 @@ UI Automator 和 Compose Test 已足以覆盖当前流程。Maestro/Appium 仅�
 
 API 26/33/36 手机与 API 36 平板的扩展 emulator、完整历史 Robolectric 和可选 Macrobenchmark 位于定期/手动 workflow。仪器测试源码在 JVM 阶段提前编译，设备任务在启动 AVD 前准备 APK；每个设备独立上传 JUnit、截图与日志，并展示标准 JUnit 摘要。完整测试模式仍使用 AndroidJUnitRunner 发现，不通过脚本解析结果替代 Gradle。
 
+### Room 与 Compose 异步同步
+
+真实 Room 事务提交、后台查询 Flow 发射、Compose 重组和弹窗关闭是不同的完成条件。UI 测试在保留数据库断言的同时，使用有界 `waitUntil` 等待用户可见、可点击的目录行或删除后的行消失；不能把编辑框中相同的文字当成目录行，也不能用固定 sleep、重跑或取消断言代替同步。
+
+参考 [Compose 官方同步指南](https://developer.android.com/develop/ui/compose/testing/synchronization) 的外部异步工作等待方式，以及 [Now in Android Build workflow](https://github.com/android/nowinandroid/blob/2982e63cb691ad49cd009aab43dc206fee6699c2/.github/workflows/Build.yaml) 的 Gradle 原生测试任务和 JUnit XML 归档。保留本项目现有 JVM/设备测试分层与失败门禁。
+
 ### 阅读器日夜模式回归
 
 同一主题套装与阅读布局的排版共享，配色分别保存。JVM 测试检查真实模型和 DataStore 的反复编辑、重载、旧配置迁移及布局隔离；API 33/35 smoke 使用真实设置面板的 Compose 语义动作切换日夜模式、修改字号，并检查滑块状态、生产阅读器状态解析与独立文字颜色。该组件集成测试不等于完整 Reader Activity、进程重启或系统跟随模式验收，后者应继续使用真实设备流程及系统配置覆盖。
