@@ -51,7 +51,6 @@ jobs:
         uses: ./.github/actions/setup-android-toolchain
         with:
           java-version: '21'
-          cache-read-only: 'true'
 
       # Compile/package before booting the emulator: compiler failures must not
       # consume device runtime or masquerade as Android rendering failures.
@@ -133,7 +132,6 @@ jobs:
         uses: ./.github/actions/setup-android-toolchain
         with:
           java-version: '21'
-          cache-read-only: 'true'
 
       - name: Resolve all legacy Robolectric SDKs with bounded retry
         uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0

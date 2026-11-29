@@ -84,12 +84,10 @@ jobs:
           persist-credentials: false
 
       - name: Set up Android Gradle toolchain (JDK 21)
+        id: toolchain
         uses: ./.github/actions/setup-android-toolchain
         with:
           java-version: '21'
-          # Seed the shared dependency cache before Lint and packaging start.
-          # Only trusted main runs may write; all PRs remain read-only.
-          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
       # Resolve external dependencies with bounded retry, following the same pattern
       # used by AnkiDroid: network/bootstrap failures may retry, compilation and tests do not.
@@ -113,6 +111,18 @@ jobs:
           ./gradlew --no-daemon --console=plain --stacktrace --max-workers=2 \
             :app:compileDebugKotlin :app:compileDebugUnitTestKotlin :app:compileDebugAndroidTestKotlin \
             2>&1 | tee test-logs/compile/gradle.log
+
+      # Cache only after dependency preparation and compilation succeed.
+      # Same-repo PR entries are isolated to refs/pull/N/merge by GitHub;
+      # forks never write and main cannot restore a PR's cache.
+      - name: Save prepared Gradle cache
+        if: ${{ steps.toolchain.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ env.GRADLE_USER_HOME }}/caches
+            ${{ env.GRADLE_USER_HOME }}/wrapper
+          key: ${{ steps.toolchain.outputs.cache-key }}
 
       - name: Smoke-test Robolectric API 33 runtime
         shell: bash
@@ -173,7 +183,6 @@ jobs:
         uses: ./.github/actions/setup-android-toolchain
         with:
           java-version: '21'
-          cache-read-only: 'true'
 
       - name: Full Android Lint — zero errors required
         shell: bash
@@ -210,7 +219,6 @@ jobs:
         uses: ./.github/actions/setup-android-toolchain
         with:
           java-version: '21'
-          cache-read-only: 'true'
 
 # P3 starts only after compile, Robolectric/JVM and Android Lint have passed.
       - name: Assemble debug-signed community APK after JVM passes
@@ -307,7 +315,6 @@ jobs:
         uses: ./.github/actions/setup-android-toolchain
         with:
           java-version: '21'
-          cache-read-only: 'true'
       - name: Assemble diagnostic independently
         shell: bash
         run: |
@@ -341,7 +348,6 @@ jobs:
         uses: ./.github/actions/setup-android-toolchain
         with:
           java-version: '21'
-          cache-read-only: 'true'
 
       - name: Assemble unsigned release independently
         shell: bash
@@ -433,7 +439,6 @@ jobs:
         uses: ./.github/actions/setup-android-toolchain
         with:
           java-version: '21'
-          cache-read-only: 'true'
 
       # Compile/package before booting the emulator: compiler failures must not
       # consume device runtime or masquerade as Android rendering failures.

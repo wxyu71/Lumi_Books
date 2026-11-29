@@ -1,23 +1,21 @@
 pluginManagement {
     repositories {
-        // Resolve the pinned Hilt plugin and its parent POM from the existing
-        // Google Cloud-hosted Central mirror before the rate-limited CDN.
+        google {
+            content {
+                includeGroupByRegex("com[.]android.*")
+                includeGroupByRegex("com[.]google.*")
+                includeGroupByRegex("androidx.*")
+            }
+        }
+        // Resolve the complete Central graph (including parent POMs and BOMs)
+        // through Google's existing Maven Central mirror, not one group at a time.
+        // The Foojay plugin is distributed by the Gradle Plugin Portal.
         maven(url = "https://maven-central.storage-download.googleapis.com/maven2") {
-            content {
-                includeGroup("com.google.dagger")
-                includeGroup("com.google.dagger.hilt.android")
-                includeModule("org.sonatype.oss", "oss-parent")
-            }
+            content { excludeGroupByRegex("org[.]gradle[.]toolchains([.].*)?") }
         }
-        // Keep the official Central alternative restricted to Dagger.
-        maven(url = "https://repo1.maven.org/maven2") {
-            content {
-                includeGroup("com.google.dagger")
-                includeGroup("com.google.dagger.hilt.android")
-            }
+        mavenCentral {
+            content { excludeGroupByRegex("org[.]gradle[.]toolchains([.].*)?") }
         }
-        mavenCentral()
-        google()
         gradlePluginPortal()
     }
     // Bypass intermittent Hilt plugin-marker lookup by resolving its
@@ -37,23 +35,15 @@ plugins {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        google()
-        // Resolve the Hilt parent metadata from the same existing mirror.
-        // Keep Robolectric and JetBrains Compose mirror scopes unchanged.
-        maven(url = "https://maven-central.storage-download.googleapis.com/maven2") {
+        google {
             content {
-                includeGroup("com.google.dagger")
-                includeModule("org.sonatype.oss", "oss-parent")
-                includeGroup("org.robolectric")
-                includeGroupByRegex("org[.]jetbrains[.]compose[.].*")
+                includeGroupByRegex("com[.]android.*")
+                includeGroupByRegex("com[.]google.*")
+                includeGroupByRegex("androidx.*")
             }
         }
-        maven(url = "https://repo1.maven.org/maven2") {
-            content {
-                includeGroup("com.google.dagger")
-                includeGroupByRegex("org[.]jetbrains[.]compose[.].*")
-            }
-        }
+        // Same complete Central mirror for application and test dependencies.
+        maven(url = "https://maven-central.storage-download.googleapis.com/maven2")
         mavenCentral()
     }
 }
