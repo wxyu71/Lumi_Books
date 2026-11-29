@@ -1,16 +1,16 @@
 pluginManagement {
     repositories {
-        // Official Maven Central alternative endpoint. The canonical CDN
-        // reported HTTP GET "Resource missing" for the released Hilt 2.58 POM
-        // on multiple CI runs; keep the alternate scope limited to Dagger.
-        maven(url = "https://repo1.maven.org/maven2") {
+        // Resolve the pinned Hilt plugin and its parent POM from the existing
+        // Google Cloud-hosted Central mirror before the rate-limited CDN.
+        maven(url = "https://maven-central.storage-download.googleapis.com/maven2") {
             content {
                 includeGroup("com.google.dagger")
                 includeGroup("com.google.dagger.hilt.android")
+                includeModule("org.sonatype.oss", "oss-parent")
             }
         }
-        // Independent Google Cloud-hosted mirror, restricted to Hilt only.
-        maven(url = "https://maven-central.storage-download.googleapis.com/maven2") {
+        // Keep the official Central alternative restricted to Dagger.
+        maven(url = "https://repo1.maven.org/maven2") {
             content {
                 includeGroup("com.google.dagger")
                 includeGroup("com.google.dagger.hilt.android")
@@ -38,23 +38,19 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
-        // App Hilt/Compiler coordinates must use the same fallback as the
-        // plugin. Keep this alternative limited to the Dagger group.
-        maven(url = "https://repo1.maven.org/maven2") {
-            content {
-                includeGroup("com.google.dagger")
-                // Use the GCS Maven Central mirror for large Robolectric JARs.
-                // Avoid the repo1 endpoint for large Robolectric downloads; it can also be throttled.
-                // Haze's transitive JetBrains Compose 1.7.1 dependencies may
-                // resolve differently across GitHub-hosted emulator runners.
-                includeGroupByRegex("org[.]jetbrains[.]compose[.].*")
-            }
-        }
-        // Fallback for Hilt runtime and annotation processor dependencies.
+        // Resolve the Hilt parent metadata from the same existing mirror.
+        // Keep Robolectric and JetBrains Compose mirror scopes unchanged.
         maven(url = "https://maven-central.storage-download.googleapis.com/maven2") {
             content {
                 includeGroup("com.google.dagger")
+                includeModule("org.sonatype.oss", "oss-parent")
                 includeGroup("org.robolectric")
+                includeGroupByRegex("org[.]jetbrains[.]compose[.].*")
+            }
+        }
+        maven(url = "https://repo1.maven.org/maven2") {
+            content {
+                includeGroup("com.google.dagger")
                 includeGroupByRegex("org[.]jetbrains[.]compose[.].*")
             }
         }

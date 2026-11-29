@@ -83,7 +83,7 @@ API 26/33/36 手机与 API 36 平板的扩展 emulator、完整历史 Robolectri
 1. 绑定当前 head SHA，先看最早失败 job。
 2. 静态分析失败就修 workflow/docs，不启动 Android 重任务。
 3. 编译失败先修编译；Robolectric/JUnit 失败读取真实测试名、stack trace 和原生 XML/HTML 报告。
-4. 网络/CDN 失败与业务断言分开处理。Gradle Wrapper 使用 60 秒网络超时；每个 Runner 的插件准备及 Robolectric SDK 预取分别最多尝试 3 次、间隔 60 秒。插件准备使用 `--info` 记录依赖仓库解析信息，不以先前 Runner 的成功代替本 Runner 的解析结果。固定依赖版本、仓库范围与缓存写权限保持不变。
+4. 网络/CDN 失败与业务断言分开处理。Gradle Wrapper 使用 60 秒网络超时；每个 Runner 的插件准备及 Robolectric SDK 预取分别最多尝试 3 次、间隔 60 秒。插件准备使用 `--info` 记录依赖仓库解析信息，不以先前 Runner 的成功代替本 Runner 的解析结果。固定依赖版本；Hilt 与其父 POM 使用现有 Google Cloud Central 镜像优先解析。可信 main 的 JVM Job 在 Lint 前写入共享 Gradle 缓存，其他 Job 与所有 PR 只读。缓存命中不是门禁成功的替代条件。
 5. Kotlin 编译、Robolectric smoke、JUnit 断言、Lint 和 instrumentation 不使用自动重试；这些失败必须按真实根因修复。
 
 发布权限和签名边界见 [发布指南](release.md)。

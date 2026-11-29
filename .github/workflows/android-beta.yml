@@ -87,9 +87,9 @@ jobs:
         uses: ./.github/actions/setup-android-toolchain
         with:
           java-version: '21'
-          # Only trusted same-repo PRs or main builds write a Gradle cache.
-          # Fork PRs read only; GitHub scopes each PR cache to refs/pull/N/merge.
-          cache-read-only: 'true'
+          # Seed the shared dependency cache before Lint and packaging start.
+          # Only trusted main runs may write; all PRs remain read-only.
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
       # Resolve external dependencies with bounded retry, following the same pattern
       # used by AnkiDroid: network/bootstrap failures may retry, compilation and tests do not.
@@ -210,7 +210,7 @@ jobs:
         uses: ./.github/actions/setup-android-toolchain
         with:
           java-version: '21'
-          cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}
+          cache-read-only: 'true'
 
 # P3 starts only after compile, Robolectric/JVM and Android Lint have passed.
       - name: Assemble debug-signed community APK after JVM passes

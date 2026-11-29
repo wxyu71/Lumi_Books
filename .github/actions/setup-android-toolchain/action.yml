@@ -5,7 +5,7 @@ inputs:
     description: Gradle runtime JDK (17 for app; 21 for Robolectric)
     required: true
   cache-read-only:
-    description: Only the default-branch APK job may write the shared cache
+    description: Only the default-branch JVM job may write the shared cache
     required: true
     default: 'true'
 runs:
