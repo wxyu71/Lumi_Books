@@ -460,7 +460,9 @@ jobs:
         with:
           api-level: ${{ matrix.api }}
           arch: x86_64
-          target: google_apis
+          # OSS smoke tests need Android framework APIs, not Google Play services.
+          # AOSP excludes the Pixel Launcher that can steal input with an ANR dialog.
+          target: default
           profile: pixel_6
           disable-animations: true
           emulator-boot-timeout: 600
