@@ -1,5 +1,6 @@
 package com.huangder.lumibooks.ui.bookshelf
 
+import android.app.Activity
 import android.content.ContentValues
 import android.content.Intent
 import android.os.Build
@@ -9,14 +10,21 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.espresso.Espresso
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Until
+import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
+import androidx.test.runner.lifecycle.Stage
+import java.util.regex.Pattern
 import com.huangder.lumibooks.R
 import com.huangder.lumibooks.data.local.DataStoreManager
 import com.huangder.lumibooks.data.local.entity.BookEntity
 import com.huangder.lumibooks.domain.model.AppFontSize
 import com.huangder.lumibooks.domain.model.TagTypes
 import com.huangder.lumibooks.ui.components.TagPickerEntryPoint
+import com.huangder.lumibooks.ui.settings.DetailActivity
 import com.huangder.lumibooks.util.LocaleHelper
 import com.huangder.lumibooks.widget.WidgetDataEntryPoint
 import dagger.hilt.android.EntryPointAccessors
@@ -70,9 +78,9 @@ class BookshelfTagJourneyInstrumentedTest {
         }
     }
 
-    private fun captureHierarchy() {
+    private fun captureHierarchy(name: String = "tag-journey-failure.xml") {
         if (Build.VERSION.SDK_INT < 29) return
-        val file = File(context.cacheDir, "tag-journey-failure.xml")
+        val file = File(context.cacheDir, name)
         try {
             device.dumpWindowHierarchy(file)
             val values = ContentValues().apply {
@@ -88,6 +96,65 @@ class BookshelfTagJourneyInstrumentedTest {
         } finally {
             file.delete()
         }
+    }
+
+    // AOSP Quickstep and Google Pixel Launcher can leave a system ANR dialog
+    // above a resumed app. Compose semantic actions do not prove window focus.
+    // Handle only these observed external dialogs, never an arbitrary ANR.
+    private enum class JourneyPage(
+        val activity: Class<out Activity>,
+        val detailCategory: String? = null
+    ) {
+        CATEGORIES(BookshelfCategoriesActivity::class.java),
+        MANAGER(DetailActivity::class.java, "book_tags"),
+        BOOKS(BookshelfCategoryBooksActivity::class.java)
+    }
+
+    private fun awaitAppInputFocus(checkpoint: String, page: JourneyPage) {
+        val launcherAnr = By.res("android", "alertTitle").text(
+            Pattern.compile("^(Quickstep|Pixel Launcher) isn't responding$")
+        )
+        var recovered = false
+        compose.waitUntil(timeoutMillis = 20_000) {
+            val dialog = device.findObject(launcherAnr)
+            if (dialog != null) {
+                check(!recovered) { "Launcher ANR recurred at $checkpoint" }
+                val title = dialog.text
+                android.util.Log.w("LumiDeviceCI", "External launcher ANR at $checkpoint: $title")
+                capture("tag-journey-launcher-anr-$checkpoint.png")
+                captureHierarchy("tag-journey-launcher-anr-$checkpoint.xml")
+                // Recheck the exact title before using the system ANR action.
+                check(device.hasObject(launcherAnr)) { "Launcher ANR changed during evidence capture" }
+                val close = device.findObjects(By.res("android", "aerr_close"))
+                check(close.size == 1) { "Expected one external launcher Close app action, found ${close.size}" }
+                close.single().click()
+                check(device.wait(Until.gone(launcherAnr), 5_000L) == true) {
+                    "External launcher ANR did not close at $checkpoint"
+                }
+                recovered = true
+            }
+            var focused = false
+            instrumentation.runOnMainSync {
+                focused = ActivityLifecycleMonitorRegistry.getInstance()
+                    .getActivitiesInStage(Stage.RESUMED)
+                    .any {
+                        page.activity.isInstance(it) && it.packageName == context.packageName &&
+                            it.hasWindowFocus() && !it.isFinishing &&
+                            (page.detailCategory == null ||
+                                it.intent.getStringExtra("category") == page.detailCategory)
+                    }
+            }
+            focused
+        }
+    }
+
+    private fun pressAppBack(checkpoint: String, page: JourneyPage) {
+        awaitAppInputFocus(checkpoint, page)
+        // UiDevice.pressBack waits for a particular accessibility event and
+        // returns false when it is absent, not necessarily when key injection
+        // failed. Use Espresso's in-app Back action, as AndroidX PopupTest does.
+        // Do not call the Activity dispatcher directly or retry a Back.
+        Espresso.pressBack()
     }
 
     @Test fun realLibraryTagJourneyPersistsSelection() {
@@ -125,13 +192,15 @@ class BookshelfTagJourneyInstrumentedTest {
             ).use {
                 try {
                     // Drive the real navigation using the same synchronized Compose
-                    // semantics tree that located the scroll target. UI Automator is
-                    // retained for system back and screenshot/hierarchy evidence.
+                    // semantics tree that located the scroll target. Espresso drives
+                    // in-app Back; UI Automator observes external windows and evidence.
+                    awaitAppInputFocus("categories-entry", JourneyPage.CATEGORIES)
                     val manage = label(R.string.community_manage_book_tags)
                     awaitText(label(R.string.filter_all))
                     compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasContentDescription(manage))
                     compose.onNode(hasContentDescription(manage) and hasClickAction())
                         .assertIsDisplayed().performClick()
+                    awaitAppInputFocus("manager-entry", JourneyPage.MANAGER)
                     awaitText(member)
                     compose.onNodeWithText(tag).assertIsDisplayed()
                     compose.onNodeWithText(label(R.string.tag_picker_uncategorized)).assertDoesNotExist()
@@ -139,15 +208,28 @@ class BookshelfTagJourneyInstrumentedTest {
                     compose.onNodeWithContentDescription(label(R.string.more_options)).performClick()
                     awaitText(label(R.string.community_create_group))
                     compose.onNodeWithText(label(R.string.community_create_tag)).assertIsDisplayed()
+                    awaitAppInputFocus("menu-screenshot", JourneyPage.MANAGER)
                     capture("tag-journey-menu.png")
-                    device.pressBack()
+                    pressAppBack("menu-back", JourneyPage.MANAGER)
                     compose.waitUntil(timeoutMillis = 20_000) {
                         compose.onAllNodesWithText(label(R.string.community_create_group)).fetchSemanticsNodes().isEmpty()
                     }
-                    device.pressBack()
+                    // The collapsing scaffold composes both large and small titles.
+                    // Prove the actual foreground Activity and route, not a unique
+                    // title node (nor the absence of a title in an inactive root).
+                    awaitAppInputFocus("menu-dismissed", JourneyPage.MANAGER)
+                    compose.onNodeWithText(tag).assertIsDisplayed()
+                    compose.onNodeWithText(label(R.string.community_create_tag)).assertDoesNotExist()
+                    pressAppBack("manager-back", JourneyPage.MANAGER)
+                    awaitAppInputFocus("categories-return", JourneyPage.CATEGORIES)
                     awaitText(label(R.string.bookshelf_user_tags))
-                    compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label(R.string.filter_all)))
-                    compose.onNodeWithText(label(R.string.filter_all)).performClick()
+                    val manageAction = hasContentDescription(manage) and hasClickAction()
+                    compose.onNode(hasScrollToIndexAction()).performScrollToNode(manageAction)
+                    compose.onNode(manageAction).assertIsDisplayed()
+                    val allCategory = hasText(label(R.string.filter_all)) and hasClickAction()
+                    compose.onNode(hasScrollToIndexAction()).performScrollToNode(allCategory)
+                    compose.onNode(allCategory).assertIsDisplayed().performClick()
+                    awaitAppInputFocus("books-entry", JourneyPage.BOOKS)
                     awaitText(title)
                     fun openPicker() {
                         compose.onNode(hasText(title) and hasClickAction()).performTouchInput { longClick() }
@@ -197,8 +279,10 @@ class BookshelfTagJourneyInstrumentedTest {
                             .filter { it.name == tag || it.name == member }
                     }
                     assertTrue(persisted.size == 2 && persisted.all { it.usageCount == 1 })
-                    device.pressBack()
-                    awaitText(label(R.string.filter_all))
+                    pressAppBack("books-back", JourneyPage.BOOKS)
+                    awaitAppInputFocus("books-return", JourneyPage.CATEGORIES)
+                    compose.onNode(hasScrollToIndexAction()).performScrollToNode(allCategory)
+                    compose.onNode(allCategory).assertIsDisplayed()
                 } catch (failure: Throwable) {
                     // Collect the failing window before ActivityScenario teardown.
                     // Preserve the original assertion/exception if evidence capture fails.
