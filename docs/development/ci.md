@@ -50,6 +50,8 @@ PR 阻塞矩阵使用 API 33/35。GitHub Actions Runner 是本地没有 Android 
 | 全量 instrumentation | 明确 smoke 类 | 手动 `run_full_instrumentation` |
 | Macrobenchmark | 不运行 | 手动 `run_macrobenchmarks`，数据仅供参考 |
 
+设备测试的语义点击不等同于系统输入焦点。标签旅程在入口与系统 Back 前确认真实 Activity 窗口焦点；仅对已观察到的系统 Quickstep / Pixel Launcher ANR 标题执行一次明确的 Close app 操作，先保存截图和窗口层级，并记录 logcat。其他 ANR、应用崩溃、焦点无法恢复及重复出现的弹窗仍失败；不设置全局 hide_error_dialogs，不重试 Back 或测试。保留全部导航与持久化断言。
+
 UI Automator 和 Compose Test 已足以覆盖当前流程。Maestro/Appium 仅在需要独立于 instrumentation 的发布 APK 黑盒验收时选用，不默认安装第二套 UI 测试框架。物理 GPU、厂商 ROM 等仍需要设备农场或实机补充。
 
 API 26/33/36 手机与 API 36 平板的扩展 emulator、完整历史 Robolectric 和可选 Macrobenchmark 位于定期/手动 workflow。仪器测试源码在 JVM 阶段提前编译，设备任务在启动 AVD 前准备 APK；每个设备独立上传 JUnit、截图与日志，并展示标准 JUnit 摘要。完整测试模式仍使用 AndroidJUnitRunner 发现，不通过脚本解析结果替代 Gradle。
