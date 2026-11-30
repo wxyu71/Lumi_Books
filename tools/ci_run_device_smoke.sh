@@ -58,15 +58,6 @@ if [[ "${LUMI_DEVICE_EXTENDED:-0}" == "1" ]]; then
   args+=("-Pandroid.testInstrumentationRunnerArguments.lumiExtended=true")
 fi
 
-# Only the beta workflow supplies a verified same-run pair of app/test APKs.
-# Keep AGP's native connected test execution/reporting, excluding only the
-# package producers; do not bypass instrumentation or its exit status.
-if [[ "${LUMI_PREBUILT_APK:-0}" == "1" ]]; then
-  checkpoint=app/build/oss/outputs/apk
-  (cd "$checkpoint" && test "$(cat ci-commit.txt)" = "$(git rev-parse HEAD)" && sha256sum --check ci-apk-sha256.txt)
-  args+=(-x :app:packageDebug -x :app:packageDebugAndroidTest)
-fi
-
 set +e
 timeout --signal=TERM --kill-after=30s 46m \
   ./gradlew --no-daemon --console=plain --stacktrace --max-workers=2 \
@@ -75,14 +66,6 @@ timeout --signal=TERM --kill-after=30s 46m \
     2>&1 | tee test-logs/device/gradle.log
 rc=${PIPESTATUS[0]}
 set -e
-
-# The checkpoint is immutable: fail if Gradle modified any downloaded input.
-if [[ "${LUMI_PREBUILT_APK:-0}" == "1" ]]; then
-  if ! (cd "$checkpoint" && sha256sum --check ci-apk-sha256.txt); then
-    echo "::error::Instrumentation APK checkpoint changed during test execution" >&2
-    rc=1
-  fi
-fi
 
 # Preserve emulator evidence even when instrumentation fails.
 adb logcat -d -b crash -v threadtime > test-logs/device/crash.txt 2>&1 || true

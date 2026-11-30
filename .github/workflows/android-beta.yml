@@ -229,6 +229,8 @@ jobs:
           java-version: '21'
 
 # P3 starts only after compile, Robolectric/JVM and Android Lint have passed.
+      # Also warm cacheable instrumentation compilation outputs for the device matrix.
+      # Each device job must still let AGP execute its own complete task graph.
       - name: Assemble debug-signed community APK after JVM passes
         id: build_apk
         shell: bash
@@ -245,28 +247,6 @@ jobs:
           dependency-hit: ${{ steps.toolchain.outputs.cache-hit }}
           dependency-key: ${{ steps.toolchain.outputs.cache-key }}
           output-key: ${{ steps.toolchain.outputs.output-cache-key }}
-
-      - name: Verify and checkpoint instrumentation APK inputs
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd app/build/oss/outputs/apk
-          test -n "$(find debug -name '*.apk' -print -quit)"
-          test -n "$(find androidTest/debug -name '*.apk' -print -quit)"
-          test -s debug/output-metadata.json
-          test -s androidTest/debug/output-metadata.json
-          git rev-parse HEAD > ci-commit.txt
-          find debug androidTest/debug -type f -print0 | sort -z | xargs -0 sha256sum > ci-apk-sha256.txt
-          sha256sum --check ci-apk-sha256.txt
-      - name: Upload immutable instrumentation APK checkpoint
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: lumi-instrumentation-apks-${{ github.sha }}
-          path: app/build/oss/outputs/apk/
-          if-no-files-found: error
-          compression-level: 0
-          overwrite: true
-          retention-days: 7
 
       - name: Verify APK metadata and create SHA-256 checksums
         id: apk_metadata
@@ -496,21 +476,25 @@ jobs:
         uses: ./.github/actions/setup-android-toolchain
         with:
           java-version: '21'
+          output-cache-seed: apk
 
-      # The upstream APK job built both signed debug APK sets together.
-      # Keep the original connected test runner and native JUnit outputs.
-      - name: Download exact same-run instrumentation APKs
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: lumi-instrumentation-apks-${{ github.sha }}
-          path: app/build/oss/outputs/apk/
-      - name: Verify instrumentation checkpoint before emulator boot
+      # Compile/package before booting the emulator: compiler failures must not
+      # consume device runtime or masquerade as Android rendering failures.
+      - name: Prepare instrumentation APK before emulator boot
         shell: bash
         run: |
           set -euo pipefail
-          cd app/build/oss/outputs/apk
-          test "$(cat ci-commit.txt)" = "$(git rev-parse HEAD)"
-          sha256sum --check ci-apk-sha256.txt
+          mkdir -p test-logs/device
+          ./gradlew --no-daemon --console=plain --stacktrace --max-workers=2 \
+            :app:assembleDebug :app:assembleDebugAndroidTest 2>&1 | tee test-logs/device/prepare-apk.log
+
+      - name: Checkpoint Gradle dependencies and successful task outputs
+        if: ${{ always() && !cancelled() && steps.toolchain.outcome == 'success' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
+        uses: ./.github/actions/save-android-cache
+        with:
+          dependency-hit: ${{ steps.toolchain.outputs.cache-hit }}
+          dependency-key: ${{ steps.toolchain.outputs.cache-key }}
+          output-key: ${{ steps.toolchain.outputs.output-cache-key }}
 
       - name: Enable KVM
         shell: bash
@@ -523,8 +507,6 @@ jobs:
 
       - name: Run blocking integration/UI/screenshot tests
         id: device_tests
-        env:
-          LUMI_PREBUILT_APK: '1'
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: ${{ matrix.api }}
@@ -537,14 +519,6 @@ jobs:
           emulator-boot-timeout: 600
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: bash tools/ci_run_device_smoke.sh
-
-      - name: Checkpoint Gradle dependencies and successful task outputs
-        if: ${{ always() && !cancelled() && steps.toolchain.outcome == 'success' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
-        uses: ./.github/actions/save-android-cache
-        with:
-          dependency-hit: ${{ steps.toolchain.outputs.cache-hit }}
-          dependency-key: ${{ steps.toolchain.outputs.cache-key }}
-          output-key: ${{ steps.toolchain.outputs.output-cache-key }}
 
       - name: Publish native instrumentation JUnit results
         if: ${{ always() && !cancelled() && steps.device_tests.outcome != 'skipped' }}
