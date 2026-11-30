@@ -50,7 +50,7 @@ PR 阻塞矩阵使用 API 33/35。GitHub Actions Runner 是本地没有 Android 
 | 全量 instrumentation | 明确 smoke 类 | 手动 `run_full_instrumentation` |
 | Macrobenchmark | 不运行 | 手动 `run_macrobenchmarks`，数据仅供参考 |
 
-设备测试的语义点击不等同于系统输入焦点。标签旅程在入口与系统 Back 前确认真实 Activity 窗口焦点；仅对已观察到的系统 Quickstep / Pixel Launcher ANR 标题执行一次明确的 Close app 操作，先保存截图和窗口层级，并记录 logcat。其他 ANR、应用崩溃、焦点无法恢复及重复出现的弹窗仍失败；不设置全局 hide_error_dialogs，不重试 Back 或测试。保留全部导航与持久化断言。UI Automator 的 `pressBack()` 返回值依赖 Accessibility 事件，不能作为按键注入成功的独立断言；参考 [AndroidX PopupTest](https://android.googlesource.com/platform/frameworks/support.git/+/011c1887cc8af30b8974a321c44ec2ac3be44afa/compose/ui/ui/src/androidDeviceTest/kotlin/androidx/compose/ui/window/PopupTest.kt) 使用 `Espresso.pressBack()`，并验证关闭菜单后仍停留在管理页、再次 Back 才返回分类页。不直接调用 Activity 的 Back dispatcher。
+设备测试的语义点击不等同于系统输入焦点。标签旅程在入口与系统 Back 前确认真实 Activity 窗口焦点；仅对已观察到的系统 Quickstep / Pixel Launcher ANR 标题执行一次明确的 Close app 操作，先保存截图和窗口层级，并记录 logcat。其他 ANR、应用崩溃、焦点无法恢复及重复出现的弹窗仍失败；不设置全局 hide_error_dialogs，不重试 Back 或测试。保留全部导航与持久化断言。UI Automator 的 `pressBack()` 返回值依赖 Accessibility 事件，不能作为按键注入成功的独立断言；参考 [AndroidX PopupTest](https://android.googlesource.com/platform/frameworks/support.git/+/011c1887cc8af30b8974a321c44ec2ac3be44afa/compose/ui/ui/src/androidDeviceTest/kotlin/androidx/compose/ui/window/PopupTest.kt) 使用 `Espresso.pressBack()`，并验证关闭菜单后仍停留在管理页、再次 Back 才返回分类页。折叠 Scaffold 同时组合大、小标题，不以标题节点的唯一性或消失作为页面身份；通过 RESUMED 且拥有窗口焦点的实际 Activity 类型（管理页还核对 `book_tags` 路由）及真实可见内容联合确认导航。不直接调用 Activity 的 Back dispatcher。
 
 UI Automator 和 Compose Test 已足以覆盖当前流程。Maestro/Appium 仅在需要独立于 instrumentation 的发布 APK 黑盒验收时选用，不默认安装第二套 UI 测试框架。物理 GPU、厂商 ROM 等仍需要设备农场或实机补充。
 
