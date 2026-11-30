@@ -48,6 +48,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Android Gradle toolchain (JDK 21)
+        id: toolchain
         uses: ./.github/actions/setup-android-toolchain
         with:
           java-version: '21'
@@ -86,6 +87,14 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           # The emulator action executes commands via /usr/bin/sh, not Bash.
           script: bash tools/ci_run_extended_device.sh
+
+      - name: Checkpoint Gradle dependencies and successful task outputs
+        if: ${{ always() && !cancelled() && steps.toolchain.outcome == 'success' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
+        uses: ./.github/actions/save-android-cache
+        with:
+          dependency-hit: ${{ steps.toolchain.outputs.cache-hit }}
+          dependency-key: ${{ steps.toolchain.outputs.cache-key }}
+          output-key: ${{ steps.toolchain.outputs.output-cache-key }}
 
       - name: Publish native instrumentation JUnit results
         if: ${{ always() && !cancelled() && steps.device_tests.outcome != 'skipped' }}
@@ -129,6 +138,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Android Gradle toolchain (JDK 21)
+        id: toolchain
         uses: ./.github/actions/setup-android-toolchain
         with:
           java-version: '21'
@@ -158,6 +168,14 @@ jobs:
           mkdir -p test-logs/legacy-jvm
           ./gradlew --no-daemon --console=plain --stacktrace --max-workers=2 \
             :app:testDebugUnitTest 2>&1 | tee test-logs/legacy-jvm/gradle.log
+
+      - name: Checkpoint Gradle dependencies and successful task outputs
+        if: ${{ always() && !cancelled() && steps.toolchain.outcome == 'success' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
+        uses: ./.github/actions/save-android-cache
+        with:
+          dependency-hit: ${{ steps.toolchain.outputs.cache-hit }}
+          dependency-key: ${{ steps.toolchain.outputs.cache-key }}
+          output-key: ${{ steps.toolchain.outputs.output-cache-key }}
 
       - name: Publish legacy JUnit results
         if: ${{ always() && !cancelled() && steps.legacy_jvm_test.outcome != 'skipped' }}

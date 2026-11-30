@@ -23,6 +23,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Prepare Android toolchain
+        id: toolchain
         uses: ./.github/actions/setup-android-toolchain
         with:
           java-version: '21'
@@ -33,6 +34,14 @@ jobs:
           chmod +x ./gradlew
           timeout --signal=TERM --kill-after=30s 52m \
             ./gradlew --no-daemon --console=plain --stacktrace :app:lintRelease :app:lintDiagnostic
+      - name: Checkpoint Gradle dependencies and successful task outputs
+        if: ${{ always() && !cancelled() && steps.toolchain.outcome == 'success' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
+        uses: ./.github/actions/save-android-cache
+        with:
+          dependency-hit: ${{ steps.toolchain.outputs.cache-hit }}
+          dependency-key: ${{ steps.toolchain.outputs.cache-key }}
+          output-key: ${{ steps.toolchain.outputs.output-cache-key }}
+
       - name: Upload Lint HTML, XML and text reports
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
