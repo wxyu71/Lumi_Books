@@ -98,6 +98,26 @@ class CommunityTagManagementScreenTest {
         compose.onNodeWithContentDescription(label(R.string.more_options)).performClick()
     }
 
+    // Room's query executor and invalidation Flow are outside the Compose test
+    // clock. A committed row is not evidence that the catalog is rendered yet.
+    private fun catalogRow(name: String): SemanticsMatcher =
+        hasText(name) and hasClickAction() and !hasSetTextAction()
+
+    private fun awaitCatalogRow(name: String) {
+        val matcher = catalogRow(name)
+        compose.waitUntil(timeoutMillis = 10_000) {
+            compose.onAllNodes(matcher).fetchSemanticsNodes().size == 1 &&
+                compose.onNode(matcher).isDisplayed()
+        }
+        compose.onNode(matcher).assertIsDisplayed()
+    }
+
+    private fun awaitEditorClosed() {
+        compose.waitUntil(timeoutMillis = 10_000) {
+            compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isEmpty()
+        }
+    }
+
     private fun createTag(name: String) {
         openPageActions()
         compose.onNodeWithText(label(R.string.community_create_tag)).performClick()
@@ -131,7 +151,8 @@ class CommunityTagManagementScreenTest {
     @Test fun creatingTagThroughPagePersistsToRoomAndRefreshesContent() {
         show()
         createTag("Fiction")
-        compose.onNodeWithText("Fiction").assertIsDisplayed()
+        awaitEditorClosed()
+        awaitCatalogRow("Fiction")
         compose.onNodeWithText(label(R.string.community_no_tags)).assertDoesNotExist()
 
         val saved = runBlocking { db.tagDao().getAllTagsSnapshot() }
@@ -144,10 +165,7 @@ class CommunityTagManagementScreenTest {
             assertTrue(repository.createTag(TagTypes.BOOK, "Existing").success)
         }
         show()
-        compose.waitUntil(timeoutMillis = 10_000) {
-            compose.onAllNodesWithText("Existing").fetchSemanticsNodes().isNotEmpty()
-        }
-        compose.onNodeWithText("Existing").assertIsDisplayed()
+        awaitCatalogRow("Existing")
         compose.onNodeWithText(label(R.string.tag_picker_uncategorized)).assertDoesNotExist()
         openPageActions()
         compose.onNodeWithText(label(R.string.community_create_tag)).assertIsDisplayed()
@@ -162,17 +180,18 @@ class CommunityTagManagementScreenTest {
             db.tagGroupDao().getAllGroups().single { !it.isDeleted }
         }
         show()
-        compose.waitUntil(timeoutMillis = 10_000) {
-            compose.onAllNodesWithText("History").fetchSemanticsNodes().isNotEmpty()
-        }
-        compose.onNodeWithText("History").performClick()
+        awaitCatalogRow("History")
+        compose.onNode(catalogRow("History")).performClick()
         compose.onNodeWithText(label(R.string.community_move_tag)).performClick()
         compose.onAllNodesWithText("Shelf").onLast().performClick()
 
         compose.waitUntil(timeoutMillis = 10_000) {
             runBlocking { db.tagDao().getAllTagsSnapshot().single().groupId == group.id }
         }
-        compose.onNodeWithText("History").assertIsDisplayed()
+        compose.waitUntil(timeoutMillis = 10_000) {
+            compose.onAllNodesWithText(label(R.string.community_move_hint)).fetchSemanticsNodes().isEmpty()
+        }
+        awaitCatalogRow("History")
         compose.onNodeWithText(label(R.string.community_no_tags)).assertDoesNotExist()
     }
 
@@ -182,9 +201,7 @@ class CommunityTagManagementScreenTest {
             assertTrue(repository.createTag(TagTypes.BOOK, "Remove").success)
         }
         show()
-        compose.waitUntil(timeoutMillis = 10_000) {
-            compose.onAllNodesWithText("Remove").fetchSemanticsNodes().isNotEmpty()
-        }
+        awaitCatalogRow("Remove")
         openPageActions()
         compose.onNodeWithText(label(R.string.community_select_tags)).performClick()
         compose.onNodeWithText("Remove").performClick()
@@ -194,7 +211,12 @@ class CommunityTagManagementScreenTest {
         compose.waitUntil(timeoutMillis = 10_000) {
             runBlocking { db.tagDao().getAllTagsSnapshot().map { it.name } == listOf("Keep") }
         }
-        compose.onNodeWithText("Keep").assertIsDisplayed()
+        compose.waitUntil(timeoutMillis = 10_000) {
+            compose.onAllNodes(catalogRow("Remove")).fetchSemanticsNodes().isEmpty() &&
+                compose.onAllNodesWithContentDescription(label(R.string.community_delete_selected))
+                    .fetchSemanticsNodes().isEmpty()
+        }
+        awaitCatalogRow("Keep")
         compose.onNodeWithText("Remove").assertDoesNotExist()
     }
 }

@@ -1,23 +1,21 @@
 pluginManagement {
     repositories {
-        // Official Maven Central alternative endpoint. The canonical CDN
-        // reported HTTP GET "Resource missing" for the released Hilt 2.58 POM
-        // on multiple CI runs; keep the alternate scope limited to Dagger.
-        maven(url = "https://repo1.maven.org/maven2") {
+        google {
             content {
-                includeGroup("com.google.dagger")
-                includeGroup("com.google.dagger.hilt.android")
+                includeGroupByRegex("com[.]android.*")
+                includeGroupByRegex("com[.]google.*")
+                includeGroupByRegex("androidx.*")
             }
         }
-        // Independent Google Cloud-hosted mirror, restricted to Hilt only.
+        // Resolve the complete Central graph (including parent POMs and BOMs)
+        // through Google's existing Maven Central mirror, not one group at a time.
+        // The Foojay plugin is distributed by the Gradle Plugin Portal.
         maven(url = "https://maven-central.storage-download.googleapis.com/maven2") {
-            content {
-                includeGroup("com.google.dagger")
-                includeGroup("com.google.dagger.hilt.android")
-            }
+            content { excludeGroupByRegex("org[.]gradle[.]toolchains([.].*)?") }
         }
-        mavenCentral()
-        google()
+        mavenCentral {
+            content { excludeGroupByRegex("org[.]gradle[.]toolchains([.].*)?") }
+        }
         gradlePluginPortal()
     }
     // Bypass intermittent Hilt plugin-marker lookup by resolving its
@@ -37,27 +35,15 @@ plugins {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        google()
-        // App Hilt/Compiler coordinates must use the same fallback as the
-        // plugin. Keep this alternative limited to the Dagger group.
-        maven(url = "https://repo1.maven.org/maven2") {
+        google {
             content {
-                includeGroup("com.google.dagger")
-                // Use the GCS Maven Central mirror for large Robolectric JARs.
-                // Avoid the repo1 endpoint for large Robolectric downloads; it can also be throttled.
-                // Haze's transitive JetBrains Compose 1.7.1 dependencies may
-                // resolve differently across GitHub-hosted emulator runners.
-                includeGroupByRegex("org[.]jetbrains[.]compose[.].*")
+                includeGroupByRegex("com[.]android.*")
+                includeGroupByRegex("com[.]google.*")
+                includeGroupByRegex("androidx.*")
             }
         }
-        // Fallback for Hilt runtime and annotation processor dependencies.
-        maven(url = "https://maven-central.storage-download.googleapis.com/maven2") {
-            content {
-                includeGroup("com.google.dagger")
-                includeGroup("org.robolectric")
-                includeGroupByRegex("org[.]jetbrains[.]compose[.].*")
-            }
-        }
+        // Same complete Central mirror for application and test dependencies.
+        maven(url = "https://maven-central.storage-download.googleapis.com/maven2")
         mavenCentral()
     }
 }

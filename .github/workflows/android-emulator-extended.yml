@@ -51,7 +51,6 @@ jobs:
         uses: ./.github/actions/setup-android-toolchain
         with:
           java-version: '21'
-          cache-read-only: 'true'
 
       # Compile/package before booting the emulator: compiler failures must not
       # consume device runtime or masquerade as Android rendering failures.
@@ -73,6 +72,9 @@ jobs:
 
       - name: Run targeted Android UI tests (and optional Macrobenchmark)
         id: device_tests
+        env:
+          LUMI_DEVICE_FULL: ${{ inputs.run_full_instrumentation && '1' || '0' }}
+          LUMI_RUN_MACROBENCHMARK: ${{ inputs.run_macrobenchmarks && matrix.api == 36 && matrix.profile == 'pixel_6' && '1' || '0' }}
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: ${{ matrix.api }}
@@ -82,20 +84,8 @@ jobs:
           disable-animations: true
           emulator-boot-timeout: 600
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: |
-            set -euo pipefail
-            export LUMI_DEVICE_EXTENDED=1
-            if [[ "${{ inputs.run_full_instrumentation }}" == "true" ]]; then
-              export LUMI_DEVICE_FULL=1
-            fi
-            bash tools/ci_run_device_smoke.sh
-            # Benchmarks are only run manually on the newest API to avoid
-            # distorting CI results with cross-API emulator performance.
-            if [[ "${{ inputs.run_macrobenchmarks }}" == "true" && "${{ matrix.api }}" == "36" && "${{ matrix.profile }}" == "pixel_6" ]]; then
-              timeout --signal=TERM --kill-after=30s 40m \
-                ./gradlew --no-daemon --console=plain --stacktrace :benchmark:connectedBenchmarkAndroidTest \
-                -Pandroid.testInstrumentationRunnerArguments.class=com.huangder.lumibooks.benchmark.ReaderMacrobenchmark
-            fi
+          # The emulator action executes commands via /usr/bin/sh, not Bash.
+          script: bash tools/ci_run_extended_device.sh
 
       - name: Publish native instrumentation JUnit results
         if: ${{ always() && !cancelled() && steps.device_tests.outcome != 'skipped' }}
@@ -142,7 +132,6 @@ jobs:
         uses: ./.github/actions/setup-android-toolchain
         with:
           java-version: '21'
-          cache-read-only: 'true'
 
       - name: Resolve all legacy Robolectric SDKs with bounded retry
         uses: nick-fields/retry@ad984534de44a9489a53aefd81eb77f87c70dc60 # v4.0.0

@@ -26,7 +26,6 @@ jobs:
         uses: ./.github/actions/setup-android-toolchain
         with:
           java-version: '21'
-          cache-read-only: 'true'
       - name: Run official Android Lint without skipping findings
         shell: bash
         run: |

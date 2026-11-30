@@ -54,6 +54,12 @@ UI Automator 和 Compose Test 已足以覆盖当前流程。Maestro/Appium 仅�
 
 API 26/33/36 手机与 API 36 平板的扩展 emulator、完整历史 Robolectric 和可选 Macrobenchmark 位于定期/手动 workflow。仪器测试源码在 JVM 阶段提前编译，设备任务在启动 AVD 前准备 APK；每个设备独立上传 JUnit、截图与日志，并展示标准 JUnit 摘要。完整测试模式仍使用 AndroidJUnitRunner 发现，不通过脚本解析结果替代 Gradle。
 
+### Room 与 Compose 异步同步
+
+真实 Room 事务提交、后台查询 Flow 发射、Compose 重组和弹窗关闭是不同的完成条件。UI 测试在保留数据库断言的同时，使用有界 `waitUntil` 等待用户可见、可点击的目录行或删除后的行消失；不能把编辑框中相同的文字当成目录行，也不能用固定 sleep、重跑或取消断言代替同步。
+
+参考 [Compose 官方同步指南](https://developer.android.com/develop/ui/compose/testing/synchronization) 的外部异步工作等待方式，以及 [Now in Android Build workflow](https://github.com/android/nowinandroid/blob/2982e63cb691ad49cd009aab43dc206fee6699c2/.github/workflows/Build.yaml) 的 Gradle 原生测试任务和 JUnit XML 归档。保留本项目现有 JVM/设备测试分层与失败门禁。
+
 ### 阅读器日夜模式回归
 
 同一主题套装与阅读布局的排版共享，配色分别保存。JVM 测试检查真实模型和 DataStore 的反复编辑、重载、旧配置迁移及布局隔离；API 33/35 smoke 使用真实设置面板的 Compose 语义动作切换日夜模式、修改字号，并检查滑块状态、生产阅读器状态解析与独立文字颜色。该组件集成测试不等于完整 Reader Activity、进程重启或系统跟随模式验收，后者应继续使用真实设备流程及系统配置覆盖。
@@ -83,7 +89,7 @@ API 26/33/36 手机与 API 36 平板的扩展 emulator、完整历史 Robolectri
 1. 绑定当前 head SHA，先看最早失败 job。
 2. 静态分析失败就修 workflow/docs，不启动 Android 重任务。
 3. 编译失败先修编译；Robolectric/JUnit 失败读取真实测试名、stack trace 和原生 XML/HTML 报告。
-4. 网络/CDN 失败与业务断言分开处理。Gradle Wrapper 使用 60 秒网络超时；每个 Runner 的插件准备及 Robolectric SDK 预取分别最多尝试 3 次、间隔 60 秒。插件准备使用 `--info` 记录依赖仓库解析信息，不以先前 Runner 的成功代替本 Runner 的解析结果。固定依赖版本、仓库范围与缓存写权限保持不变。
+4. 网络/CDN 失败与业务断言分开处理。Gradle Wrapper 使用 60 秒网络超时；每个 Runner 的插件准备及 Robolectric SDK 预取分别最多尝试 3 次、间隔 60 秒。插件准备使用 `--info` 记录依赖仓库解析信息，不以先前 Runner 的成功代替本 Runner 的解析结果。固定依赖版本；Google Maven 按 Android/Google/AndroidX group 过滤，现有 Google Cloud Central 镜像解析完整 Central 依赖图（包括传递 BOM 和父 POM），Foojay 由 Plugin Portal 解析。采用 setup-gradle 的 external 模式与标准 actions/cache restore/save，构建文件哈希变化可回退同一 Gradle Wrapper 版本的缓存；兼容旧 basic 缓存键。可信 main 及同仓库 PR 的 JVM Job 在成功编译后、测试之前保存缓存；PR 缓存由 GitHub 隔离在 merge ref，fork 与下游 Job 只读。缓存命中不是门禁成功的替代条件。
 5. Kotlin 编译、Robolectric smoke、JUnit 断言、Lint 和 instrumentation 不使用自动重试；这些失败必须按真实根因修复。
 
 发布权限和签名边界见 [发布指南](release.md)。
