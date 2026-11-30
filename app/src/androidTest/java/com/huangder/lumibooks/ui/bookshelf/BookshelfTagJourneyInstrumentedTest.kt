@@ -9,6 +9,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.espresso.Espresso
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.By
@@ -133,7 +134,11 @@ class BookshelfTagJourneyInstrumentedTest {
 
     private fun pressAppBack(checkpoint: String) {
         awaitAppInputFocus(checkpoint)
-        assertTrue("System Back injection failed at $checkpoint", device.pressBack())
+        // UiDevice.pressBack waits for a particular accessibility event and
+        // returns false when it is absent, not necessarily when key injection
+        // failed. Use Espresso's in-app Back action, as AndroidX PopupTest does.
+        // Do not call the Activity dispatcher directly or retry a Back.
+        Espresso.pressBack()
     }
 
     @Test fun realLibraryTagJourneyPersistsSelection() {
@@ -171,8 +176,8 @@ class BookshelfTagJourneyInstrumentedTest {
             ).use {
                 try {
                     // Drive the real navigation using the same synchronized Compose
-                    // semantics tree that located the scroll target. UI Automator is
-                    // retained for system back and screenshot/hierarchy evidence.
+                    // semantics tree that located the scroll target. Espresso drives
+                    // in-app Back; UI Automator observes external windows and evidence.
                     awaitAppInputFocus("categories-entry")
                     val manage = label(R.string.community_manage_book_tags)
                     awaitText(label(R.string.filter_all))
@@ -192,8 +197,13 @@ class BookshelfTagJourneyInstrumentedTest {
                     compose.waitUntil(timeoutMillis = 20_000) {
                         compose.onAllNodesWithText(label(R.string.community_create_group)).fetchSemanticsNodes().isEmpty()
                     }
+                    // Closing the menu must not also exit the management Activity.
+                    compose.onNodeWithText(manage).assertIsDisplayed()
+                    compose.onNodeWithText(tag).assertIsDisplayed()
                     pressAppBack("manager-back")
                     awaitText(label(R.string.bookshelf_user_tags))
+                    compose.onNodeWithText(label(R.string.bookshelf_user_tags)).assertIsDisplayed()
+                    compose.onNodeWithText(manage).assertDoesNotExist()
                     compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(label(R.string.filter_all)))
                     compose.onNodeWithText(label(R.string.filter_all)).performClick()
                     awaitText(title)
@@ -247,6 +257,7 @@ class BookshelfTagJourneyInstrumentedTest {
                     assertTrue(persisted.size == 2 && persisted.all { it.usageCount == 1 })
                     pressAppBack("books-back")
                     awaitText(label(R.string.filter_all))
+                    compose.onNodeWithText(label(R.string.filter_all)).assertIsDisplayed()
                 } catch (failure: Throwable) {
                     // Collect the failing window before ActivityScenario teardown.
                     // Preserve the original assertion/exception if evidence capture fails.
