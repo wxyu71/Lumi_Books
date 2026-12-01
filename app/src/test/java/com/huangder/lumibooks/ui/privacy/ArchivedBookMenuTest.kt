@@ -73,11 +73,13 @@ class ArchivedBookMenuTest {
         compose.setContent {
             EBookReaderTheme(motionPreference = MotionPreference.REDUCED) {
                 BookshelfSearchResultItem(book, emptyList(), expanded = true, isDeleting = false,
-                    onExpandedChange = {}, onClick = {}, onEditInfo = {}, onDelete = {}, onFavorite = {},
+                    onExpandedChange = {}, onClick = {}, onDelete = {}, onFavorite = {},
                     onCustomCover = {}, onRemoveCustomCover = {}, onTags = {}, onBookmarksNotes = {},
                     onArchive = { archived = true })
             }
         }
+        compose.onNodeWithContentDescription(context.getString(R.string.book_details)).assertExists()
+        compose.onNodeWithContentDescription(context.getString(R.string.edit_book_info)).assertDoesNotExist()
         compose.onNodeWithText(context.getString(R.string.archive_book)).performScrollTo().performClick()
         compose.runOnIdle { org.junit.Assert.assertTrue(archived) }
     }
@@ -88,13 +90,15 @@ class ArchivedBookMenuTest {
             EBookReaderTheme(motionPreference = MotionPreference.REDUCED) {
                 LiquidGlassMenuHost {
                     CoverFlowActionBar(book, CoverFlowBookActions(
-                        open = { _, _ -> }, details = {}, favorite = {}, editInfo = {}, customCover = {},
+                        open = { _, _ -> }, details = {}, favorite = {}, customCover = {},
                         removeCustomCover = {}, tags = {}, notes = {}, move = {}, delete = {}, archive = { archived = it }
                     ), onOpen = {}, onDismiss = {})
                 }
             }
         }
+        compose.onNodeWithContentDescription(context.getString(R.string.coverflow_info)).assertExists()
         compose.onNodeWithContentDescription(context.getString(R.string.coverflow_more)).performClick()
+        compose.onNodeWithText(context.getString(R.string.edit_book_info)).assertDoesNotExist()
         compose.onNodeWithText(context.getString(R.string.archive_book)).performScrollTo().performClick()
         compose.runOnIdle { assertEquals(book, archived) }
     }
