@@ -39,6 +39,18 @@ class BookInlineMetadataInstrumentedTest {
         compose.onNode(matcher).assertIsDisplayed()
     }
 
+    private fun awaitEditor(labelId: Int): SemanticsNodeInteraction {
+        val matcher = hasTestTag("inline-book-metadata-editor") and
+            hasContentDescription(label(labelId))
+        // combinedClickable defers a single tap until the double-tap window ends.
+        // Wait for the actual visible editor, advancing the Compose clock, not another tap.
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(matcher).fetchSemanticsNodes().size == 1 &&
+                compose.onNode(matcher).isDisplayed()
+        }
+        return compose.onNode(matcher).assertIsDisplayed()
+    }
+
     private fun awaitSaved(id: String, title: String, author: String) {
         compose.waitUntil(20_000) {
             runBlocking { dao.getBookById(id)?.let { it.title == title && it.author == author } == true }
@@ -66,8 +78,8 @@ class BookInlineMetadataInstrumentedTest {
             ActivityScenario.launch<BookDetailsActivity>(intent).use {
                 awaitField(original)
                 compose.onNode(editable(original)).performTouchInput { doubleClick() }
-                val editor = compose.onNodeWithTag("inline-book-metadata-editor")
-                editor.assertIsDisplayed().performTextReplacement(longTitle)
+                val editor = awaitEditor(R.string.book_title_label)
+                editor.performTextReplacement(longTitle)
                 editor.performTextInputSelection(TextRange(0))
                 editor.performTextInput("Beginning ")
                 editor.performTextInputSelection(TextRange("Beginning ".length + longTitle.length))
@@ -81,13 +93,13 @@ class BookInlineMetadataInstrumentedTest {
 
                 awaitField(author)
                 compose.onNode(editable(author)).performTouchInput { longClick() }
-                editor.assertIsDisplayed().performTextReplacement(revisedAuthor)
+                awaitEditor(R.string.book_author_label).performTextReplacement(revisedAuthor)
                 compose.onNodeWithContentDescription(label(R.string.save)).performClick()
                 awaitSaved(id, revised, revisedAuthor)
                 awaitField(revisedAuthor)
 
                 compose.onNode(editable(revisedAuthor)).performClick()
-                editor.assertIsDisplayed().performTextReplacement("Discard this draft")
+                awaitEditor(R.string.book_author_label).performTextReplacement("Discard this draft")
                 compose.onNodeWithContentDescription(label(R.string.cancel)).performClick()
                 awaitSaved(id, revised, revisedAuthor)
                 awaitField(revisedAuthor)
