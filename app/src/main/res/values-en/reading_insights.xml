@@ -52,7 +52,7 @@
     <string name="insights_retry">Retry</string>
     <string name="insights_read_minutes">R %1$d</string>
     <string name="insights_listen_minutes">L %1$d</string>
-    <string name="insights_day_marks">✎ %1$d</string>
+    <string name="insights_day_marks">M %1$d</string>
     <string name="insights_tap_hint">Tap a day for details</string>
     <string name="insights_previous_period">Previous period</string>
     <string name="insights_next_period">Next period</string>

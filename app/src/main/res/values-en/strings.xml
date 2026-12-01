@@ -313,7 +313,7 @@
     <string name="sponsor_payment_paypal">PayPal donation</string>
     <string name="sponsor_wechat_qr_desc">WeChat donation QR code</string>
     <string name="sponsor_paypal_qr_desc">PayPal donation QR code</string>
-    <string name="sponsor_quote">"If you like it, buy me a meal😊"</string>
+    <string name="sponsor_quote">"If you like it, buy me a meal"</string>
     <string name="sponsor_code_label">Donation code for Yufu</string>
     <string name="sponsor_paypal_code_label">PayPal payment code</string>
     <string name="sponsor_thanks_title">Dream Sponsors</string>
@@ -406,7 +406,7 @@
     <string name="minutes_label">min</string>
     <string name="goal_minutes_label">Goal: %d min</string>
     <string name="remaining_minutes">%d min to go</string>
-    <string name="goal_reached">🎉 Goal reached!</string>
+    <string name="goal_reached">Goal reached!</string>
     <string name="currently_reading">Currently Reading</string>
     <string name="streak_days">%d days</string>
     <string name="edit_daily_goal">Edit Daily Goal</string>

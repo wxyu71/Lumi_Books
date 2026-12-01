@@ -3452,13 +3452,27 @@ class EpubParser(private val context: Context? = null) : BookParser, BookRenderS
                 strokeWidth = 2f
             }
             canvas.drawRect(1f, 1f, pw - 1f, ph - 1f, borderPaint)
-            // "⚠" 文字
-            val textPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                color = 0xFF9E9E9E.toInt()
-                textSize = (ph * 0.3f).coerceIn(14f, 40f)
-                textAlign = android.graphics.Paint.Align.CENTER
+            // Draw a small original warning vector instead of a font-dependent glyph.
+            val size = (ph * 0.3f).coerceIn(14f, 40f)
+            val cx = pw / 2f
+            val cy = ph / 2f
+            val iconPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFF757575.toInt()
+                style = android.graphics.Paint.Style.STROKE
+                strokeWidth = (size * .08f).coerceAtLeast(1.5f)
+                strokeJoin = android.graphics.Paint.Join.ROUND
+                strokeCap = android.graphics.Paint.Cap.ROUND
             }
-            canvas.drawText("⚠", pw / 2f, ph / 2f + textPaint.textSize / 3f, textPaint)
+            val triangle = android.graphics.Path().apply {
+                moveTo(cx, cy - size * .5f)
+                lineTo(cx + size * .52f, cy + size * .45f)
+                lineTo(cx - size * .52f, cy + size * .45f)
+                close()
+            }
+            canvas.drawPath(triangle, iconPaint)
+            canvas.drawLine(cx, cy - size * .12f, cx, cy + size * .10f, iconPaint)
+            iconPaint.style = android.graphics.Paint.Style.FILL
+            canvas.drawCircle(cx, cy + size * .27f, iconPaint.strokeWidth / 2f, iconPaint)
             val drawable = BitmapDrawable(null, bitmap)
             drawable.setBounds(0, 0, pw, ph)
             return drawable
