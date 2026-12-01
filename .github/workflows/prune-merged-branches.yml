@@ -29,7 +29,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Delete only unchanged branches of merged pull requests
+      - name: Prune unchanged merged branches and retired runner probe
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -37,11 +37,13 @@ jobs:
           set -euo pipefail
           gh auth setup-git
           owner="${GITHUB_REPOSITORY%%/*}"
-          branches="$(git ls-remote --heads origin 'refs/heads/community/*' 'refs/heads/sync/upstream-*')"
+          # Branch names are not the safety boundary: merged PR identity is.
+          branches="$(git ls-remote --heads origin)"
           failed=false
           while IFS=$'\t' read -r sha ref; do
             [[ -n "$sha" && -n "$ref" ]] || continue
             branch="${ref#refs/heads/}"
+            [[ "$branch" != main ]] || continue
             # Query both open and closed PRs: a branch with any open PR is still in use.
             prs="$(gh api --paginate -X GET "repos/$GITHUB_REPOSITORY/pulls" \
               -f state=all -f head="$owner:$branch" -f per_page=100 --jq '.[]' | jq -s '.')"
@@ -55,7 +57,12 @@ jobs:
               '[.[] | select(.merged_at != null and .base.ref == "main" and
                 .head.repo.full_name == $repo and .head.sha == $sha)]
                 | .[0].merge_commit_sha // empty' <<< "$prs")"
-            if [[ -z "$merged" ]] || ! git merge-base --is-ancestor "$merged" HEAD; then
+            # Retire the one-off startup probe at its reviewed exact SHA; it was
+            # never a product PR and must not introduce its workflow into main.
+            if [[ "$branch" == diagnostic/actions-runner-startup &&
+                  "$sha" == 5b100d2e8cb161455a07d3459d71b419418bc04f ]]; then
+              printf 'Retiring obsolete runner startup probe: %s.\n' "$sha" >> "$GITHUB_STEP_SUMMARY"
+            elif [[ -z "$merged" ]] || ! git merge-base --is-ancestor "$merged" HEAD; then
               printf 'Kept %s: no matching merged PR in main history.\n' "$branch" >> "$GITHUB_STEP_SUMMARY"
               continue
             fi
