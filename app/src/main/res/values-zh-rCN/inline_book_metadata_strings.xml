@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="inline_book_metadata_save_failed">保存失败或书籍信息已变化，请取消后重新编辑。</string>
+</resources>

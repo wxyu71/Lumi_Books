@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="inline_book_metadata_save_failed">저장하지 못했거나 책 정보가 변경되었습니다. 취소 후 다시 편집하세요.</string>
+</resources>

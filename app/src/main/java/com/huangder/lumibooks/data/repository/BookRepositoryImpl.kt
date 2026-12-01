@@ -5,6 +5,7 @@ import com.huangder.lumibooks.data.local.entity.BookEntity
 import com.huangder.lumibooks.domain.model.Book
 import com.huangder.lumibooks.domain.model.BookFormat
 import com.huangder.lumibooks.domain.repository.BookRepository
+import com.huangder.lumibooks.domain.repository.BookTextField
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import javax.inject.Inject
@@ -89,6 +90,12 @@ class BookRepositoryImpl @Inject constructor(
         author = author,
         newCoverPath = newCoverPath,
         updatedAt = System.currentTimeMillis()
+    ) == 1
+
+    override suspend fun compareAndSetBookText(
+        bookId: String, field: BookTextField, expected: String, replacement: String
+    ): Boolean = bookDao.compareAndSetBookText(
+        bookId, field == BookTextField.TITLE, expected, replacement, System.currentTimeMillis()
     ) == 1
 
     override suspend fun setBooksHidden(bookIds: Collection<String>, hidden: Boolean) {
