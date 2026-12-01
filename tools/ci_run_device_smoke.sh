@@ -12,6 +12,7 @@ classes=(
   com.huangder.lumibooks.ui.components.LiquidGlassButtonInteractionInstrumentedTest
   com.huangder.lumibooks.ui.tags.CommunityTagManagementInstrumentedTest
   com.huangder.lumibooks.ui.bookshelf.BookshelfTagJourneyInstrumentedTest
+  com.huangder.lumibooks.ui.bookshelf.BookInlineMetadataInstrumentedTest
   com.huangder.lumibooks.ui.settings.AppIconStyleScreenInstrumentedTest
   com.huangder.lumibooks.ui.settings.AppIconScreenshotInstrumentedTest
   com.huangder.lumibooks.ui.reader.engine.ReaderVariableFontsInstrumentedTest

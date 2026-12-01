@@ -45,6 +45,10 @@ jobs:
               -shellcheck='shellcheck -S warning' -color
           shellcheck --severity=warning tools/ci_run_device_smoke.sh tools/ci_sync_upstream.sh tools/ci_run_extended_device.sh
 
+      - name: Inventory hard-coded UI emoji candidates
+        shell: bash
+        run: python3 tools/audit_ui_emoji.py
+
       - name: Audit GitHub Actions security with zizmor
         uses: zizmorcore/zizmor-action@45d7276c9ca790aabd705e31ca99c6185c3e76dd # v0.8.1 / zizmor 1.32
         with:

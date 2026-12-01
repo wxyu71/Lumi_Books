@@ -1,5 +1,6 @@
 package com.huangder.lumibooks.ui.bookshelf
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -40,6 +41,7 @@ import kotlinx.coroutines.launch
  * A native single-line Compose editor in the same position as the metadata.
  * BasicTextField owns horizontal scrolling, caret, selection and IME behavior.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun InlineBookMetadataField(
     value: String,
