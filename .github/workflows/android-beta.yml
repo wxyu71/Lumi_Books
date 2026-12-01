@@ -9,8 +9,6 @@ on:
   pull_request:
     branches:
       - main
-      # Temporary stacked CI validation while Beta 4's #8 remains open.
-      - fix/ci-launcher-anr-input-focus
   workflow_dispatch:
     inputs:
       publish:
