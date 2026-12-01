@@ -12,11 +12,9 @@ import com.huangder.lumibooks.domain.model.ActivityDuration
 import com.huangder.lumibooks.ui.icons.AppIcons
 
 import android.content.Context
-import android.content.ClipData
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
-import androidx.core.content.FileProvider
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.widget.Toast
@@ -56,6 +54,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -123,6 +122,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.lifecycle.viewModelScope
 import java.io.File
 import java.text.DateFormat
@@ -269,6 +271,8 @@ fun BookDetailsScreen(
     val details by detailsViewModel.uiState.collectAsState()
     val library by homeViewModel.uiState.collectAsState()
     var editingField by rememberSaveable(bookId) { mutableStateOf<BookTextField?>(null) }
+    var sharingBook by remember(bookId) { mutableStateOf(false) }
+    val shareScope = rememberCoroutineScope()
     ConfigurableBackHandler(enabled = editingField != null) { editingField = null }
     var tagsOpen by remember { mutableStateOf(false) }
     var moveOpen by remember { mutableStateOf(false) }
@@ -339,6 +343,26 @@ fun BookDetailsScreen(
                     modifier = Modifier.navigationBarsPadding().padding(bottom = 12.dp),
                     onDelete = { if (!library.isBookDeleteInProgress) deleteOpen = true },
                     onMove = { moveOpen = true },
+                    shareEnabled = !sharingBook,
+                    onShare = {
+                        if (book.isCloudOnly) {
+                            Toast.makeText(context, R.string.book_share_download_first, Toast.LENGTH_SHORT).show()
+                        } else if (!sharingBook) {
+                            sharingBook = true
+                            shareScope.launch {
+                                try {
+                                    val send = withContext(Dispatchers.IO) { buildBookShareIntent(context, book) }
+                                    context.startActivity(Intent.createChooser(send, context.getString(R.string.book_share_file)))
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    Toast.makeText(context, R.string.book_share_file_failed, Toast.LENGTH_SHORT).show()
+                                } finally {
+                                    sharingBook = false
+                                }
+                            }
+                        }
+                    },
                     onNotes = { context.startActivity(Intent(context, BookNotesActivity::class.java).putExtra(BookNotesActivity.EXTRA_BOOK_ID, book.id)) },
                     onRead = { onOpenReader(book.id) }
                 )
@@ -506,32 +530,7 @@ fun BookDetailsScreen(
             DetailRow(stringResource(R.string.book_detail_imported), dateText(book.createdAt), false)
             DetailRow(stringResource(R.string.book_detail_last_read), dateText(book.lastReadTime), false)
             LocationDetailRow(book.filePath)
-            if (book.format.isWord && !book.isCloudOnly && !book.isMissing && book.filePath.isNotBlank()) {
-                DetailRow(stringResource(R.string.word_share_original), book.format.name, true) {
-                    shareWordOriginal(context, book)
-                }
-            }
         }
-    }
-}
-
-private fun shareWordOriginal(context: Context, book: Book) {
-    val location = book.filePath
-    val mime = if (book.format == com.huangder.lumibooks.domain.model.BookFormat.DOCX) {
-        com.huangder.lumibooks.domain.model.BookFormat.DOCX_MIME
-    } else com.huangder.lumibooks.domain.model.BookFormat.DOC_MIME
-    runCatching {
-        val uri = if (com.huangder.lumibooks.util.BookFileAccess.isContentUri(location)) Uri.parse(location)
-        else FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", File(location))
-        val share = Intent(Intent.ACTION_SEND).apply {
-            type = mime
-            putExtra(Intent.EXTRA_STREAM, uri)
-            clipData = ClipData.newUri(context.contentResolver, book.sourceDisplayName ?: book.title, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(Intent.createChooser(share, context.getString(R.string.word_share_original)))
-    }.onFailure {
-        Toast.makeText(context, R.string.word_error_io, Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -742,7 +741,10 @@ internal fun shouldStackDetailRow(
     gapWidthPx: Float
 ): Boolean = labelWidthPx + valueWidthPx + gapWidthPx > availableWidthPx
 
-@Composable private fun FloatingDetailTag(modifier: Modifier, onDelete: () -> Unit, onMove: () -> Unit, onNotes: () -> Unit, onRead: () -> Unit) {
+@Composable private fun FloatingDetailTag(
+    modifier: Modifier, onDelete: () -> Unit, onMove: () -> Unit,
+    shareEnabled: Boolean, onShare: () -> Unit, onNotes: () -> Unit, onRead: () -> Unit
+) {
     val isDark = LocalIsDarkTheme.current
     val shape = AppRoundedCornerShape(32.dp)
     LiquidGlassSurface(
@@ -752,25 +754,31 @@ internal fun shouldStackDetailRow(
         controlEdge = true,
         contentScrimColor = if (isDark) Color.Black.copy(alpha = .22f) else Color.White.copy(alpha = .28f)
     ) {
-        Row(
-            Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TagIcon(AppIcons.Trash, stringResource(R.string.delete), onDelete)
-            TagIcon(AppIcons.FolderSimple, stringResource(R.string.move_to_folder), onMove)
-            TagIcon(AppIcons.Bookmark.regular, stringResource(R.string.bookmarks_notes), onNotes)
-            ReadTagAction(onRead)
+        BoxWithConstraints {
+            val compact = maxWidth < 340.dp
+            Row(
+                Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TagIcon(AppIcons.Trash, stringResource(R.string.delete), onDelete)
+                TagIcon(AppIcons.FolderSimple, stringResource(R.string.move_to_folder), onMove)
+                TagIcon(AppIcons.ShareNetwork, stringResource(R.string.book_share_file), onShare, enabled = shareEnabled)
+                TagIcon(AppIcons.Bookmark.regular, stringResource(R.string.bookmarks_notes), onNotes)
+                if (compact) TagIcon(AppIcons.BookOpen, stringResource(R.string.book_detail_read), onRead)
+                else ReadTagAction(onRead)
+            }
         }
     }
 }
 
-@Composable private fun TagIcon(icon: ImageVector, description: String, onClick: () -> Unit) {
+@Composable private fun TagIcon(icon: ImageVector, description: String, onClick: () -> Unit, enabled: Boolean = true) {
     val isDark = LocalIsDarkTheme.current
     LiquidGlassIconButton(
         icon,
         description,
         onClick,
+        enabled = enabled,
         size = 46.dp,
         iconSize = 21.dp,
         contentColor = if (isDark) Color.White else Color.Black,

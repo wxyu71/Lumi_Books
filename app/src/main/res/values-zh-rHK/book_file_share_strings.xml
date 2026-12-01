@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="book_share_file">分享書籍</string>
+    <string name="book_share_download_first">請先下載這本書，再進行分享。</string>
+    <string name="book_share_file_failed">無法分享書籍，請確認檔案仍可讀取。</string>
+</resources>

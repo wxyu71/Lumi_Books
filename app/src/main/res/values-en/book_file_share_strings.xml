@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="book_share_file">Share book</string>
+    <string name="book_share_download_first">Download this book before sharing it.</string>
+    <string name="book_share_file_failed">Could not share the book. Make sure the file is still readable.</string>
+</resources>

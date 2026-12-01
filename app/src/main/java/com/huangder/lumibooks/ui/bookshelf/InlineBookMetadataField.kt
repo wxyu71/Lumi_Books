@@ -5,8 +5,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -23,7 +24,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.huangder.lumibooks.R
@@ -38,8 +38,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
- * A native single-line Compose editor in the same position as the metadata.
- * BasicTextField owns horizontal scrolling, caret, selection and IME behavior.
+ * A bounded, wrapping Compose editor in the same position as the metadata.
+ * The state-based BasicTextField owns scrolling, caret/handle drag, selection and IME behavior.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -73,18 +73,17 @@ internal fun InlineBookMetadataField(
         return
     }
     val original = rememberSaveable { value }
-    var draft by rememberSaveable(stateSaver = TextFieldValue.Saver) {
-        mutableStateOf(TextFieldValue(value, TextRange(value.length)))
-    }
+    val draft = rememberTextFieldState(initialText = value, initialSelection = TextRange(value.length))
     var saving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
     val valid = allowBlank || draft.text.isNotBlank()
+    LaunchedEffect(draft.text) { failed = false }
     fun save() {
         if (!valid || saving) return
-        val replacement = draft.text.trim()
+        val replacement = draft.text.toString().trim()
         if (replacement == original) { keyboard?.hide(); onFinish(); return }
         saving = true
         failed = false
@@ -109,19 +108,18 @@ internal fun InlineBookMetadataField(
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         BasicTextField(
-            value = draft,
-            onValueChange = { draft = it; failed = false },
+            state = draft,
             enabled = !saving,
-            singleLine = true,
+            lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = maxLines),
             textStyle = style,
             cursorBrush = SolidColor(AppColors.Accent),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { save() }),
+            onKeyboardAction = { save() },
             modifier = Modifier.fillMaxWidth()
                 .focusRequester(focus).semantics { contentDescription = label }
                 .testTag("inline-book-metadata-editor")
                 .border(1.dp, AppColors.Accent, AppRoundedCornerShape(AppRadius.sm)),
-            decorationBox = { inner ->
+            decorator = { inner ->
                 Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 8.dp),
                     contentAlignment = Alignment.CenterStart) { inner() }
             }
