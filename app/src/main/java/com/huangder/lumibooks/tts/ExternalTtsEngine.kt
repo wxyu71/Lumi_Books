@@ -34,7 +34,7 @@ import javax.inject.Singleton
  */
 @Singleton
 class ExternalTtsEngine @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
     private val dataStoreManager: DataStoreManager,
     private val tokenStore: ExternalTtsTokenStore,
     private val audioCache: ExternalTtsAudioCache

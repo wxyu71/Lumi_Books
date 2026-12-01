@@ -31,7 +31,7 @@ data class MineruManualImportResult(
 
 @Singleton
 class MineruManualImportManager @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
     private val bookRepository: BookRepository,
     private val database: AppDatabase,
     private val epubBuilder: MineruEpubBuilder

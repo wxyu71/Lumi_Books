@@ -23,7 +23,7 @@ import kotlin.coroutines.coroutineContext
 
 @Singleton
 class HighlightRuleMaterializer @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
     private val bookRepository: BookRepository,
     private val ruleRepository: HighlightRuleRepository,
     private val database: AppDatabase,
