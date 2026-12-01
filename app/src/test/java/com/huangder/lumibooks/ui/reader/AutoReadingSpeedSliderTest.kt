@@ -77,16 +77,34 @@ class AutoReadingSpeedSliderTest {
         compose.runOnIdle { assertTrue(commits.isEmpty()) }
     }
 
-    @Test fun dragToEndpointKeepsItsRangeUntilRelease() {
-        mount()
+    private fun dragCurrentThumbToEndpoint() {
+        val info = range()
+        val fraction = (info.current - info.range.start) /
+            (info.range.endInclusive - info.range.start)
+        // PillSlider integrates displacement from the current value, not the
+        // absolute pointer position. Start on the actual current thumb.
         slider().performTouchInput {
-            down(center)
+            down(Offset(width * fraction, center.y))
             moveTo(Offset(width.toFloat() + 20f, center.y), delayMillis = 100)
         }
+    }
+
+    @Test fun dragToEndpointKeepsItsRangeUntilRelease() {
+        mount()
+        dragCurrentThumbToEndpoint()
         assertEquals(3f, range().range.endInclusive, 0f)
         compose.runOnIdle { assertTrue(commits.isEmpty()) }
         slider().performTouchInput { up() }
         assertState(3f, 6f)
         compose.runOnIdle { assertEquals(listOf(3f), commits) }
+
+        // After rescaling, drag the repositioned thumb again. The speed must
+        // remain committed at 3x until release and then become exactly 6x.
+        dragCurrentThumbToEndpoint()
+        assertEquals(6f, range().range.endInclusive, 0f)
+        compose.runOnIdle { assertEquals(listOf(3f), commits) }
+        slider().performTouchInput { up() }
+        assertState(6f, 12f)
+        compose.runOnIdle { assertEquals(listOf(3f, 6f), commits) }
     }
 }
