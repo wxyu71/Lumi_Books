@@ -1,0 +1,38 @@
+name: Checkpoint Android Gradle caches
+description: Save dependencies separately from validated Gradle task outputs
+inputs:
+  dependency-hit:
+    required: true
+    description: Whether dependency cache was an exact hit
+  dependency-key:
+    required: true
+    description: Immutable dependency key
+  output-key:
+    required: true
+    description: Unique output snapshot key
+runs:
+  using: composite
+  steps:
+    - name: Save prepared dependencies
+      if: inputs.dependency-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ env.GRADLE_USER_HOME }}/caches/*
+          !${{ env.GRADLE_USER_HOME }}/caches/build-cache-1
+          ${{ env.GRADLE_USER_HOME }}/wrapper
+        key: ${{ inputs.dependency-key }}
+    - name: Check for local task output cache
+      id: outputs
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [[ -d "$GRADLE_USER_HOME/caches/build-cache-1" ]]; then
+          echo 'present=true' >> "$GITHUB_OUTPUT"
+        fi
+    - name: Save rolling task outputs
+      if: steps.outputs.outputs.present == 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ env.GRADLE_USER_HOME }}/caches/build-cache-1
+        key: ${{ inputs.output-key }}

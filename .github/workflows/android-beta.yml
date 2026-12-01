@@ -112,17 +112,13 @@ jobs:
             :app:compileDebugKotlin :app:compileDebugUnitTestKotlin :app:compileDebugAndroidTestKotlin \
             2>&1 | tee test-logs/compile/gradle.log
 
-      # Cache only after dependency preparation and compilation succeed.
-      # Same-repo PR entries are isolated to refs/pull/N/merge by GitHub;
-      # forks never write and main cannot restore a PR's cache.
-      - name: Save prepared Gradle cache
-        if: ${{ steps.toolchain.outputs.cache-hit != 'true' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Checkpoint Gradle dependencies and successful task outputs
+        if: ${{ always() && !cancelled() && steps.toolchain.outcome == 'success' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
+        uses: ./.github/actions/save-android-cache
         with:
-          path: |
-            ${{ env.GRADLE_USER_HOME }}/caches
-            ${{ env.GRADLE_USER_HOME }}/wrapper
-          key: ${{ steps.toolchain.outputs.cache-key }}
+          dependency-hit: ${{ steps.toolchain.outputs.cache-hit }}
+          dependency-key: ${{ steps.toolchain.outputs.cache-key }}
+          output-key: ${{ steps.toolchain.outputs.output-cache-key }}
 
       - name: Smoke-test Robolectric API 33 runtime
         shell: bash
@@ -180,6 +176,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Android Gradle toolchain (JDK 21)
+        id: toolchain
         uses: ./.github/actions/setup-android-toolchain
         with:
           java-version: '21'
@@ -191,6 +188,14 @@ jobs:
           mkdir -p test-logs/lint
           ./gradlew --no-daemon --console=plain --stacktrace --max-workers=2 \
             :app:lintDebug 2>&1 | tee test-logs/lint/gradle.log
+
+      - name: Checkpoint Gradle dependencies and successful task outputs
+        if: ${{ always() && !cancelled() && steps.toolchain.outcome == 'success' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
+        uses: ./.github/actions/save-android-cache
+        with:
+          dependency-hit: ${{ steps.toolchain.outputs.cache-hit }}
+          dependency-key: ${{ steps.toolchain.outputs.cache-key }}
+          output-key: ${{ steps.toolchain.outputs.output-cache-key }}
 
       - name: Upload Lint reports (including failures)
         if: always()
@@ -216,11 +221,14 @@ jobs:
           persist-credentials: false
 
       - name: Set up Android Gradle toolchain (JDK 21)
+        id: toolchain
         uses: ./.github/actions/setup-android-toolchain
         with:
           java-version: '21'
 
 # P3 starts only after compile, Robolectric/JVM and Android Lint have passed.
+      # Also warm cacheable instrumentation compilation outputs for the device matrix.
+      # Each device job must still let AGP execute its own complete task graph.
       - name: Assemble debug-signed community APK after JVM passes
         id: build_apk
         shell: bash
@@ -228,7 +236,15 @@ jobs:
           set -euo pipefail
           mkdir -p test-logs/apk
           ./gradlew --no-daemon --console=plain --stacktrace --max-workers=2 \
-            :app:assembleDebug 2>&1 | tee test-logs/apk/gradle.log
+            :app:assembleDebug :app:assembleDebugAndroidTest 2>&1 | tee test-logs/apk/gradle.log
+
+      - name: Checkpoint Gradle dependencies and successful task outputs
+        if: ${{ always() && !cancelled() && steps.toolchain.outcome == 'success' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
+        uses: ./.github/actions/save-android-cache
+        with:
+          dependency-hit: ${{ steps.toolchain.outputs.cache-hit }}
+          dependency-key: ${{ steps.toolchain.outputs.cache-key }}
+          output-key: ${{ steps.toolchain.outputs.output-cache-key }}
 
       - name: Verify APK metadata and create SHA-256 checksums
         id: apk_metadata
@@ -312,6 +328,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up Android Gradle toolchain (JDK 21)
+        id: toolchain
         uses: ./.github/actions/setup-android-toolchain
         with:
           java-version: '21'
@@ -323,6 +340,14 @@ jobs:
           ./gradlew --no-daemon --console=plain --stacktrace --max-workers=2 \
             :app:assembleDiagnostic 2>&1 | tee test-logs/diagnostic/gradle.log
           find app/build/oss/outputs/apk/diagnostic -name '*.apk' -type f | grep -q '.'
+      - name: Checkpoint Gradle dependencies and successful task outputs
+        if: ${{ always() && !cancelled() && steps.toolchain.outcome == 'success' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
+        uses: ./.github/actions/save-android-cache
+        with:
+          dependency-hit: ${{ steps.toolchain.outputs.cache-hit }}
+          dependency-key: ${{ steps.toolchain.outputs.cache-key }}
+          output-key: ${{ steps.toolchain.outputs.output-cache-key }}
+
       - name: Upload diagnostic build log
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -345,6 +370,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Android Gradle toolchain (JDK 21)
+        id: toolchain
         uses: ./.github/actions/setup-android-toolchain
         with:
           java-version: '21'
@@ -356,6 +382,14 @@ jobs:
           mkdir -p test-logs/release
           ./gradlew --no-daemon --console=plain --stacktrace --max-workers=2 \
             :app:assembleRelease 2>&1 | tee test-logs/release/gradle.log
+
+      - name: Checkpoint Gradle dependencies and successful task outputs
+        if: ${{ always() && !cancelled() && steps.toolchain.outcome == 'success' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
+        uses: ./.github/actions/save-android-cache
+        with:
+          dependency-hit: ${{ steps.toolchain.outputs.cache-hit }}
+          dependency-key: ${{ steps.toolchain.outputs.cache-key }}
+          output-key: ${{ steps.toolchain.outputs.output-cache-key }}
 
       - name: Verify release metadata and prepare immutable publish input
         shell: bash
@@ -436,9 +470,11 @@ jobs:
           persist-credentials: false
 
       - name: Set up Android Gradle toolchain (JDK 21)
+        id: toolchain
         uses: ./.github/actions/setup-android-toolchain
         with:
           java-version: '21'
+          output-cache-seed: apk
 
       # Compile/package before booting the emulator: compiler failures must not
       # consume device runtime or masquerade as Android rendering failures.
@@ -449,6 +485,14 @@ jobs:
           mkdir -p test-logs/device
           ./gradlew --no-daemon --console=plain --stacktrace --max-workers=2 \
             :app:assembleDebug :app:assembleDebugAndroidTest 2>&1 | tee test-logs/device/prepare-apk.log
+
+      - name: Checkpoint Gradle dependencies and successful task outputs
+        if: ${{ always() && !cancelled() && steps.toolchain.outcome == 'success' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
+        uses: ./.github/actions/save-android-cache
+        with:
+          dependency-hit: ${{ steps.toolchain.outputs.cache-hit }}
+          dependency-key: ${{ steps.toolchain.outputs.cache-key }}
+          output-key: ${{ steps.toolchain.outputs.output-cache-key }}
 
       - name: Enable KVM
         shell: bash
