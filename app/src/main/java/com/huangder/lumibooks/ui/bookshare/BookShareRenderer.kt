@@ -78,11 +78,11 @@ internal fun prepareShareDocument(
     text(data.book.title, 50f, true, gap = 14f, serif = true)
     text(data.book.author, 29f, color = muted, gap = 30f, serif = false)
     var dividerY = -1f
+    var ratingTop = -1f
     if (kind == BookShareKind.REVIEW) {
         if (data.rating > 0) {
-            val full = data.rating.toInt().coerceIn(0, 5)
-            val stars = "★".repeat(full) + "☆".repeat(5 - full)
-            text(stars + "  " + String.format(Locale.getDefault(), "%.1f", data.rating), 32f, true, gap = 30f, serif = false)
+            ratingTop = y
+            y += 42f + 30f
         }
         val review = data.review.trim()
         if (review.isNotEmpty()) {
@@ -127,8 +127,45 @@ internal fun prepareShareDocument(
             canvas.translate(rect.left + 30f, rect.centerY() - layout.height / 2f); layout.draw(canvas)
         }
         canvas.restore()
+        if (ratingTop >= 0f) drawShareRating(canvas, center, ratingTop, data.rating, foreground)
         if (dividerY > 0) canvas.drawLine(center - 36f, dividerY + 18f, center + 36f, dividerY + 18f,
             Paint(Paint.ANTI_ALIAS_FLAG).apply { color = muted; strokeWidth = 3f; strokeCap = Paint.Cap.ROUND })
         blocks.forEach { (blockTop, layout) -> canvas.save(); canvas.translate(center - contentWidth / 2f, blockTop); layout.draw(canvas); canvas.restore() }
     }
+}
+
+/** Original geometric vector paths keep exported ratings independent of emoji/font fallback. */
+private fun drawShareRating(canvas: Canvas, center: Float, top: Float, rating: Float, foreground: Int) {
+    val score = String.format(Locale.getDefault(), "%.1f", rating)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = foreground
+        textSize = 32f
+        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+    }
+    val scoreWidth = paint.measureText(score)
+    val starSize = 32f
+    val step = 40f
+    val starsWidth = starSize + step * 4
+    val start = center - (starsWidth + 20f + scoreWidth) / 2f
+    val cy = top + 21f
+    val filled = rating.toInt().coerceIn(0, 5)
+    repeat(5) { index ->
+        val cx = start + starSize / 2f + step * index
+        val radius = starSize / 2f - 1f
+        val star = Path()
+        for (point in 0 until 10) {
+            val angle = -Math.PI / 2.0 + Math.PI * point / 5.0
+            val r = if (point % 2 == 0) radius else radius * .46f
+            val x = cx + (kotlin.math.cos(angle) * r).toFloat()
+            val y = cy + (kotlin.math.sin(angle) * r).toFloat()
+            if (point == 0) star.moveTo(x, y) else star.lineTo(x, y)
+        }
+        star.close()
+        paint.style = if (index < filled) Paint.Style.FILL else Paint.Style.STROKE
+        paint.strokeWidth = 2f
+        paint.strokeJoin = Paint.Join.ROUND
+        canvas.drawPath(star, paint)
+    }
+    paint.style = Paint.Style.FILL
+    canvas.drawText(score, start + starsWidth + 20f, cy - (paint.ascent() + paint.descent()) / 2f, paint)
 }

@@ -92,10 +92,8 @@ import com.huangder.lumibooks.domain.model.LibraryFolder
 import com.huangder.lumibooks.ui.components.ConfigurableActivityBack
 import com.huangder.lumibooks.ui.components.CloudAwareBookDeleteDialog
 import com.huangder.lumibooks.ui.components.ConfigurableBackHandler
-import com.huangder.lumibooks.ui.components.EditInputDialog
 import com.huangder.lumibooks.ui.components.LiquidGlassAlertDialog
 import com.huangder.lumibooks.ui.components.LiquidGlassButton
-import com.huangder.lumibooks.ui.components.LiquidGlassDialog
 import com.huangder.lumibooks.ui.components.LiquidGlassDialogHost
 import com.huangder.lumibooks.ui.components.LiquidGlassIconButton
 import com.huangder.lumibooks.ui.components.ProvideLiquidGlassBackdrop
@@ -954,7 +952,6 @@ private fun CategoryBooksPage(
     var metadataRepairBookIds by remember { mutableStateOf<Set<String>?>(null) }
     var showBatchMoveSheet by remember { mutableStateOf(false) }
     var tagTargetBook by remember { mutableStateOf<Book?>(null) }
-    var editingBook by remember { mutableStateOf<Book?>(null) }
     var coverTargetBook by remember { mutableStateOf<Book?>(null) }
     var coverSourceBook by remember { mutableStateOf<Book?>(null) }
     var moveTargetBook by remember { mutableStateOf<Book?>(null) }
@@ -1127,7 +1124,6 @@ private fun CategoryBooksPage(
                     onExpandedBookChange = { expandedListBookId = it },
                     onBookClick = { book, _ -> onOpenBook(book) },
                     onAddBook = {},
-                    onEditInfo = { editingBook = it },
                     onBookDetails = { book -> BookDetailsActivity.start(context, book.id) },
                     onMoveToFolder = { book -> moveTargetBook = book },
                     onDelete = {
@@ -1166,7 +1162,6 @@ private fun CategoryBooksPage(
                     )
                 },
                 onTags = { tagTargetBook = it },
-                onEditInfo = { editingBook = it },
                 onBookDetails = { book -> BookDetailsActivity.start(context, book.id) },
                 onToggleReadStatus = { book ->
                     viewModel.updateBook(book.toggleReadStatus())
@@ -1275,32 +1270,6 @@ private fun CategoryBooksPage(
                     role = AppDialogActionRole.Cancel
                 )
             ))
-    }
-    editingBook?.let { book ->
-        LiquidGlassDialog(
-            onDismissRequest = { editingBook = null },
-            backgroundScrimColor = Color.Transparent,
-            fallbackBlurRadius = 18.dp,
-            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            EditInputDialog(
-                title = stringResource(R.string.edit_book_info),
-                fields = listOf(
-                    Triple(stringResource(R.string.book_title_label), "", book.title),
-                    Triple(stringResource(R.string.book_author_label), "", book.author)
-                ),
-                onBack = { editingBook = null },
-                onConfirm = { values ->
-                    viewModel.updateBook(
-                        book.copy(
-                            title = values.getOrElse(0) { book.title },
-                            author = values.getOrElse(1) { book.author }
-                        )
-                    )
-                    editingBook = null
-                }
-            )
-        }
     }
     if (showDeleteConfirm) {
         val targets = pendingDeleteBooks.ifEmpty {

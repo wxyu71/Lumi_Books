@@ -55,7 +55,6 @@ internal data class CoverFlowBookActions(
     val open: (Book, Rect?) -> Unit,
     val details: (Book) -> Unit,
     val favorite: (Book) -> Unit,
-    val editInfo: (Book) -> Unit,
     val customCover: (Book) -> Unit,
     val removeCustomCover: (Book) -> Unit,
     val tags: (Book) -> Unit,
@@ -76,7 +75,6 @@ internal fun CoverFlowActionBar(
 ) {
     val menuHost = LocalLiquidGlassMenuHost.current
     var moreBounds by remember { mutableStateOf(Rect.Zero) }
-    val editLabel = stringResource(R.string.edit_book_info)
     val coverLabel = stringResource(R.string.custom_cover)
     val removeCoverLabel = stringResource(R.string.remove_custom_cover)
     val tagsLabel = stringResource(R.string.add_tag)
@@ -121,7 +119,6 @@ internal fun CoverFlowActionBar(
                 width = 220.dp,
                 onDismiss = { ownsMenu = false },
                 items = buildList {
-                    add(LiquidGlassMenuItem(editLabel, AppIcons.PencilSimple) { run(actions.editInfo) })
                     add(LiquidGlassMenuItem(coverLabel, AppIcons.Image) { run(actions.customCover) })
                     if (FileUtils.isCustomCover(book.coverPath)) {
                         add(LiquidGlassMenuItem(removeCoverLabel, AppIcons.ArrowCounterClockwise) { run(actions.removeCustomCover) })

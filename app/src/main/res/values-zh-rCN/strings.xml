@@ -238,7 +238,7 @@
     <string name="sponsor_title">赞助开发</string>
     <string name="sponsor_desc">捐赠：如果你觉得不错的话，欢迎支持开发</string>
     <string name="sponsor_qr_desc">捐赠二维码</string>
-    <string name="sponsor_quote">"如果觉得不错，请我吃个饭吧😊"</string>
+    <string name="sponsor_quote">"如果觉得不错，请我吃个饭吧"</string>
     <string name="sponsor_code_label">绘屿浮 的赞赏码</string>
     <string name="sponsor_thanks_title">梦想赞助家</string>
     <string name="sponsor_dev_title">开发人员</string>
@@ -321,7 +321,7 @@
     <string name="minutes_label">分钟</string>
     <string name="goal_minutes_label">目标 %d 分钟</string>
     <string name="remaining_minutes">还剩 %d 分钟达标</string>
-    <string name="goal_reached">🎉 已达标！</string>
+    <string name="goal_reached">已达标！</string>
     <string name="currently_reading">正在阅读</string>
     <string name="streak_days">%d 天</string>
     <string name="edit_daily_goal">修改每日目标</string>

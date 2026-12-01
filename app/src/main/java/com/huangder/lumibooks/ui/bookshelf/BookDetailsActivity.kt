@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -89,11 +90,11 @@ import com.huangder.lumibooks.R
 import com.huangder.lumibooks.data.local.DataStoreManager
 import com.huangder.lumibooks.domain.model.Book
 import com.huangder.lumibooks.domain.model.BookDeleteMode
+import com.huangder.lumibooks.domain.repository.BookTextField
+import com.huangder.lumibooks.ui.components.ConfigurableBackHandler
 import com.huangder.lumibooks.domain.model.DEFAULT_APP_ACCENT_HEX
 import com.huangder.lumibooks.ui.components.ConfigurableActivityBack
 import com.huangder.lumibooks.ui.components.CloudAwareBookDeleteDialog
-import com.huangder.lumibooks.ui.components.EditInputDialog
-import com.huangder.lumibooks.ui.components.LiquidGlassDialog
 import com.huangder.lumibooks.ui.components.LiquidGlassDialogHost
 import com.huangder.lumibooks.ui.components.LiquidGlassIconButton
 import com.huangder.lumibooks.ui.components.LiquidGlassSurface
@@ -236,6 +237,9 @@ class BookDetailsViewModel @Inject constructor(
 ) : androidx.lifecycle.ViewModel() {
     private val _uiState = kotlinx.coroutines.flow.MutableStateFlow(BookDetailsUiState())
     val uiState = _uiState.asStateFlow()
+    suspend fun saveBookText(bookId: String, field: BookTextField, expected: String, replacement: String): Boolean =
+        bookRepository.compareAndSetBookText(bookId, field, expected, replacement)
+
     fun load(bookId: String) {
         viewModelScope.launch {
             kotlinx.coroutines.flow.combine(
@@ -264,7 +268,8 @@ fun BookDetailsScreen(
 ) {
     val details by detailsViewModel.uiState.collectAsState()
     val library by homeViewModel.uiState.collectAsState()
-    var editing by remember { mutableStateOf(false) }
+    var editingField by rememberSaveable(bookId) { mutableStateOf<BookTextField?>(null) }
+    ConfigurableBackHandler(enabled = editingField != null) { editingField = null }
     var tagsOpen by remember { mutableStateOf(false) }
     var moveOpen by remember { mutableStateOf(false) }
     var coverOpen by remember { mutableStateOf(false) }
@@ -326,14 +331,14 @@ fun BookDetailsScreen(
         drawContentBehindHeader = true,
         bottomBarOverlay = true,
         bottomBarOverlayBackground = false,
-        onBack = onBack,
-        modifier = Modifier.fillMaxSize().background(AppColors.PageBg),
+        onBack = { if (editingField != null) editingField = null else onBack() },
+        modifier = Modifier.fillMaxSize().background(AppColors.PageBg).imePadding(),
         bottomBar = {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            if (editingField == null) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 FloatingDetailTag(
                     modifier = Modifier.navigationBarsPadding().padding(bottom = 12.dp),
                     onDelete = { if (!library.isBookDeleteInProgress) deleteOpen = true },
-                    onEdit = { editing = true }, onMove = { moveOpen = true },
+                    onMove = { moveOpen = true },
                     onNotes = { context.startActivity(Intent(context, BookNotesActivity::class.java).putExtra(BookNotesActivity.EXTRA_BOOK_ID, book.id)) },
                     onRead = { onOpenReader(book.id) }
                 )
@@ -346,7 +351,16 @@ fun BookDetailsScreen(
                 bottom = com.huangder.lumibooks.ui.components.LocalCollapsingPageBottomInset.current + AppSpace.lg),
             verticalArrangement = Arrangement.spacedBy(AppSpace.md)
         ) {
-            item { BookHero(book, folderName, onCover = { coverOpen = true }) }
+            item {
+                BookHero(
+                    book, folderName, editingField = editingField,
+                    onEdit = { editingField = it }, onFinishEdit = { editingField = null },
+                    onCommit = { field, expected, replacement ->
+                        detailsViewModel.saveBookText(book.id, field, expected, replacement)
+                    },
+                    onCover = { coverOpen = true }
+                )
+            }
             item {
                 MetricGrid(book, details.totalReadingTime, details.activeDays, details.bookmarkCount, details.noteCount)
                 Text(stringResource(R.string.activity_duration_breakdown,
@@ -369,7 +383,6 @@ fun BookDetailsScreen(
                     book,
                     folderName,
                     tags.joinToString { it.name },
-                    onEdit = { editing = true },
                     onTags = { tagsOpen = true },
                     onMove = { moveOpen = true }
                 )
@@ -377,7 +390,6 @@ fun BookDetailsScreen(
         }
     }
 
-    if (editing) EditBookDialog(book, homeViewModel) { editing = false }
     if (tagsOpen) BookTagBottomSheet(library.tags, library.bookTagLinks.filter { it.bookId == book.id }.map { it.tagId }.toSet(), { tagsOpen = false }, { tag, checked -> homeViewModel.setBookTag(book.id, tag.id, checked) }, { name, parent -> homeViewModel.createAndAssignTag(book.id, name, parent) }, { tag, children -> homeViewModel.deleteTag(tag.id, children) }, bookId = book.id)
     if (moveOpen) FolderMoveSheet(library.folders, 1, currentFolderId, { moveOpen = false }, { name, parent -> homeViewModel.createFolder(name, parent) }) { target -> requestBookMove(target) }
     pendingCrossStorageMove?.let { request ->
@@ -420,7 +432,11 @@ fun BookDetailsScreen(
     )
 }
 
-@Composable private fun BookHero(book: Book, folder: String, onCover: () -> Unit) {
+@Composable private fun BookHero(
+    book: Book, folder: String, editingField: BookTextField?,
+    onEdit: (BookTextField) -> Unit, onFinishEdit: () -> Unit,
+    onCommit: suspend (BookTextField, String, String) -> Boolean, onCover: () -> Unit
+) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(104.dp, 148.dp).clip(AppRoundedCornerShape(AppRadius.md)).clickable(onClick = onCover)) {
             if (book.coverPath != null) AsyncImage(ImageRequest.Builder(LocalContext.current).data(book.coverPath).build(), book.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -428,9 +444,21 @@ fun BookDetailsScreen(
         }
         Spacer(Modifier.width(AppSpace.md))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(book.title, fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold, color = AppColors.TextPrimary, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            Text("${book.format.name} · ${book.author}", fontSize = AppType.Body, color = AppColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(folder, fontSize = AppType.Caption, color = AppColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            InlineBookMetadataField(
+                value = book.title, label = stringResource(R.string.book_title_label),
+                editing = editingField == BookTextField.TITLE, available = editingField == null,
+                style = TextStyle(fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.Bold, color = AppColors.TextPrimary),
+                maxLines = 3, allowBlank = false, onEdit = { onEdit(BookTextField.TITLE) },
+                onFinish = onFinishEdit, onCommit = { old, new -> onCommit(BookTextField.TITLE, old, new) }
+            )
+            InlineBookMetadataField(
+                value = book.author, label = stringResource(R.string.book_author_label),
+                editing = editingField == BookTextField.AUTHOR, available = editingField == null,
+                style = TextStyle(fontSize = AppType.Body, color = AppColors.TextSecondary),
+                maxLines = 2, allowBlank = true, onEdit = { onEdit(BookTextField.AUTHOR) },
+                onFinish = onFinishEdit, onCommit = { old, new -> onCommit(BookTextField.AUTHOR, old, new) }
+            )
+            Text("${book.format.name} · $folder", fontSize = AppType.Caption, color = AppColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             LinearProgressIndicator(progress = { book.readingProgress.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth().height(6.dp).clip(AppRoundedCornerShape(3.dp)), color = AppColors.Accent, trackColor = AppColors.Divider)
             Text("${(book.readingProgress * 100).toInt()}%", fontSize = AppType.Caption, color = AppColors.Accent)
         }
@@ -452,7 +480,7 @@ fun BookDetailsScreen(
     }
 }
 
-@Composable private fun InfoCard(book: Book, folder: String, tags: String, onEdit: () -> Unit, onTags: () -> Unit, onMove: () -> Unit) {
+@Composable private fun InfoCard(book: Book, folder: String, tags: String, onTags: () -> Unit, onMove: () -> Unit) {
     val context = LocalContext.current
     LiquidGlassSurface(AppRoundedCornerShape(AppRadius.lg), AppColors.CardBg, Modifier.fillMaxWidth(), contentScrimColor = Color.Transparent) {
         Column {
@@ -463,8 +491,6 @@ fun BookDetailsScreen(
                 },
                 false
             )
-            DetailRow(stringResource(R.string.book_title_label), book.title, true, onEdit)
-            DetailRow(stringResource(R.string.book_author_label), book.author, true, onEdit)
             DetailRow(stringResource(R.string.book_detail_format), book.format.name, false)
             DetailRow(stringResource(R.string.book_detail_folder), folder, true, onMove)
             DetailRow(stringResource(R.string.add_tag), tags.ifBlank { stringResource(R.string.book_detail_none) }, true, onTags)
@@ -716,7 +742,7 @@ internal fun shouldStackDetailRow(
     gapWidthPx: Float
 ): Boolean = labelWidthPx + valueWidthPx + gapWidthPx > availableWidthPx
 
-@Composable private fun FloatingDetailTag(modifier: Modifier, onDelete: () -> Unit, onEdit: () -> Unit, onMove: () -> Unit, onNotes: () -> Unit, onRead: () -> Unit) {
+@Composable private fun FloatingDetailTag(modifier: Modifier, onDelete: () -> Unit, onMove: () -> Unit, onNotes: () -> Unit, onRead: () -> Unit) {
     val isDark = LocalIsDarkTheme.current
     val shape = AppRoundedCornerShape(32.dp)
     LiquidGlassSurface(
@@ -732,7 +758,6 @@ internal fun shouldStackDetailRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             TagIcon(AppIcons.Trash, stringResource(R.string.delete), onDelete)
-            TagIcon(AppIcons.PencilSimple, stringResource(R.string.book_detail_edit), onEdit)
             TagIcon(AppIcons.FolderSimple, stringResource(R.string.move_to_folder), onMove)
             TagIcon(AppIcons.Bookmark.regular, stringResource(R.string.bookmarks_notes), onNotes)
             ReadTagAction(onRead)
@@ -779,12 +804,6 @@ internal fun shouldStackDetailRow(
                 fontWeight = FontWeight.SemiBold
             )
         }
-    }
-}
-
-@Composable private fun EditBookDialog(book: Book, viewModel: HomeViewModel, onDismiss: () -> Unit) {
-    LiquidGlassDialog(onDismissRequest = onDismiss, backgroundScrimColor = Color.Transparent) {
-        EditInputDialog(stringResource(R.string.edit_book_info), listOf(Triple(stringResource(R.string.book_title_label), "", book.title), Triple(stringResource(R.string.book_author_label), "", book.author)), onDismiss, { values -> viewModel.updateBook(book.copy(title = values.getOrElse(0) { book.title }, author = values.getOrElse(1) { book.author })); onDismiss() })
     }
 }
 

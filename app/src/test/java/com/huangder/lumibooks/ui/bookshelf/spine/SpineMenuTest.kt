@@ -71,7 +71,6 @@ class SpineMenuTest {
                             open = { _, _ -> },
                             details = { detailsBookId = it.id },
                             favorite = {},
-                            editInfo = {},
                             customCover = {},
                             removeCustomCover = {},
                             tags = {},

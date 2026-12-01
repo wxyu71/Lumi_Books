@@ -437,8 +437,6 @@ fun BookshelfScreen(
 
     // 通知 NavGraph 隐藏/显示底部 TabBar
     // 编辑书本信息对话框状态
-    var showEditDialog by remember { mutableStateOf(false) }
-    var editingBook by remember { mutableStateOf<Book?>(null) }
 
     // 自定义封面：记录正在操作的书本
     var coverTargetBook by remember { mutableStateOf<Book?>(null) }
@@ -517,10 +515,6 @@ fun BookshelfScreen(
                 PendingBookMenuActionType.Tags -> {
                     tagTargetBook = currentBook
                     showTagSheet = true
-                }
-                PendingBookMenuActionType.EditInfo -> {
-                    editingBook = currentBook
-                    showEditDialog = true
                 }
                 PendingBookMenuActionType.BookDetails ->
                     BookDetailsActivity.start(context, currentBook.id)
@@ -746,11 +740,6 @@ fun BookshelfScreen(
         } else {
             filteredBooks.mapTo(linkedSetOf()) { it.id }
         }
-    }
-    val editBookFromList: (Book) -> Unit = { book ->
-        expandedListBookId = null
-        editingBook = book
-        showEditDialog = true
     }
     val openDetailsFromList: (Book) -> Unit = { book ->
         expandedListBookId = null
@@ -987,7 +976,6 @@ fun BookshelfScreen(
                         onFolderRemoveCover = removeFolderCoverFromList,
                         onFolderMove = moveFolderFromList,
                         onAddBook = { onAddBook(renderedFolderId) },
-                        onEditInfo = editBookFromList,
                         onBookDetails = openDetailsFromList,
                         onMoveToFolder = moveBookFromList,
                         onDelete = deleteBookFromList,
@@ -1139,7 +1127,6 @@ fun BookshelfScreen(
                         onFolderRemoveCover = removeFolderCoverFromList,
                         onFolderMove = moveFolderFromList,
                         onAddBook = { onAddBook(renderedFolderId) },
-                        onEditInfo = editBookFromList,
                         onBookDetails = openDetailsFromList,
                         onMoveToFolder = moveBookFromList,
                         onDelete = deleteBookFromList,
@@ -1282,11 +1269,6 @@ fun BookshelfScreen(
                 onBookClick = { book ->
                     onNavigateToReader(book, null)
                 },
-                onEditInfo = { book ->
-                    expandedSearchBookId = null
-                    editingBook = book
-                    showEditDialog = true
-                },
                 onBookDetails = { book ->
                     expandedSearchBookId = null
                     BookDetailsActivity.start(context, book.id)
@@ -1356,9 +1338,6 @@ fun BookshelfScreen(
             },
             onTags = { book ->
                 pendingContextMenuAction = PendingBookMenuAction(PendingBookMenuActionType.Tags, book)
-            },
-            onEditInfo = { book ->
-                pendingContextMenuAction = PendingBookMenuAction(PendingBookMenuActionType.EditInfo, book)
             },
             onBookDetails = { book ->
                 pendingContextMenuAction = PendingBookMenuAction(PendingBookMenuActionType.BookDetails, book)
@@ -1438,50 +1417,6 @@ fun BookshelfScreen(
                     }
                 }
             )
-        }
-
-        // ── 编辑书本信息对话框（卡片风格） ──
-        editingBook?.takeIf { showEditDialog }?.let { currentEditingBook ->
-            com.huangder.lumibooks.ui.components.LiquidGlassDialog(
-                onDismissRequest = {
-                    showEditDialog = false
-                    editingBook = null
-                },
-                modifier = Modifier.imePadding(),
-                backgroundScrimColor = Color.Transparent,
-                fallbackBlurRadius = 18.dp,
-                properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
-            ) {
-                com.huangder.lumibooks.ui.components.EditInputDialog(
-                    title = stringResource(R.string.edit_book_info),
-                    fields = listOf(
-                        Triple(
-                            stringResource(R.string.book_title_label),
-                            stringResource(R.string.book_title_original_hint),
-                            currentEditingBook.title
-                        ),
-                        Triple(
-                            stringResource(R.string.book_author_label),
-                            stringResource(R.string.book_author_original_hint),
-                            currentEditingBook.author
-                        )
-                    ),
-                    onBack = {
-                        showEditDialog = false
-                        editingBook = null
-                    },
-                    onConfirm = { values ->
-                        viewModel.updateBook(
-                            currentEditingBook.copy(
-                                title = values.getOrElse(0) { currentEditingBook.title },
-                                author = values.getOrElse(1) { currentEditingBook.author }
-                            )
-                        )
-                        showEditDialog = false
-                        editingBook = null
-                    }
-                )
-            }
         }
 
         tagTargetBook?.takeIf { showTagSheet }?.let { targetBook ->
@@ -1753,7 +1688,6 @@ internal fun BookshelfCollection(
     onExpandedFolderChange: (String?) -> Unit = {},
     onBookClick: (Book, Rect?) -> Unit,
     onAddBook: () -> Unit,
-    onEditInfo: (Book) -> Unit,
     onBookDetails: (Book) -> Unit = {},
     onMoveToFolder: (Book) -> Unit = {},
     onDelete: (Book) -> Unit,
@@ -1932,7 +1866,7 @@ internal fun BookshelfCollection(
                         enabled = coverFlowEnabled && !transitionInProgress,
                         actions = CoverFlowBookActions(
                             open = onBookClick, details = onBookDetails, favorite = onFavorite,
-                            editInfo = onEditInfo, customCover = onCustomCover, removeCustomCover = onRemoveCustomCover,
+                            customCover = onCustomCover, removeCustomCover = onRemoveCustomCover,
                             tags = onTags, notes = onBookmarksNotes, move = onMoveToFolder, delete = onDelete,
                             hide = onToggleHidden, archive = onArchive
                         ),
@@ -1959,7 +1893,7 @@ internal fun BookshelfCollection(
                         onFolderDelete = onFolderDelete,
                         actions = CoverFlowBookActions(
                             open = onBookClick, details = onBookDetails, favorite = onFavorite,
-                            editInfo = onEditInfo, customCover = onCustomCover, removeCustomCover = onRemoveCustomCover,
+                            customCover = onCustomCover, removeCustomCover = onRemoveCustomCover,
                             tags = onTags, notes = onBookmarksNotes, move = onMoveToFolder, delete = onDelete,
                             hide = onToggleHidden, archive = onArchive
                         ),
@@ -2091,7 +2025,6 @@ internal fun BookshelfCollection(
                                     )
                                 },
                                 onClick = { onBookClick(book, null) },
-                                onEditInfo = { onEditInfo(book) },
                                 onBookDetails = { onBookDetails(book) },
                                 onMoveToFolder = { onMoveToFolder(book) },
                                 onDelete = { onDelete(book) },
@@ -2983,7 +2916,6 @@ private enum class PendingBookMenuActionType {
     RemoveCustomCover,
     BookmarksNotes,
     Tags,
-    EditInfo,
     BookDetails,
     ToggleReadStatus,
     MoveToFolder,

@@ -237,7 +237,7 @@
     <string name="sponsor_title">개발 후원</string>
     <string name="sponsor_desc">기부: 마음에 드셨다면 개발을 후원해 주세요</string>
     <string name="sponsor_qr_desc">기부 QR 코드</string>
-    <string name="sponsor_quote">"마음에 드셨다면 밥 한 번 사주세요😊"</string>
+    <string name="sponsor_quote">"마음에 드셨다면 밥 한 번 사주세요"</string>
     <string name="sponsor_code_label">屿浮 님께 보내는 후원 코드</string>
     <string name="sponsor_thanks_title">꿈의 후원자</string>
     <string name="sponsor_dev_title">개발자</string>
@@ -279,7 +279,7 @@
     <string name="minutes_label">분</string>
     <string name="goal_minutes_label">목표 %d분</string>
     <string name="remaining_minutes">목표까지 %d분 남음</string>
-    <string name="goal_reached">🎉 목표 달성!</string>
+    <string name="goal_reached">목표 달성!</string>
     <string name="currently_reading">읽는 중</string>
     <string name="streak_days">%d일</string>
     <string name="edit_daily_goal">일일 목표 변경</string>

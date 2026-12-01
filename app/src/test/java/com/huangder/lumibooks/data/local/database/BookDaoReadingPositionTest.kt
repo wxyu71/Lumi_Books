@@ -46,6 +46,23 @@ class BookDaoReadingPositionTest {
     }
 
     @Test
+    fun editingOneMetadataFieldPreservesProgressAndRejectsStaleDraft() = runBlocking {
+        val dao = db.bookDao()
+        val original = checkNotNull(dao.getBookById("book"))
+        dao.updateReadingPosition("book", .4f, "new-position")
+        assertEquals(1, dao.compareAndSetBookText("book", true, "Book", "Long revised title", original.metadataUpdatedAt + 1))
+        assertEquals(1, dao.compareAndSetBookText("book", false, "Author", "Revised author", original.metadataUpdatedAt + 2))
+        assertEquals(0, dao.compareAndSetBookText("book", true, "Book", "Stale draft", original.metadataUpdatedAt + 3))
+        val saved = checkNotNull(dao.getBookById("book"))
+        assertEquals("Long revised title", saved.title)
+        assertEquals("Revised author", saved.author)
+        assertEquals(.4f, saved.readingProgress, 0f)
+        assertEquals("new-position", saved.locatorJson)
+        assertEquals("/books/book.epub", saved.filePath)
+        assertEquals(original.metadataUpdatedAt + 2, saved.metadataUpdatedAt)
+    }
+
+    @Test
     fun fullPositionUpdateClearsAnObsoleteChapterLocator() = runBlocking {
         db.bookDao().updateReadingPosition("book", .2f, null)
 

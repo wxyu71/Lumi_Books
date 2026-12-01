@@ -80,7 +80,6 @@ sealed class ContextMenuAction {
     data object RemoveCustomCover : ContextMenuAction()
     data object BookmarksNotes : ContextMenuAction()
     data object Tags : ContextMenuAction()
-    data object EditInfo : ContextMenuAction()
     data object ToggleHidden : ContextMenuAction()
     data object Archive : ContextMenuAction()
     data object ToggleWantToRead : ContextMenuAction()
@@ -105,7 +104,6 @@ fun BookContextMenuOverlay(
     onRemoveCustomCover: (Book) -> Unit = {},
     onBookmarksNotes: (Book) -> Unit = {},
     onTags: (Book) -> Unit = {},
-    onEditInfo: (Book) -> Unit = {},
     onBookDetails: (Book) -> Unit = {},
     onToggleReadStatus: (Book) -> Unit = {},
     onMoveToFolder: (Book) -> Unit = {},
@@ -176,7 +174,6 @@ fun BookContextMenuOverlay(
                         is ContextMenuAction.RemoveCustomCover -> onRemoveCustomCover(book)
                         is ContextMenuAction.BookmarksNotes -> onBookmarksNotes(book)
                         is ContextMenuAction.Tags -> onTags(book)
-                        is ContextMenuAction.EditInfo -> onEditInfo(book)
                         is ContextMenuAction.ToggleHidden -> onToggleHidden?.invoke(book)
                         is ContextMenuAction.Archive -> onArchive?.invoke(book)
                         is ContextMenuAction.ToggleWantToRead -> onToggleWantToRead?.invoke(book)
@@ -185,11 +182,7 @@ fun BookContextMenuOverlay(
                 hiddenLibrary = hiddenLibrary,
                 canToggleHidden = onToggleHidden != null,
                 canArchive = onArchive != null && !hiddenLibrary,
-                canToggleWantToRead = onToggleWantToRead != null && !hiddenLibrary,
-                onEditInfo = {
-                    state.dismiss()
-                    onEditInfo(book)
-                }
+                canToggleWantToRead = onToggleWantToRead != null && !hiddenLibrary
             )
         }
     }
@@ -279,8 +272,7 @@ private fun ContextMenuLayout(
     hiddenLibrary: Boolean,
     canToggleHidden: Boolean,
     canArchive: Boolean,
-    canToggleWantToRead: Boolean,
-    onEditInfo: () -> Unit
+    canToggleWantToRead: Boolean
 ) {
     val density = LocalDensity.current
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -342,7 +334,6 @@ private fun ContextMenuLayout(
             book = book,
             alpha = menuAlpha,
             compact = useCompactMiddlePanel,
-            onEditInfo = onEditInfo,
             modifier = Modifier.fillMaxWidth()
         )
 
@@ -366,14 +357,13 @@ private fun ContextMenuLayout(
     }
 }
 
-// ─── 信息面板（书名 + 作者 + 编辑） ─────────────────────────────
+// ─── 信息面板（书名 + 作者） ─────────────────────────────
 
 @Composable
 private fun BookInfoPanel(
     book: Book,
     alpha: Float = 1f,
     compact: Boolean = false,
-    onEditInfo: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val shape = AppRoundedCornerShape(
@@ -416,37 +406,6 @@ private fun BookInfoPanel(
             maxLines = 1
         )
 
-        Spacer(Modifier.height(16.dp))
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(0.5.dp)
-                .background(AppColors.Divider)
-        )
-
-        Spacer(Modifier.height(12.dp))
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .clip(AppRoundedCornerShape(AppRadius.sm))
-                .clickable { onEditInfo() }
-                .padding(vertical = 4.dp)
-        ) {
-            Icon(
-                imageVector = AppIcons.PencilSimple,
-                contentDescription = null,
-                tint = AppColors.Accent,
-                modifier = Modifier.size(16.dp)
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = stringResource(R.string.edit_book_info),
-                fontSize = AppType.Caption,
-                color = AppColors.Accent
-            )
-        }
     }
     }
 }

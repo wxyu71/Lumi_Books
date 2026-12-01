@@ -11,6 +11,7 @@ import androidx.compose.ui.unit.dp
 import com.huangder.lumibooks.ui.theme.EBookReaderTheme
 import com.huangder.lumibooks.ui.theme.MotionPreference
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -45,5 +46,6 @@ class MainTabHeaderTest {
         val offsetA = titleA.top - headerA.top
         val offsetB = titleB.top - headerB.top
         assertEquals(offsetA.value, offsetB.value, 1f)
+        assertTrue("title should have breathing room below the safe area", offsetA >= 48.dp)
     }
 }

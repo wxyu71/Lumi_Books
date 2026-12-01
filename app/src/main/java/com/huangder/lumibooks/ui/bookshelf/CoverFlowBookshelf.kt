@@ -339,7 +339,7 @@ internal fun CoverFlowBookshelf(
                             isDeleting = book.id in deletingBookIds, isSynced = book.id in syncedBookIds,
                             downloadState = downloadStates[book.id],
                             onExpandedChange = {}, onClick = {},
-                            onEditInfo = { actions.editInfo(book) }, onBookDetails = { actions.details(book) },
+                            onBookDetails = { actions.details(book) },
                             onMoveToFolder = { actions.move(book) }, onDelete = { actions.delete(book) },
                             onFavorite = { actions.favorite(book) }, onCustomCover = { actions.customCover(book) },
                             onRemoveCustomCover = { actions.removeCustomCover(book) }, onTags = { actions.tags(book) },

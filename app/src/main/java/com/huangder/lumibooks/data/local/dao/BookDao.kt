@@ -130,6 +130,18 @@ interface BookDao {
         updatedAt: Long
     ): Int
 
+    @Query("""
+        UPDATE books SET
+            title = CASE WHEN :titleField THEN :replacement ELSE title END,
+            author = CASE WHEN :titleField THEN author ELSE :replacement END,
+            metadataUpdatedAt = MAX(:updatedAt, metadataUpdatedAt + 1)
+        WHERE id = :bookId
+            AND (CASE WHEN :titleField THEN title ELSE author END) = :expected
+    """)
+    suspend fun compareAndSetBookText(
+        bookId: String, titleField: Boolean, expected: String, replacement: String, updatedAt: Long
+    ): Int
+
     @Query("UPDATE books SET sourceSha256 = :sha256 WHERE id = :bookId")
     suspend fun updateSourceSha256(bookId: String, sha256: String)
 

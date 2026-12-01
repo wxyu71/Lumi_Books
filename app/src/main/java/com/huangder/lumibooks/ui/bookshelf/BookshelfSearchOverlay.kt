@@ -180,7 +180,6 @@ internal fun BookshelfSearchOverlay(
     onDismiss: () -> Unit,
     onExpandedBookChange: (String?) -> Unit,
     onBookClick: (Book) -> Unit,
-    onEditInfo: (Book) -> Unit,
     onBookDetails: (Book) -> Unit,
     onMoveToFolder: (Book) -> Unit,
     onDelete: (Book) -> Unit,
@@ -347,7 +346,6 @@ internal fun BookshelfSearchOverlay(
                                     },
                                     onClick = { onBookClick(book) },
                                     onArchive = onArchive?.let { archive -> { archive(book) } },
-                                    onEditInfo = { onEditInfo(book) },
                                     onBookDetails = { onBookDetails(book) },
                                     onMoveToFolder = { onMoveToFolder(book) },
                                     onDelete = { onDelete(book) },
@@ -460,7 +458,6 @@ internal fun BookshelfSearchResultItem(
     downloadState: BookDownloadState? = null,
     onExpandedChange: () -> Unit,
     onClick: () -> Unit,
-    onEditInfo: () -> Unit,
     onBookDetails: () -> Unit = {},
     onMoveToFolder: () -> Unit = {},
     onDelete: () -> Unit,
@@ -569,7 +566,6 @@ internal fun BookshelfSearchResultItem(
                     visible = expanded,
                     onBookDetails = onBookDetails,
                     onMoveToFolder = onMoveToFolder,
-                    onEditInfo = onEditInfo,
                     onDelete = onDelete,
                     onFavorite = onFavorite,
                     onCustomCover = onCustomCover,
@@ -761,7 +757,6 @@ private fun SearchResultActionRow(
     visible: Boolean,
     onBookDetails: () -> Unit,
     onMoveToFolder: () -> Unit,
-    onEditInfo: () -> Unit,
     onDelete: () -> Unit,
     onFavorite: () -> Unit,
     onCustomCover: () -> Unit,
@@ -793,13 +788,6 @@ private fun SearchResultActionRow(
             visible = visible,
             animationIndex = 0,
             onClick = onBookDetails
-        )
-        SearchActionButton(
-            icon = AppIcons.PencilSimple,
-            contentDescription = stringResource(R.string.edit_book_info),
-            visible = visible,
-            animationIndex = 1,
-            onClick = onEditInfo
         )
         SearchActionButton(
             icon = AppIcons.Trash,

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="inline_book_metadata_save_failed">保存できなかったか、書籍情報が変更されました。キャンセルして再編集してください。</string>
+</resources>

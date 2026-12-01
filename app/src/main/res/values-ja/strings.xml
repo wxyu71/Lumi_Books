@@ -237,7 +237,7 @@
     <string name="sponsor_title">スポンサー</string>
     <string name="sponsor_desc">寄付：気に入ったら開発をサポートしてください</string>
     <string name="sponsor_qr_desc">寄付用QRコード</string>
-    <string name="sponsor_quote">「気に入ったら、おごってください😊」</string>
+    <string name="sponsor_quote">「気に入ったら、おごってください」</string>
     <string name="sponsor_code_label">Yufu の赞赏码</string>
     <string name="sponsor_thanks_title">夢のスポンサー</string>
     <string name="sponsor_dev_title">開発者</string>
@@ -279,7 +279,7 @@
     <string name="minutes_label">分</string>
     <string name="goal_minutes_label">目標：%d分</string>
     <string name="remaining_minutes">あと%d分で目標達成</string>
-    <string name="goal_reached">🎉 目標達成！</string>
+    <string name="goal_reached">目標達成！</string>
     <string name="currently_reading">読書中</string>
     <string name="streak_days">%d日連続</string>
     <string name="edit_daily_goal">日次目標を変更</string>

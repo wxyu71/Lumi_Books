@@ -1,5 +1,6 @@
 package com.huangder.lumibooks.ui.home
 import com.huangder.lumibooks.ui.icons.AppIcons
+import com.huangder.lumibooks.ui.icons.ControlIcon
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.ScrollState
@@ -291,7 +292,6 @@ private fun TodayReadingContent(
     val todayStatusText = stringResource(
         if (hasReadToday) R.string.today_read_status_done else R.string.today_read_status_empty
     )
-    val todayEmoji = if (hasReadToday) "📖 ✅ 🌿" else "🌙 ☕ 📚"
 
     Text(
         text = if (hasGoal) stringResource(R.string.today_reading_label) else todayStatusText,
@@ -359,22 +359,6 @@ private fun TodayReadingContent(
             textAlign = TextAlign.Center
         )
     } else {
-        Text(
-            text = todayEmoji,
-            fontSize = 40.sp,
-            modifier = Modifier.fillMaxWidth(),
-            textAlign = TextAlign.Center
-        )
-        Spacer(modifier = Modifier.height(10.dp))
-        Text(
-            text = todayStatusText,
-            fontSize = AppType.Display,
-            fontWeight = FontWeight.Bold,
-            color = textPrimary,
-            modifier = Modifier.fillMaxWidth(),
-            textAlign = TextAlign.Center
-        )
-        Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = stringResource(
                 if (hasReadToday) R.string.today_read_message_done else R.string.today_read_message_empty
@@ -474,7 +458,7 @@ private fun WeeklyCheckIn(
                     contentAlignment = Alignment.Center
                 ) {
                     if (achieved) {
-                        Text("✓", fontSize = AppType.BodySmall, fontWeight = FontWeight.Bold, color = Color.White)
+                        ControlIcon(AppIcons.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                     }
                 }
                 Spacer(modifier = Modifier.height(6.dp))

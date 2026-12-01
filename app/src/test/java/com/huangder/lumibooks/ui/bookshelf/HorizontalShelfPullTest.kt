@@ -64,7 +64,7 @@ class HorizontalShelfPullTest {
                             deletingBookIds = emptySet(), topPadding = 0.dp, bottomPadding = 0.dp,
                             enabled = true, sceneKey = "pull-test",
                             actions = CoverFlowBookActions(
-                                open = { _, _ -> bookOpens++ }, details = {}, favorite = {}, editInfo = {},
+                                open = { _, _ -> bookOpens++ }, details = {}, favorite = {},
                                 customCover = {}, removeCustomCover = {}, tags = {}, notes = {}, move = {}, delete = {}
                             ),
                             onFolderClick = {}, onSelectionToggle = {}, onHaptic = {}, onMenuVisibleChange = {}

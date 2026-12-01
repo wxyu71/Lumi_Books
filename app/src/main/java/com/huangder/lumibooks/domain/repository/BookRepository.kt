@@ -3,6 +3,8 @@ package com.huangder.lumibooks.domain.repository
 import com.huangder.lumibooks.domain.model.Book
 import kotlinx.coroutines.flow.Flow
 
+enum class BookTextField { TITLE, AUTHOR }
+
 interface BookRepository {
     fun getAllBooks(): Flow<List<Book>>
     fun searchBooks(query: String): Flow<List<Book>>
@@ -22,6 +24,14 @@ interface BookRepository {
         author: String,
         newCoverPath: String? = null
     ): Boolean
+    /** Compare only the edited field; do not replace a stale reading-position snapshot. */
+    suspend fun compareAndSetBookText(bookId: String, field: BookTextField, expected: String, replacement: String): Boolean {
+        val current = getBookById(bookId) ?: return false
+        return when (field) {
+            BookTextField.TITLE -> current.title == expected && compareAndSetBookMetadata(current, replacement, current.author)
+            BookTextField.AUTHOR -> current.author == expected && compareAndSetBookMetadata(current, current.title, replacement)
+        }
+    }
     /** Moves books into or out of the hidden library in one write. */
     suspend fun setBooksHidden(bookIds: Collection<String>, hidden: Boolean)
     /** Archives without changing reading history or shelf organisation. */
