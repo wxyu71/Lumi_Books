@@ -279,6 +279,7 @@ fun BookDetailsScreen(
     var coverOpen by remember { mutableStateOf(false) }
     var deleteOpen by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val shareTitle = stringResource(R.string.book_share_file)
     val folderMoveSuccessFormat = stringResource(R.string.folder_move_success)
     val libraryRootTitle = stringResource(R.string.library_root)
     val resourceLocale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0] ?: java.util.Locale.ROOT
@@ -352,7 +353,7 @@ fun BookDetailsScreen(
                             shareScope.launch {
                                 try {
                                     val send = withContext(Dispatchers.IO) { buildBookShareIntent(context, book) }
-                                    context.startActivity(Intent.createChooser(send, context.getString(R.string.book_share_file)))
+                                    context.startActivity(Intent.createChooser(send, shareTitle))
                                 } catch (cancelled: CancellationException) {
                                     throw cancelled
                                 } catch (_: Exception) {
