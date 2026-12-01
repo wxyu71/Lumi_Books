@@ -14,9 +14,8 @@ import com.huangder.lumibooks.ui.theme.*
 
 /**
  * One header geometry for every main tab (Home, Library, Statistics), so their large titles sit
- * at exactly the same height: status bar + 12dp, a fixed-height eyebrow slot (Health-style date
- * or summary line, may be empty), then the title row. Title top lands at status bar + 32dp at the
- * default font scale, matching the former Home header.
+ * at the same height, with breathing room below the safe area and a common eyebrow
+ * slot (date or summary, may be empty). Reserve space for scaled text and respect display cutouts.
  */
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
@@ -28,17 +27,17 @@ internal fun MainTabHeader(
     trailing: @Composable RowScope.() -> Unit = {},
     title: @Composable RowScope.() -> Unit
 ) {
-    val statusTop = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding()
+    val statusTop = WindowInsets.statusBarsIgnoringVisibility.union(WindowInsets.displayCutout).asPaddingValues().calculateTopPadding()
     // Full line box of the Footnote style (ascent + descent), so descenders are never clipped.
     val eyebrowHeight = with(LocalDensity.current) { AppType.Footnote.toDp() } * 1.55f
     Column(modifier.fillMaxWidth().padding(horizontal = horizontalPadding)) {
-        Spacer(Modifier.height((if (includeStatusBar) statusTop else 0.dp) + 12.dp))
+        Spacer(Modifier.height((if (includeStatusBar) statusTop else 0.dp) + 28.dp))
         Box(Modifier.fillMaxWidth().height(eyebrowHeight), Alignment.CenterStart) {
             if (!eyebrow.isNullOrBlank()) Text(eyebrow, color = AppColors.TextSecondary, fontSize = AppType.Footnote,
                 fontWeight = FontWeight.SemiBold, letterSpacing = .02.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.wrapContentHeight(Alignment.CenterVertically, unbounded = true))
         }
-        Spacer(Modifier.height((20.dp - eyebrowHeight).coerceAtLeast(0.dp)))
+        Spacer(Modifier.height((24.dp - eyebrowHeight).coerceAtLeast(4.dp)))
         Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, content = title)
             trailing()
