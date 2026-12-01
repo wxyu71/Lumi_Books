@@ -129,7 +129,7 @@ import kotlinx.coroutines.launch
 
 data class TabItem(
     val icons: IconPair,
-    @StringRes val titleRes: Int,
+    @param:StringRes val titleRes: Int,
     val testTag: String
 )
 

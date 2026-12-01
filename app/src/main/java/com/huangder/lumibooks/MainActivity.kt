@@ -288,7 +288,7 @@ class MainActivity : ComponentActivity() {
             ?.getStringExtra(EXTRA_OPEN_BOOK_ID)
             ?.takeIf { it.isNotBlank() }
         requestedOpenBookId = requestedBookId
-        if (requestedBookId != null && intent?.getBooleanExtra(EXTRA_RELOAD_READING_POSITION, false) == true) {
+        if (requestedBookId != null && intent.getBooleanExtra(EXTRA_RELOAD_READING_POSITION, false)) {
             requestedReloadBookId = requestedBookId
             readingPositionReloadToken++
         }

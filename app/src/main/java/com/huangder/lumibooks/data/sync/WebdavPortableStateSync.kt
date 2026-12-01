@@ -30,7 +30,7 @@ data class PortableStateSyncResult(
 
 @Singleton
 class WebdavPortableStateSync @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
     private val client: WebdavClient,
     private val snapshotManager: PortableSnapshotManager
 ) {

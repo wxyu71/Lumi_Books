@@ -203,12 +203,12 @@ private fun HelpCode(label: String, value: String) {
 }
 
 internal data class ReplacementHelpExample(
-    @StringRes val title: Int,
-    @StringRes val body: Int,
-    @StringRes val find: Int,
-    @StringRes val value: Int?,
-    @StringRes val before: Int,
-    @StringRes val after: Int,
+    @param:StringRes val title: Int,
+    @param:StringRes val body: Int,
+    @param:StringRes val find: Int,
+    @param:StringRes val value: Int?,
+    @param:StringRes val before: Int,
+    @param:StringRes val after: Int,
     val space: Boolean = false
 )
 

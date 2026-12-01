@@ -38,7 +38,7 @@ data class ReadingJournalState(
  * [LOCAL_KEY_PREFIX] are per device and stay out of backups; retention is portable.
  */
 @Singleton
-class ReadingJournalSettings @Inject constructor(@ApplicationContext private val context: Context) {
+class ReadingJournalSettings @Inject constructor(@param:ApplicationContext private val context: Context) {
     val state: Flow<ReadingJournalState> = context.dataStore.data.map(::read)
 
     suspend fun current(): ReadingJournalState = read(context.dataStore.data.first())

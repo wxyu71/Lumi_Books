@@ -41,7 +41,7 @@ internal fun normalizeExternalTtsPlaybackRate(rate: Float): Float = rate.coerceI
  * the controller resumes it.
  */
 class ExternalTtsAudioPlayer(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
     private val audioHandler: Handler
 ) {
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager

@@ -39,7 +39,7 @@ data class PortableSnapshotBundle(
 
 @Singleton
 class PortableSnapshotManager internal constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
     private val database: AppDatabase,
     private val dataStoreManager: DataStoreManager,
     private val syncIdentityStore: SyncIdentityStore,

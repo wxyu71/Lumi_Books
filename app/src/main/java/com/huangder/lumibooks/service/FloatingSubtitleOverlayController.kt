@@ -51,7 +51,7 @@ import kotlin.math.abs
 
 @Singleton
 class FloatingSubtitleOverlayController @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
     private val dataStoreManager: DataStoreManager,
     private val ttsController: TtsController,
     private val bookRepository: BookRepository,

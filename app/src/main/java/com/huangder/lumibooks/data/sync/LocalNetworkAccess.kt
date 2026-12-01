@@ -107,7 +107,7 @@ internal fun localNetworkAccessState(
 
 @Singleton
 class LocalNetworkAccessManager @Inject constructor(
-    @ApplicationContext private val context: Context
+    @param:ApplicationContext private val context: Context
 ) {
     suspend fun stateFor(serverUrl: String): LocalNetworkAccessState {
         val host = LocalNetworkTargetClassifier.hostFromUrl(serverUrl)

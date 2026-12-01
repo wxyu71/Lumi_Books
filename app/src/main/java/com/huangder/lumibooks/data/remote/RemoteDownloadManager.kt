@@ -53,7 +53,7 @@ sealed interface RemoteDownloadState {
  */
 @Singleton
 class RemoteDownloadManager @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
     private val store: RemoteLibraryStore,
     private val opdsClient: OpdsClient,
     private val webdavClient: WebdavLibraryClient,

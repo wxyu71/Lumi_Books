@@ -38,7 +38,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class DictionaryRepository @Inject constructor(@ApplicationContext private val context: Context) {
+class DictionaryRepository @Inject constructor(@param:ApplicationContext private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val root = File(context.noBackupFilesDir, "dictionaries")
     private val stateFile = AtomicFile(File(root, "state.json"))
