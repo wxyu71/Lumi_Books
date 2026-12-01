@@ -224,7 +224,7 @@ data class ReaderPreferencesSnapshot(
 
 @Singleton
 class DataStoreManager @Inject constructor(
-    @ApplicationContext private val context: Context
+    @param:ApplicationContext private val context: Context
 ) : TtsSettingsStore {
     // Application-owned writer finishes final slider commits even when the reader closes.
     private val imageAdjustmentWrites = kotlinx.coroutines.channels.Channel<Pair<String,

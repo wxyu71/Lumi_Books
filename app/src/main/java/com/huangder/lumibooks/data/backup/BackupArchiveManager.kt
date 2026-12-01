@@ -24,7 +24,7 @@ data class BackupArchiveResult(val sizeBytes: Long, val itemCount: Int)
 
 @Singleton
 class BackupArchiveManager @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
     private val snapshotManager: PortableSnapshotManager,
     private val legacyBackupImporter: LegacyBackupImporter
 ) {
