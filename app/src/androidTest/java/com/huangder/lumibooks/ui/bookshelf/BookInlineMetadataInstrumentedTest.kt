@@ -59,6 +59,12 @@ class BookInlineMetadataInstrumentedTest {
         return compose.onNode(matcher).assertIsDisplayed()
     }
 
+    // getUnclippedBoundsInRoot returns DpRect; derive height from its vertical edges.
+    private fun editorHeightDp(editor: SemanticsNodeInteraction): Float {
+        val bounds = editor.getUnclippedBoundsInRoot()
+        return (bounds.bottom - bounds.top).value
+    }
+
     private fun awaitSaved(id: String, title: String, author: String) {
         compose.waitUntil(20_000) {
             runBlocking { dao.getBookById(id)?.let { it.title == title && it.author == author } == true }
@@ -87,16 +93,16 @@ class BookInlineMetadataInstrumentedTest {
                 awaitField(original)
                 compose.onNode(editable(original)).performTouchInput { doubleClick() }
                 val editor = awaitEditor(R.string.book_title_label)
-                val shortHeight = editor.getUnclippedBoundsInRoot().height
+                val shortHeight = editorHeightDp(editor)
                 editor.performTextReplacement(longTitle)
                 val layouts = mutableListOf<TextLayoutResult>()
                 editor.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
                 assertTrue("Long title must wrap", layouts.single().lineCount > 1)
-                val boundedHeight = editor.getUnclippedBoundsInRoot().height
+                val boundedHeight = editorHeightDp(editor)
                 assertTrue("Long title editor must grow", boundedHeight > shortHeight)
                 editor.performTextReplacement(longTitle.repeat(4))
                 assertEquals("Long title editor must stop growing at its line cap",
-                    boundedHeight.value, editor.getUnclippedBoundsInRoot().height.value, 1f)
+                    boundedHeight, editorHeightDp(editor), 1f)
                 editor.performTextReplacement(longTitle)
                 editor.performTextInputSelection(TextRange(0))
                 editor.performTextInput("Beginning ")
@@ -112,15 +118,15 @@ class BookInlineMetadataInstrumentedTest {
                 awaitField(author)
                 compose.onNode(editable(author)).performTouchInput { longClick() }
                 val authorEditor = awaitEditor(R.string.book_author_label)
-                val shortAuthorHeight = authorEditor.getUnclippedBoundsInRoot().height
+                val shortAuthorHeight = editorHeightDp(authorEditor)
                 authorEditor.performTextReplacement(("Long author name ").repeat(20))
                 val authorLayouts = mutableListOf<TextLayoutResult>()
                 authorEditor.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(authorLayouts) }
                 assertTrue("Long author must wrap", authorLayouts.single().lineCount > 1)
-                val authorHeight = authorEditor.getUnclippedBoundsInRoot().height
+                val authorHeight = editorHeightDp(authorEditor)
                 assertTrue(authorHeight >= shortAuthorHeight)
                 authorEditor.performTextReplacement(("Long author name ").repeat(40))
-                assertEquals(authorHeight.value, authorEditor.getUnclippedBoundsInRoot().height.value, 1f)
+                assertEquals(authorHeight, editorHeightDp(authorEditor), 1f)
                 authorEditor.performTextReplacement(revisedAuthor)
                 compose.onNodeWithContentDescription(label(R.string.save)).performClick()
                 awaitSaved(id, revised, revisedAuthor)
