@@ -1037,7 +1037,6 @@ private fun SpineBookMenu(
             keepMenuOpen = true, run = { actions.favorite(book) }))
         add(MenuAction(AppIcons.Bookmark.regular, stringResource(R.string.spine_menu_notes), run = { actions.notes(book) }))
         add(MenuAction(AppIcons.Tag, stringResource(R.string.spine_menu_tags), run = { actions.tags(book) }))
-        add(MenuAction(AppIcons.PencilSimple, stringResource(R.string.spine_menu_edit), run = { actions.editInfo(book) }))
         add(MenuAction(AppIcons.Image, stringResource(R.string.spine_menu_cover), run = { actions.customCover(book) }))
         if (FileUtils.isCustomCover(book.coverPath)) {
             add(MenuAction(AppIcons.ArrowCounterClockwise, stringResource(R.string.spine_menu_restore_cover),

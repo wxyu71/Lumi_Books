@@ -57,7 +57,6 @@ import com.huangder.lumibooks.ui.bookshelf.CustomCoverSourceSheet
 import com.huangder.lumibooks.ui.bookshelf.rememberBookContextMenuState
 import com.huangder.lumibooks.ui.components.CloudAwareBookDeleteDialog
 import com.huangder.lumibooks.ui.components.ConfigurableBackHandler
-import com.huangder.lumibooks.ui.components.EditInputDialog
 import com.huangder.lumibooks.ui.components.LiquidGlassDialog
 import com.huangder.lumibooks.ui.components.ProvideLiquidGlassBackdrop
 import com.huangder.lumibooks.ui.home.HomeViewModel
@@ -98,7 +97,6 @@ fun HiddenLibraryScreen(
     /** Books playing the shrink-and-fade before they leave this page. */
     var leavingIds by remember { mutableStateOf(emptySet<String>()) }
     var pendingDelete by remember { mutableStateOf(emptyList<Book>()) }
-    var editingBook by remember { mutableStateOf<Book?>(null) }
     var coverSourceBook by remember { mutableStateOf<Book?>(null) }
     var coverTargetBook by remember { mutableStateOf<Book?>(null) }
 
@@ -226,7 +224,6 @@ fun HiddenLibraryScreen(
                         onExpandedBookChange = { expandedListBookId = it },
                         onBookClick = onOpenBook,
                         onAddBook = {},
-                        onEditInfo = { expandedListBookId = null; editingBook = it },
                         onBookDetails = { BookDetailsActivity.start(context, it.id) },
                         onDelete = { expandedListBookId = null; pendingDelete = listOf(it) },
                         onFavorite = {},
@@ -250,7 +247,6 @@ fun HiddenLibraryScreen(
                 onCustomCover = { coverSourceBook = it },
                 onRemoveCustomCover = viewModel::removeCustomCover,
                 onBookmarksNotes = openNotes,
-                onEditInfo = { editingBook = it },
                 onBookDetails = { BookDetailsActivity.start(context, it.id) },
                 onToggleReadStatus = { viewModel.updateBook(it.toggleReadStatus()) },
                 onToggleHidden = { unhide(setOf(it.id)) },
@@ -273,28 +269,6 @@ fun HiddenLibraryScreen(
                 runCatching { CoverSearchActivity.start(context, book.id, book.title) }
             }
         )
-    }
-    editingBook?.let { book ->
-        LiquidGlassDialog(
-            onDismissRequest = { editingBook = null },
-            modifier = Modifier.imePadding(),
-            backgroundScrimColor = Color.Transparent,
-            fallbackBlurRadius = 18.dp,
-            properties = DialogProperties(usePlatformDefaultWidth = false)
-        ) {
-            EditInputDialog(
-                title = stringResource(R.string.edit_book_info),
-                fields = listOf(
-                    Triple(stringResource(R.string.book_title_label), stringResource(R.string.book_title_original_hint), book.title),
-                    Triple(stringResource(R.string.book_author_label), stringResource(R.string.book_author_original_hint), book.author)
-                ),
-                onBack = { editingBook = null },
-                onConfirm = { values ->
-                    viewModel.updateBook(book.copy(title = values.getOrElse(0) { book.title }, author = values.getOrElse(1) { book.author }))
-                    editingBook = null
-                }
-            )
-        }
     }
     if (pendingDelete.isNotEmpty()) {
         val targets = pendingDelete
