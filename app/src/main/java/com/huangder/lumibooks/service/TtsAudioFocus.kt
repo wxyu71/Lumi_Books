@@ -23,8 +23,8 @@ internal fun ttsAudioFocusActionForChange(
     pausedForLoss: Boolean
 ): TtsAudioFocusAction = when (change) {
     AudioManager.AUDIOFOCUS_LOSS -> TtsAudioFocusAction.PAUSE_FOR_PERMANENT_LOSS
-    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> TtsAudioFocusAction.PAUSE_FOR_TRANSIENT_LOSS
-    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> TtsAudioFocusAction.IGNORE
+    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> TtsAudioFocusAction.PAUSE_FOR_TRANSIENT_LOSS
     AudioManager.AUDIOFOCUS_GAIN ->
         if (pausedForLoss) TtsAudioFocusAction.RESUME_AFTER_LOSS else TtsAudioFocusAction.IGNORE
     else -> TtsAudioFocusAction.IGNORE
@@ -43,7 +43,7 @@ internal fun shouldHoldTtsAudioFocus(
 /**
  * 系统 TTS 引擎播放时自身不持有音频焦点，部分机型因此把耳机媒体按键路由给“上次播放音频的应用”。
  * 听书（系统引擎）播放期间由本控制器持有可 duck 焦点，让背景音乐可继续播放；
- * 通知音只触发 duck 时继续朗读，被电话等短暂独占时暂停并在焦点恢复后继续。
+ * 暂时失去焦点（包括 duck 请求）时暂停语音，焦点恢复后按会话播放意图继续。
  *
  * AI/第三方 TTS 引擎由它自己的播放器管理焦点，这里不重复请求。
  */
@@ -60,10 +60,11 @@ internal class TtsAudioFocusController(
 
     private var focusRequest: AudioFocusRequest? = null
     private var holding = false
-    private var pausedForLoss = false
+    private var focusGeneration = 0L
 
-    private val listener = AudioManager.OnAudioFocusChangeListener { change ->
-        val action = ttsAudioFocusActionForChange(change, pausedForLoss)
+    private fun listener(generation: Long) = AudioManager.OnAudioFocusChangeListener { change ->
+        if (generation != focusGeneration) return@OnAudioFocusChangeListener
+        val action = ttsAudioFocusActionForChange(change, ttsController.pausedForAudioFocus.value)
         logTtsServiceEvent(
             event = "audio_focus_changed",
             controller = ttsController,
@@ -74,31 +75,11 @@ internal class TtsAudioFocusController(
                 "outputTypes" to outputDeviceTypes()
             )
         )
-        when (action) {
-            TtsAudioFocusAction.PAUSE_FOR_TRANSIENT_LOSS -> {
-                if (ttsController.playbackState.value == TtsPlaybackState.PLAYING) {
-                    pausedForLoss = true
-                    ttsController.pause()
-                }
-            }
-            TtsAudioFocusAction.PAUSE_FOR_PERMANENT_LOSS -> {
-                pausedForLoss = false
-                if (ttsController.playbackState.value == TtsPlaybackState.PLAYING) {
-                    ttsController.pause()
-                }
-            }
-            TtsAudioFocusAction.RESUME_AFTER_LOSS -> {
-                if (pausedForLoss) {
-                    ttsController.resume(recordUse = false)
-                }
-            }
-            TtsAudioFocusAction.IGNORE -> Unit
-        }
+        ttsController.onSystemAudioFocusChanged(change)
     }
 
     /** 按当前会话状态与引擎类型同步焦点持有状态。 */
-    fun update(playbackState: TtsPlaybackState, usesSystemEngine: Boolean) {
-        if (playbackState == TtsPlaybackState.PLAYING) pausedForLoss = false
+    fun update(playbackState: TtsPlaybackState, usesSystemEngine: Boolean, pausedForLoss: Boolean) {
         val shouldHold = shouldHoldTtsAudioFocus(
             playbackState = playbackState,
             usesSystemEngine = usesSystemEngine,
@@ -121,6 +102,7 @@ internal class TtsAudioFocusController(
 
     fun release() {
         if (!holding && focusRequest == null) return
+        focusGeneration++
         val abandonResult = focusRequest?.let { request ->
             runCatching { audioManager.abandonAudioFocusRequest(request) }.getOrNull()
         }
@@ -135,14 +117,15 @@ internal class TtsAudioFocusController(
         )
         focusRequest = null
         holding = false
-        pausedForLoss = false
     }
 
     private fun acquire() {
         if (holding) return
+        val generation = ++focusGeneration
         val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
             .setAudioAttributes(attributes)
-            .setOnAudioFocusChangeListener(listener, mainHandler)
+            .setWillPauseWhenDucked(true)
+            .setOnAudioFocusChangeListener(listener(generation), mainHandler)
             .build()
         val result = runCatching { audioManager.requestAudioFocus(request) }
             .getOrElse { error ->

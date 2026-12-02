@@ -1,5 +1,6 @@
 package com.huangder.lumibooks.tts
 
+import android.media.AudioManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -2163,6 +2164,66 @@ class TtsControllerTest {
         }
     }
 
+    @Test fun systemAndExternalFocusResumeOnlyTransientInterruptionNotUserPause() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            for (external in listOf(false, true)) {
+                val system = FakePlaybackEngine(canResumeWithoutRestart = true)
+                val ai = FakePlaybackEngine(isExternal = true, canResumeWithoutRestart = true)
+                val store = FakeSettingsStore(if (external) TtsProviderSelection.AiModel else TtsProviderSelection.SystemDefault)
+                val controller = controller(system, ai, store)
+                val engine = if (external) ai else system
+                fun focus(change: Int) {
+                    if (external) engine.focus(change) else controller.onSystemAudioFocusChanged(change)
+                }
+                try {
+                    controller.start("book", FakePageSource(page(0, "One. Two.")), 0, 0)
+                    runCurrent()
+                    val utterance = engine.lastUtteranceId
+                    for (loss in listOf(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT, AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)) {
+                        focus(loss)
+                        runCurrent()
+                        assertEquals(TtsPlaybackState.PAUSED, controller.playbackState.value)
+                        assertTrue(controller.pausedForAudioFocus.value)
+                        focus(AudioManager.AUDIOFOCUS_GAIN)
+                        runCurrent()
+                        assertEquals(TtsPlaybackState.PLAYING, controller.playbackState.value)
+                        assertFalse(controller.pausedForAudioFocus.value)
+                        assertEquals(utterance, engine.lastUtteranceId)
+                        assertEquals(listOf("One."), engine.spokenTexts)
+                    }
+                    focus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+                    runCurrent()
+                    controller.pause()
+                    runCurrent()
+                    focus(AudioManager.AUDIOFOCUS_GAIN)
+                    runCurrent()
+                    assertEquals(TtsPlaybackState.PAUSED, controller.playbackState.value)
+                    assertFalse(controller.pausedForAudioFocus.value)
+                    controller.resume()
+                    runCurrent()
+                    focus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+                    runCurrent()
+                    focus(AudioManager.AUDIOFOCUS_LOSS)
+                    runCurrent()
+                    focus(AudioManager.AUDIOFOCUS_GAIN)
+                    runCurrent()
+                    assertEquals(TtsPlaybackState.PAUSED, controller.playbackState.value)
+                    assertFalse(controller.pausedForAudioFocus.value)
+                    controller.resume()
+                    runCurrent()
+                    focus(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+                    runCurrent()
+                    controller.stop()
+                    runCurrent()
+                    focus(AudioManager.AUDIOFOCUS_GAIN)
+                    runCurrent()
+                    assertEquals(TtsPlaybackState.IDLE, controller.playbackState.value)
+                } finally { controller.shutdown(); runCurrent() }
+            }
+        } finally { Dispatchers.resetMain() }
+    }
+
     @Test
     fun inactiveEngineInterruptionCannotPauseCurrentSession() = runTest {
         val main = StandardTestDispatcher(testScheduler)
@@ -2737,6 +2798,7 @@ class TtsControllerTest {
         fun range(utteranceId: String, start: Int, end: Int) =
             listener.onRangeStart(utteranceId, start, end)
         fun interrupt() = listener.onPlaybackInterrupted()
+        fun focus(change: Int) = listener.onAudioFocusChanged(lastUtteranceId, change)
 
         override suspend fun pause() { if (!canResumeWithoutRestart) queued.clear() }
         override suspend fun resume(): Boolean = canResumeWithoutRestart
