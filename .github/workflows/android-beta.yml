@@ -135,6 +135,9 @@ jobs:
       - name: Run the complete Android 13+ JVM suite
         id: jvm_test
         shell: bash
+        env:
+          # Use Gradle's native class-level scheduling; no test filters or retries.
+          LUMI_JVM_TEST_FORKS: '2'
         run: |
           set -euo pipefail
           mkdir -p test-logs/jvm
@@ -459,8 +462,10 @@ jobs:
 
   device-smoke:
     name: Emulator API ${{ matrix.api }} integration + UI + screenshots
-    needs: [policy, verify, quality, apk, diagnostic, release]
-    if: ${{ needs.policy.result == 'success' && needs.verify.result == 'success' && needs.quality.result == 'success' && needs.apk.result == 'success' && needs.diagnostic.result == 'success' && needs.release.result == 'success' }}
+    # The debug APK/cache is the only P3 input to connectedDebugAndroidTest.
+    # Release and Diagnostic still gate publication in ci-gate below.
+    needs: [policy, verify, quality, apk]
+    if: ${{ needs.policy.result == 'success' && needs.verify.result == 'success' && needs.quality.result == 'success' && needs.apk.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 80
     strategy:
