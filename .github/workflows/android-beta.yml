@@ -135,9 +135,7 @@ jobs:
       - name: Run the complete Android 13+ JVM suite
         id: jvm_test
         shell: bash
-        env:
-          # Use Gradle's native class-level scheduling; no test filters or retries.
-          LUMI_JVM_TEST_FORKS: '2'
+        timeout-minutes: 20
         run: |
           set -euo pipefail
           mkdir -p test-logs/jvm

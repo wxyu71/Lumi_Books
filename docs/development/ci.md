@@ -34,7 +34,7 @@ APK、Diagnostic、Release 都必须等 JVM 与 Lint 成功后才启动；emulat
 
 PR lane 设置 `robolectric.enabledSdks=33,35,36` 并预取相应 Android JAR，减少普通 PR 的下载成本。显式要求旧 SDK 的测试不会被宣称为 PR 已覆盖。
 
-每周 legacy lane 设置 `LUMI_ROBOLECTRIC_LEGACY=1`，额外准备 API 26/28/29/30/31/32/34，随后运行同一个标准 `:app:testDebugUnitTest`。两条 lane 使用相同的测试发现逻辑，没有自定义 test shard。现代全量 JVM 测试通过 `LUMI_JVM_TEST_FORKS=2` 启用两个 Gradle 原生隔离 worker（每个 1536 MiB、每 100 个类重建），smoke 和 legacy 保持单 worker。
+每周 legacy lane 设置 `LUMI_ROBOLECTRIC_LEGACY=1`，额外准备 API 26/28/29/30/31/32/34，随后运行同一个标准 `:app:testDebugUnitTest`。两条 lane 使用相同的测试发现逻辑，没有自定义 test shard。JVM 测试保持单 worker 和原有 worker 生命周期；现代全量 JVM 步骤设置 20 分钟超时，防止异常挂起耗尽整个 Job 的时限。
 
 ## Emulator
 

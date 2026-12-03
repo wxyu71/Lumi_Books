@@ -349,12 +349,9 @@ robolectricSdkVersions.forEachIndexed { index, version ->
 tasks.withType<Test>().configureEach {
     if (System.getenv("CI") == "true") dependsOn(robolectricSdkDownload)
     if (name == "testDebugUnitTest" && System.getenv("CI") == "true") {
-        // Keep legacy/local CI at one fork. The blocking modern suite can opt
-        // into two isolated Gradle test workers; the CLI caps total workers at two.
-        // Preserve class discovery, SDK selection and worker lifetime.
-        val ciForks = providers.environmentVariable("LUMI_JVM_TEST_FORKS").orElse("1").get().toInt()
-        require(ciForks in 1..2) { "LUMI_JVM_TEST_FORKS must be 1 or 2" }
-        maxParallelForks = ciForks
+        // A single fork at a time protects the hosted runner from Gradle + Robolectric OOM.
+        // A bounded worker lifetime prevents one test's static state leaking indefinitely.
+        maxParallelForks = 1
         forkEvery = 100
         maxHeapSize = "1536m"
         testLogging {
