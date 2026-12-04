@@ -7354,8 +7354,6 @@ private fun AutoReadingControl(
     val menuHost = LocalLiquidGlassMenuHost.current
     val menuId = remember { Any() }
     var anchorBounds by remember { mutableStateOf(Rect.Zero) }
-    var previewSpeed by remember(speed) { mutableFloatStateOf(speed) }
-    val speedLabel = stringResource(R.string.auto_reading_speed)
     val pauseLabel = stringResource(if (paused) R.string.auto_reading_resume else R.string.auto_reading_pause)
     val closeLabel = stringResource(R.string.auto_reading_close)
     Box(modifier = modifier) {
@@ -7388,23 +7386,11 @@ private fun AutoReadingControl(
                         forceSolid = forceSolid,
                         content = { enabled, select ->
                             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(speedLabel, color = contentColor, fontSize = AppType.Footnote,
-                                        modifier = Modifier.weight(1f))
-                                    Text("${"%.2f".format(java.util.Locale.ROOT, previewSpeed)}x",
-                                        color = contentColor.copy(alpha = 0.72f), fontSize = AppType.Caption)
-                                }
-                                com.huangder.lumibooks.ui.components.PillSlider(
-                                    value = previewSpeed,
-                                    onValueChange = { value ->
-                                        previewSpeed = value
-                                        onSpeedChanged(value)
-                                    },
-                                    onDragValueChange = { previewSpeed = it },
-                                    valueRange = 0.25f..12f,
-                                    step = 0f,
-                                    trackHeight = 22.dp,
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                                AutoReadingSpeedSlider(
+                                    initialSpeed = speed,
+                                    contentColor = contentColor,
+                                    enabled = enabled,
+                                    onSpeedChanged = onSpeedChanged
                                 )
                                 menuItems.forEach { item ->
                                     Row(

@@ -140,11 +140,14 @@ class ExternalTtsEngine @Inject constructor(
                     0L
                 }
 
-                audioPlayer.setOnFocusLost {
-                    reportActiveProgressAsync()
-                    renderActivity?.pause()
-                    activeUtteranceId?.let { listener?.onPlaybackActivity(it, false) }
-                    scope.launch { listener?.onPlaybackInterrupted() }
+                audioPlayer.setOnFocusChanged { change ->
+                    if (change != android.media.AudioManager.AUDIOFOCUS_GAIN) {
+                        reportActiveProgressAsync()
+                        renderActivity?.pause()
+                        activeUtteranceId?.let { listener?.onPlaybackActivity(it, false) }
+                    }
+                    // The player is still paused on gain; only the controller may resume it.
+                    if (currentSessionId == sessionId) listener?.onAudioFocusChanged(utteranceId, change)
                 }
                 activeUtteranceId = utteranceId
                 activeCacheKey = resolvedCacheKey

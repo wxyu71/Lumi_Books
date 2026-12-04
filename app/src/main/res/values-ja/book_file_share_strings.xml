@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="book_share_file">書籍を共有</string>
+    <string name="book_share_download_first">共有する前にこの書籍をダウンロードしてください。</string>
+    <string name="book_share_file_failed">書籍を共有できません。ファイルが読み取れることを確認してください。</string>
+</resources>

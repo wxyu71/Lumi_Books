@@ -23,7 +23,8 @@ internal enum class ExternalTtsAudioFocusAction {
 
 internal fun externalTtsAudioFocusAction(change: Int): ExternalTtsAudioFocusAction = when (change) {
     AudioManager.AUDIOFOCUS_LOSS,
-    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> ExternalTtsAudioFocusAction.PAUSE
+    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+    AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> ExternalTtsAudioFocusAction.PAUSE
     AudioManager.AUDIOFOCUS_GAIN -> ExternalTtsAudioFocusAction.GAIN
     else -> ExternalTtsAudioFocusAction.IGNORE
 }
@@ -36,9 +37,8 @@ internal fun normalizeExternalTtsPlaybackRate(rate: Float): Float = rate.coerceI
 /**
  * Streams 24 kHz mono PCM16LE through [AudioTrack] while owning audio focus.
  *
- * Exclusive focus loss pauses playback and notifies the playback engine via [onFocusLost].
- * Duckable losses leave playback running. Playback remains paused after focus returns until
- * the controller resumes it.
+ * Focus loss pauses playback and reports the exact event to the playback engine.
+ * Focus gain is also reported so the controller can resume only its own transient pause.
  */
 class ExternalTtsAudioPlayer(
     @param:ApplicationContext private val context: Context,
@@ -76,7 +76,7 @@ class ExternalTtsAudioPlayer(
     @Volatile
     private var initialFrameOffset = 0L
 
-    private var onFocusLost: (() -> Unit)? = null
+    private var onFocusChanged: ((Int) -> Unit)? = null
 
     fun prepare(initialFrameOffset: Long = 0L): Boolean {
         abandonFocus()
@@ -180,9 +180,9 @@ class ExternalTtsAudioPlayer(
 
     fun release() = stop()
 
-    /** Invoked on any audio-focus loss (permanent or transient). */
-    fun setOnFocusLost(callback: (() -> Unit)?) {
-        onFocusLost = callback
+    /** Invoked on audio-focus loss and gain for the active request. */
+    fun setOnFocusChanged(callback: ((Int) -> Unit)?) {
+        onFocusChanged = callback
     }
 
     /** Absolute rendered frame offset within the active cached utterance. */
@@ -233,10 +233,11 @@ class ExternalTtsAudioPlayer(
                     hasFocus = false
                     paused = true
                     track?.pause()
-                    onFocusLost?.invoke()
+                    onFocusChanged?.invoke(change)
                 }
                 ExternalTtsAudioFocusAction.GAIN -> {
                     hasFocus = true
+                    onFocusChanged?.invoke(change)
                 }
                 ExternalTtsAudioFocusAction.IGNORE -> Unit
             }
@@ -245,6 +246,7 @@ class ExternalTtsAudioPlayer(
 
         val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(attributes)
+            .setWillPauseWhenDucked(true)
             .setOnAudioFocusChangeListener(listener, audioHandler)
             .build()
         focusRequest = request

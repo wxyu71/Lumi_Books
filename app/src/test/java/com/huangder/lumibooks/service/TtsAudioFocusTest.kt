@@ -19,9 +19,9 @@ class TtsAudioFocusTest {
     }
 
     @Test
-    fun duckableFocusLossDoesNotPausePlayback() {
+    fun duckableFocusLossPausesSpeechTemporarily() {
         assertEquals(
-            TtsAudioFocusAction.IGNORE,
+            TtsAudioFocusAction.PAUSE_FOR_TRANSIENT_LOSS,
             ttsAudioFocusActionForChange(
                 AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK,
                 pausedForLoss = false

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="book_share_file">책 공유</string>
+    <string name="book_share_download_first">공유하기 전에 이 책을 다운로드하세요.</string>
+    <string name="book_share_file_failed">책을 공유할 수 없습니다. 파일을 읽을 수 있는지 확인하세요.</string>
+</resources>
