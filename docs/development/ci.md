@@ -13,7 +13,7 @@ CI 的事实来源是 [Android Community Beta](../../.github/workflows/android-b
 | Emulator | API 33/35 的真实 `connectedDebugAndroidTest`、UI/Room/截图测试 |
 | Required CI summary | 汇总上述 workflow job 结果；不承担仓库权限/分支规则职责 |
 
-APK、Diagnostic、Release 都必须等 JVM 与 Lint 成功后才启动；emulator 只等待已经验证的 Debug APK，与独立的 Diagnostic/Release 并行。Required CI summary 仍要求所有 P3 与设备任务成功。main 的 P3 Release job 还会验证并上传唯一的 unsigned universal APK；完整 gate 通过后，发布 workflow 直接签名这一同-run不可变 artifact，不再二次构建。
+静态分析成功后，JVM 编译/Robolectric 与 Android Lint 在独立 Runner 并行执行各自完整的 Gradle 任务图。APK、Diagnostic、Release 仍必须等 JVM 与 Lint 成功后才启动；emulator 只等待已经验证的 Debug APK，与独立的 Diagnostic/Release 并行。Lint 不再等待当次 JVM 缓存快照，仍按共享 toolchain 策略恢复可用缓存；源码改动较大或 JVM 失败时，重复编译或额外 Lint 计算可能增加 Runner 总分钟数。Required CI summary 仍要求所有 P3 与设备任务成功。main 的 P3 Release job 还会验证并上传唯一的 unsigned universal APK；完整 gate 通过后，发布 workflow 直接签名这一同-run不可变 artifact，不再二次构建。
 
 ## 社区工具而非自建解析器
 
