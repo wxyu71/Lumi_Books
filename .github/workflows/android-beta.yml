@@ -170,8 +170,10 @@ jobs:
 
   quality:
     name: Android Lint — zero errors
-    needs: [policy, verify]
-    if: ${{ needs.policy.result == 'success' && needs.verify.result == 'success' }}
+    # Lint has its own complete Gradle graph and runner. It does not consume
+    # JVM test results; package lanes still require both jobs to pass.
+    needs: policy
+    if: ${{ needs.policy.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     steps:
