@@ -1351,7 +1351,12 @@ class ContinuousScrollReaderTest {
             setSpan(EpubParser.CoverPageSpan(), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         } }
         show()
-        compose.waitUntil(15_000) { restored }
+        // Restoring the scroll position can complete before the lazy list measures its neighbors.
+        compose.waitUntil(15_000) {
+            restored && list.layoutInfo.visibleItemsInfo.let { items ->
+                items.any { it.index == 1 && it.size > 0 } && items.any { it.index == 2 && it.size > 0 }
+            }
+        }
         compose.runOnIdle {
             val items = list.layoutInfo.visibleItemsInfo
             val first = items.first { it.index == 1 }
