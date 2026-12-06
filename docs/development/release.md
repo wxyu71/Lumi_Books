@@ -37,15 +37,17 @@ Beta 发布不再二次构建 APK。主 CI 的 P3 `release` job 在 JVM、Lint �
 
 reusable release workflow **完全不运行 Gradle**；最终被签名的就是完整主 CI 已经构建、验证并通过后续 gate 的 Release artifact。
 
-## Beta1 发布前检查
+## Beta 发布前检查
 
-发布 `2.3.12-beta.1` 前确认：
+每次发布前确认：
 
 - `gradle.properties` 的 `lumi.communityVersionName` 为目标 `X.Y.Z-beta.N`，`versionCode` 严格高于所有已安装 Community Release；
 - `app/src/main/assets/changelog.md` 只描述本次可见变化，且没有 Premium/上游付费营销；
 - 两个固定签名 Secrets 已配置，原始 PKCS12 已离线备份；
 - 当前 PR 的编译、JVM/Robolectric、Lint、Debug/Diagnostic/Release 和 API 33/35 emulator 全部通过；
 - 首次从 Debug/临时签名包迁移的设备已备份数据，明确需要卸载旧签名版本后再安装 Beta1。
+
+**手动实机验证在 Beta 发布后进行。** 使用已签名的公开 APK 检查安装升级、实际设备手势和视觉表现；未完成这些手动检查不阻塞 Beta 发布，也不能记为通过。编译、JVM/Robolectric、Lint、各 APK 构建、API 33/35 模拟器与固定签名仍是发布门槛。
 
 ## 发布与升级
 
