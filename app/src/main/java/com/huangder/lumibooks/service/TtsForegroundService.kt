@@ -188,12 +188,14 @@ class TtsForegroundService : Service() {
         serviceScope.launch {
             combine(
                 ttsController.playbackState,
-                ttsController.usesAndroidTts
-            ) { state, usesAndroidTts -> state to usesAndroidTts }
-                .collect { (state, usesAndroidTts) ->
+                ttsController.usesAndroidTts,
+                ttsController.pausedForAudioFocus
+            ) { state, usesAndroidTts, pausedForLoss -> Triple(state, usesAndroidTts, pausedForLoss) }
+                .collect { (state, usesAndroidTts, pausedForLoss) ->
                     audioFocusController.update(
                         playbackState = state,
-                        usesSystemEngine = usesAndroidTts
+                        usesSystemEngine = usesAndroidTts,
+                        pausedForLoss = pausedForLoss
                     )
                 }
         }

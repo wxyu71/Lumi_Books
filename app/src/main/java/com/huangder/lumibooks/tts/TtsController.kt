@@ -1,5 +1,6 @@
 ﻿package com.huangder.lumibooks.tts
 
+import android.media.AudioManager
 import com.huangder.lumibooks.BuildConfig
 import com.huangder.lumibooks.domain.model.BookPositionSource
 import com.huangder.lumibooks.domain.model.BookPositionUse
@@ -61,6 +62,8 @@ class TtsController(
 
     private val _playbackState = MutableStateFlow(TtsPlaybackState.IDLE)
     val playbackState: StateFlow<TtsPlaybackState> = _playbackState.asStateFlow()
+    private val _pausedForAudioFocus = MutableStateFlow(false)
+    internal val pausedForAudioFocus = _pausedForAudioFocus.asStateFlow()
 
     private val _speechRate = MutableStateFlow(1f)
     val speechRate: StateFlow<Float> = _speechRate.asStateFlow()
@@ -286,10 +289,20 @@ class TtsController(
             }
         }
 
+        override fun onAudioFocusChanged(utteranceId: String, change: Int) {
+            scope.launch {
+                commandMutex.withLock {
+                    if (engine !== activeEngine || utteranceId != activeUtteranceId) return@withLock
+                    handleAudioFocusChangeLocked(change)
+                }
+            }
+        }
+
         override fun onPlaybackInterrupted() {
             scope.launch {
                 commandMutex.withLock {
                     if (engine !== activeEngine) return@withLock
+                    _pausedForAudioFocus.value = false
                     logTtsEvent(
                         event = "playback_interrupted",
                         callbackSource = callbackSource
@@ -498,59 +511,104 @@ class TtsController(
         }
     }
 
+    /** System focus callbacks are scoped to the listening session that received them. */
+    internal fun onSystemAudioFocusChanged(change: Int) {
+        val generation = sessionGeneration
+        scope.launch {
+            commandMutex.withLock {
+                if (generation != sessionGeneration || activeEngine.isExternal) return@withLock
+                handleAudioFocusChangeLocked(change)
+            }
+        }
+    }
+
+    private suspend fun handleAudioFocusChangeLocked(change: Int) {
+        when (change) {
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                if (_playbackState.value == TtsPlaybackState.PLAYING) {
+                    _pausedForAudioFocus.value = true
+                    pauseLocked()
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                _pausedForAudioFocus.value = false
+                pauseLocked()
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                if (_pausedForAudioFocus.value && _playbackState.value == TtsPlaybackState.PAUSED) {
+                    resumeLocked(positionUse = null)
+                    _pausedForAudioFocus.value = false
+                }
+            }
+        }
+    }
+
     fun pause() {
         scope.launch {
             commandMutex.withLock {
-            if (_playbackState.value != TtsPlaybackState.PLAYING) {
-                logTtsCommand("PAUSE", accepted = false, reason = "state_not_playing")
-                return@withLock
-            }
-            logTtsCommand("PAUSE", accepted = true)
-            val engine = activeEngine
-            onListeningActivity(null)
-            clearQueuedSentence()
-            if (!engine.canResumeWithoutRestart) activeUtteranceId = null
-            engine.pause()
-            persistListeningPosition(force = true)
-            _playbackState.value = TtsPlaybackState.PAUSED
-            logTtsEvent("state_changed", state = TtsPlaybackState.PAUSED)
+                // Explicit pause cancels automatic resume even if already interrupted.
+                _pausedForAudioFocus.value = false
+                pauseLocked()
             }
         }
+    }
+
+    private suspend fun pauseLocked() {
+        if (_playbackState.value != TtsPlaybackState.PLAYING) {
+            logTtsCommand("PAUSE", accepted = false, reason = "state_not_playing")
+            return
+        }
+        logTtsCommand("PAUSE", accepted = true)
+        val engine = activeEngine
+        onListeningActivity(null)
+        clearQueuedSentence()
+        if (!engine.canResumeWithoutRestart) activeUtteranceId = null
+        engine.pause()
+        persistListeningPosition(force = true)
+        _playbackState.value = TtsPlaybackState.PAUSED
+        logTtsEvent("state_changed", state = TtsPlaybackState.PAUSED)
     }
 
     fun resume(recordUse: Boolean = true) {
         val positionUse = if (recordUse) BookPositionUse.create(BookPositionSource.LISTENING) else null
         scope.launch {
             commandMutex.withLock {
-            if (_playbackState.value != TtsPlaybackState.PAUSED) {
-                logTtsCommand("PLAY", accepted = false, reason = "state_not_paused")
-                return@withLock
-            }
-            if (segments.isEmpty()) {
-                logTtsCommand("PLAY", accepted = false, reason = "no_segments")
-                return@withLock
-            }
-            logTtsCommand("PLAY", accepted = true)
-            _playbackState.value = TtsPlaybackState.PLAYING
-            logTtsEvent("state_changed", state = TtsPlaybackState.PLAYING)
-            if (!activeEngine.resume()) {
-                val initialized = runCatching { activeEngine.initialize() }
-                    .getOrElse { Result.failure(it) }
-                if (initialized.isSuccess) {
-                    speakCurrentSegment()
-                } else {
-                    _playbackState.value = TtsPlaybackState.PAUSED
-                    _errors.tryEmit(initialized.exceptionOrNull())
-                    logTtsEvent(
-                        event = "resume_failed",
-                        errorType = initialized.exceptionOrNull()?.javaClass?.simpleName,
-                        result = "paused"
-                    )
-                }
-            }
-            if (_playbackState.value == TtsPlaybackState.PLAYING && positionUse != null) recordListeningUse(positionUse)
+                resumeLocked(positionUse)
+                _pausedForAudioFocus.value = false
             }
         }
+    }
+
+    private suspend fun resumeLocked(positionUse: BookPositionUse?) {
+        if (_playbackState.value != TtsPlaybackState.PAUSED) {
+            logTtsCommand("PLAY", accepted = false, reason = "state_not_paused")
+            return
+        }
+        if (segments.isEmpty()) {
+            logTtsCommand("PLAY", accepted = false, reason = "no_segments")
+            return
+        }
+        logTtsCommand("PLAY", accepted = true)
+        _playbackState.value = TtsPlaybackState.PLAYING
+        _pausedForAudioFocus.value = false
+        logTtsEvent("state_changed", state = TtsPlaybackState.PLAYING)
+        if (!activeEngine.resume()) {
+            val initialized = runCatching { activeEngine.initialize() }
+                .getOrElse { Result.failure(it) }
+            if (initialized.isSuccess) {
+                speakCurrentSegment()
+            } else {
+                _playbackState.value = TtsPlaybackState.PAUSED
+                _errors.tryEmit(initialized.exceptionOrNull())
+                logTtsEvent(
+                    event = "resume_failed",
+                    errorType = initialized.exceptionOrNull()?.javaClass?.simpleName,
+                    result = "paused"
+                )
+            }
+        }
+        if (_playbackState.value == TtsPlaybackState.PLAYING && positionUse != null) recordListeningUse(positionUse)
     }
 
     fun stop() {
@@ -712,6 +770,7 @@ class TtsController(
             }
             val previous = _providerSelection.value
             if (selection == previous) return@withLock Result.success(Unit)
+            _pausedForAudioFocus.value = false
             val previousEngine = activeEngine
             val wasPlaying = _playbackState.value == TtsPlaybackState.PLAYING
             // A resumed session may be on a continuation page. Rewind to the canonical
@@ -853,6 +912,7 @@ class TtsController(
                 )?.startCharacterOffset
                 if (!_fullscreenVisible.value) followReaderPageTurns = true
                 if (state == TtsPlaybackState.PAUSED && resumeIfPaused) {
+                    _pausedForAudioFocus.value = false
                     _playbackState.value = TtsPlaybackState.PLAYING
                     logTtsEvent("state_changed", state = TtsPlaybackState.PLAYING)
                 }
@@ -1915,6 +1975,7 @@ class TtsController(
         persistCurrentExternalProgress()
         cancelSleepTimer()
         sessionGeneration++
+        _pausedForAudioFocus.value = false
         nextSentencePrefetchJob?.cancel()
         nextSentencePrefetchJob = null
         prefetchedPage = null

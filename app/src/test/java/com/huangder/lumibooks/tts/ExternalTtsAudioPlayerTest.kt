@@ -13,9 +13,9 @@ class ExternalTtsAudioPlayerTest {
     val temporaryFolder = TemporaryFolder()
 
     @Test
-    fun duckableFocusLossDoesNotPausePlayback() {
+    fun duckableFocusLossPausesSpeech() {
         assertEquals(
-            ExternalTtsAudioFocusAction.IGNORE,
+            ExternalTtsAudioFocusAction.PAUSE,
             externalTtsAudioFocusAction(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
         )
     }

@@ -20,7 +20,7 @@ PR 与 `main` 使用同一套 Android Community Beta CI。新版 `main` 全部 C
 
 同一版本不会重复发布；过时的 main SHA 不允许发布。发布 APK 始终复用同一固定签名，后续相同包名/签名且更高 `versionCode` 的 Beta 可正常覆盖升级。首次从 Debug/临时签名切换时需备份后卸载重装。
 
-下载入口仅为 [本 Fork GitHub Releases](https://github.com/wxyu71/Lumi_Books/releases)。详细签名和 Beta1 发布检查见 [发布指南](docs/development/release.md)。
+下载入口仅为 [本 Fork GitHub Releases](https://github.com/wxyu71/Lumi_Books/releases)。手动实机体验在 Beta 发布后进行，不替代自动化检查。详细签名和 Beta 发布检查见 [发布指南](docs/development/release.md)。
 
 ## 文档与安全
 
