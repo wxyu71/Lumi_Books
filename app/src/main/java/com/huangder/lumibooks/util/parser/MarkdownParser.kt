@@ -1,5 +1,7 @@
 package com.huangder.lumibooks.util.parser
 
+import com.huangder.lumibooks.util.epub.SearchBatcher
+import com.huangder.lumibooks.util.epub.LiteralBookMatcher
 import android.content.Context
 import com.huangder.lumibooks.util.epub.BookSearchSource
 import com.huangder.lumibooks.util.epub.EpubSearchMatch
@@ -8,8 +10,6 @@ import com.huangder.lumibooks.util.markdown.MarkdownSnapshotStore
 import com.huangder.lumibooks.util.markdown.native.*
 import java.io.*
 import java.util.UUID
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 
 /** Markdown reading never constructs an EPUB, DOM, HTML or a document-sized Spannable. */
 class MarkdownParser(private val context: Context? = null) : BookParser, BookSearchSource {
@@ -78,24 +78,22 @@ class MarkdownParser(private val context: Context? = null) : BookParser, BookSea
     override fun isFootnoteHref(chapterIndex: Int, href: String) = href.startsWith("#footnote-")
     override fun resolveFootnoteText(sourceChapterIndex: Int, href: String): String? =
         resolveLink(0, href)?.let { target -> document?.let { it.blocks[it.index.blockAt(target.characterOffset)].text } }
-    override suspend fun searchBook(query: String, maxResults: Int): List<EpubSearchMatch> {
-        if (query.isBlank() || maxResults <= 0) return emptyList()
+    override suspend fun scanBook(
+        query: String,
+        maxResults: Int,
+        onBatch: suspend (List<EpubSearchMatch>) -> Unit
+    ) {
+        if (query.isBlank() || maxResults <= 0) return
         val text = searchText
-        val results = mutableListOf<EpubSearchMatch>()
-        var from = 0
-        while (results.size < maxResults) {
-            currentCoroutineContext().ensureActive()
-            val at = text.indexOf(query, from, true)
-            if (at < 0) break
-            val end = at + query.length
-            results.add(EpubSearchMatch(0, at, query.length,
+        val batches = SearchBatcher(maxResults, onBatch)
+        LiteralBookMatcher(query).scan(text) { at, end ->
+            batches.add(EpubSearchMatch(0, at, end - at,
                 text.substring(maxOf(0, at - 24), minOf(text.length, end + 40)),
                 EpubLocator(version = 3, href = "document.md", textPosition = at, textLength = text.length,
                     exact = text.substring(at, end), prefix = text.substring(maxOf(0, at - 32), at),
                     suffix = text.substring(end, minOf(text.length, end + 32)), progression = at.toFloat() / text.length.coerceAtLeast(1))))
-            from = end
         }
-        return results
+        batches.flush()
     }
     override fun close() {
         blockSource?.close(); blockSource = null; document = null

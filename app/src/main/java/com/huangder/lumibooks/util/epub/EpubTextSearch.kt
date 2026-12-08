@@ -16,12 +16,24 @@ internal object EpubTextSearch {
         filePath: String,
         epubPackage: EpubPackage,
         query: String,
-        maxResults: Int = 200
-    ): List<EpubSearchMatch> = withContext(Dispatchers.IO) {
+        maxResults: Int = Int.MAX_VALUE
+    ): List<EpubSearchMatch> {
+        val results = ArrayList<EpubSearchMatch>()
+        scan(filePath, epubPackage, query, maxResults) { results.addAll(it) }
+        return results
+    }
+
+    suspend fun scan(
+        filePath: String,
+        epubPackage: EpubPackage,
+        query: String,
+        maxResults: Int,
+        onBatch: suspend (List<EpubSearchMatch>) -> Unit
+    ): Unit = withContext(Dispatchers.IO) {
         ZipFile(filePath).use { zipFile ->
             val entriesByLowercase = zipFile.entries().asSequence()
                 .associateBy { it.name.lowercase() }
-            BookTextSearch.collect(
+            BookTextSearch.scan(
                 chapterCount = epubPackage.spine.size,
                 query = query,
                 maxResults = maxResults,
@@ -30,7 +42,8 @@ internal object EpubTextSearch {
                 },
                 chapterHref = { chapterIndex ->
                     epubPackage.spine.getOrNull(chapterIndex)?.manifestItem?.fullPath.orEmpty()
-                }
+                },
+                onBatch = onBatch
             )
         }
     }
@@ -80,8 +93,4 @@ internal object EpubTextSearch {
         return output.toByteArray()
     }
 
-    private data class NormalizedText(
-        val text: String,
-        val sourceOffsets: IntArray
-    )
 }

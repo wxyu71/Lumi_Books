@@ -81,16 +81,26 @@ class EpubTextSearchTest {
     }
 
     @Test
-    fun capsResultsAndCanBeCancelled() = runBlocking {
+    fun returnsAllResultsAndHonorsExplicitLimits() = runBlocking {
         val file = temporaryFolder.newFile("many.epub")
         writeEpub(
             file,
             searchableEpubEntries(
-                listOf("<p>${List(250) { "hit" }.joinToString(" ")}</p>")
+                listOf("<p>${List(250) { "hit" }.joinToString(" ")}</p>", "<p>final hit</p>")
             )
         )
         val epubPackage = EpubPackageReader.read(file.absolutePath)
-        assertEquals(200, EpubTextSearch.search(file.absolutePath, epubPackage, "hit", 500).size)
+        val all = EpubTextSearch.search(file.absolutePath, epubPackage, "hit")
+        assertEquals(251, all.size)
+        assertEquals(1, all.last().chapterIndex)
+        assertEquals("hit", all.last().locator.exact)
+        assertEquals(251, EpubTextSearch.search(file.absolutePath, epubPackage, "hit", 500).size)
+        assertEquals(17, EpubTextSearch.search(file.absolutePath, epubPackage, "hit", 17).size)
+        val batches = mutableListOf<List<EpubSearchMatch>>()
+        EpubTextSearch.scan(file.absolutePath, epubPackage, "hit", Int.MAX_VALUE) { batches.add(it) }
+        assertEquals(all, batches.flatten())
+        assertEquals(1, batches.first().size)
+        assertTrue(batches.all { it.size in 1..64 })
 
         val job = launch {
             EpubTextSearch.search(file.absolutePath, epubPackage, "hit")

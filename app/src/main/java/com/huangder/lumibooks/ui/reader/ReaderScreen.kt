@@ -1,5 +1,9 @@
 package com.huangder.lumibooks.ui.reader
 
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.key
 
 import com.huangder.lumibooks.ui.icons.ControlIcon
@@ -2740,9 +2744,8 @@ private fun ReaderScreenContent(
         returnToLinkedSource()
     }
     var searchQuery by remember(bookId) { mutableStateOf("") }
-    var searchResults by remember(bookId) {
-        mutableStateOf<List<ReaderViewModel.SearchResult>>(emptyList())
-    }
+    val searchResults = remember(bookId) { mutableStateListOf<ReaderViewModel.SearchResult>() }
+    var searchStatusMessage by remember(bookId) { mutableStateOf<Int?>(null) }
     var isSearching by remember(bookId) { mutableStateOf(false) }
     var hasSearched by remember(bookId) { mutableStateOf(false) }
     var searchResultQuery by remember(bookId) { mutableStateOf("") }
@@ -2761,7 +2764,8 @@ private fun ReaderScreenContent(
     }
     val submitSearch: (String) -> Unit = submit@{ querySnapshot ->
         cancelActiveSearch()
-        searchResults = emptyList()
+        searchResults.clear()
+        searchStatusMessage = null
         searchResultQuery = querySnapshot
         hasSearched = true
         if (querySnapshot.isBlank()) return@submit
@@ -2769,14 +2773,16 @@ private fun ReaderScreenContent(
         val generation = searchGeneration
         searchJob = scope.launch {
             try {
-                val results = viewModel.searchAllChapters(querySnapshot)
-                if (generation == searchGeneration && searchResultQuery == querySnapshot) {
-                    searchResults = results
+                viewModel.searchAllChapterBatches(querySnapshot).collect { batch ->
+                    if (generation == searchGeneration && searchResultQuery == querySnapshot) {
+                        searchResults.addAll(batch)
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
                 if (generation == searchGeneration) {
+                    searchStatusMessage = R.string.reader_search_failed
                     Log.e("ReaderSearch", "Failed to search book", error)
                     Toast.makeText(context, R.string.reader_search_failed, Toast.LENGTH_SHORT).show()
                 }
@@ -2791,7 +2797,8 @@ private fun ReaderScreenContent(
     LaunchedEffect(uiState.replacementRevision) {
         if (uiState.replacementRevision > 0L) {
             cancelActiveSearch()
-            searchResults = emptyList()
+            searchResults.clear()
+            searchStatusMessage = null
             searchResultQuery = ""
             hasSearched = false
             continuousSearchHighlight = null
@@ -4515,7 +4522,8 @@ private fun ReaderScreenContent(
         onQueryChange = { value ->
             if (value != searchQuery) {
                 cancelActiveSearch()
-                searchResults = emptyList()
+                searchResults.clear()
+                searchStatusMessage = null
                 searchResultQuery = ""
                 hasSearched = false
             }
@@ -4523,6 +4531,11 @@ private fun ReaderScreenContent(
         },
         onSearch = {
             submitSearch(searchQuery)
+        },
+        statusMessage = searchStatusMessage,
+        onCancel = {
+            cancelActiveSearch()
+            searchStatusMessage = R.string.reader_search_cancelled
         },
         onResultClick = resultClick@{ result ->
             if (searchResultQuery != searchQuery) return@resultClick
@@ -4581,7 +4594,8 @@ private fun ReaderScreenContent(
             requestCloseSearch = false
             searchQuery = ""
             searchResultQuery = ""
-            searchResults = emptyList()
+            searchResults.clear()
+            searchStatusMessage = null
             hasSearched = false
         },
         onDismiss = {
@@ -4590,7 +4604,8 @@ private fun ReaderScreenContent(
             requestCloseSearch = false
             searchQuery = ""
             searchResultQuery = ""
-            searchResults = emptyList()
+            searchResults.clear()
+            searchStatusMessage = null
             hasSearched = false
         }
     )
@@ -10824,12 +10839,22 @@ internal fun SearchSheet(
     onQueryChange: (String) -> Unit,
     onSearch: () -> Unit,
     onResultClick: (ReaderViewModel.SearchResult) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    statusMessage: Int? = null,
+    onCancel: () -> Unit = {}
 ) {
     if (!visible) return
 
     val sheetOffset = remember { Animatable(1f) }
-    val hasResults = results.isNotEmpty()
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val submit = {
+        if (query.isNotBlank()) {
+            focusManager.clearFocus()
+            keyboardController?.hide()
+            onSearch()
+        }
+    }
 
     LaunchedEffect(visible) {
         if (visible) {
@@ -10867,125 +10892,133 @@ internal fun SearchSheet(
                 .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) { isClosing = true }
         )
 
-        // 底部弹出容器（自适应高度）；平板为居中卡片
+        // Results own the available viewport; the toolbar stays pinned above the lazy list.
         LiquidGlassSheetContainer(
-            modifier = adaptiveSheetFrame()
+            modifier = adaptiveSheetFrame(heightFraction = 0.92f)
                 .materialBottomSheetMotion(sheetOffset.value, predictiveBackProgress),
             contentModifier = Modifier
                 .imePadding()
                 .navigationBarsPadding()
-                .padding(24.dp),
+                .padding(horizontal = 16.dp, vertical = 8.dp),
             fallbackColor = AppColors.CardBg,
             shape = AppRoundedCornerShape(topStart = AppPresentation.SheetCorner, topEnd = AppPresentation.SheetCorner)
         ) {
-            Column {
-                // 标题栏
+            Column(Modifier.fillMaxSize()) {
                 AppSheetHeader(title = stringResource(R.string.reader_search), onClose = { isClosing = true })
-
-                Spacer(Modifier.height(16.dp))
-
-                // 搜索输入框 + 按钮
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(52.dp)
-                            .clip(AppRoundedCornerShape(26.dp))
-                            .background(LightBgGray)
-                            .padding(horizontal = 16.dp),
-                        contentAlignment = Alignment.CenterStart
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    androidx.compose.material3.TextField(
+                        value = query,
+                        onValueChange = onQueryChange,
+                        placeholder = { Text(stringResource(R.string.search_placeholder), fontSize = AppType.BodySmall) },
+                        textStyle = TextStyle(fontSize = AppType.BodySmall, color = AppColors.TextPrimary),
+                        singleLine = true,
+                        shape = AppRoundedCornerShape(18.dp),
+                        trailingIcon = if (query.isNotEmpty()) {
+                            { IconButton(onClick = { onQueryChange("") }) {
+                                Icon(AppIcons.X, contentDescription = stringResource(R.string.import_search_clear))
+                            } }
+                        } else null,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { submit() }),
+                        colors = androidx.compose.material3.TextFieldDefaults.colors(
+                            focusedContainerColor = LightBgGray,
+                            unfocusedContainerColor = LightBgGray,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent
+                        ),
+                        modifier = Modifier.weight(1f).testTag("reader_search_query")
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    TextButton(
+                        enabled = isSearching || query.isNotBlank(),
+                        onClick = { if (isSearching) onCancel() else submit() }
                     ) {
-                        androidx.compose.material3.TextField(
-                            value = query,
-                            onValueChange = onQueryChange,
-                            placeholder = { Text(stringResource(R.string.search_placeholder), fontSize = AppType.BodySmall, color = LightTextSecondary) },
-                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = AppType.BodySmall, color = AppColors.TextPrimary),
-                            singleLine = true,
-                            colors = androidx.compose.material3.TextFieldDefaults.colors(
-                                focusedContainerColor = Color.Transparent,
-                                unfocusedContainerColor = Color.Transparent,
-                                focusedIndicatorColor = Color.Transparent,
-                                unfocusedIndicatorColor = Color.Transparent
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        Text(stringResource(if (isSearching) R.string.cancel else R.string.reader_search),
+                            color = if (isSearching || query.isNotBlank()) AccentColor else LightTextSecondary)
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Box(
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .clip(AppRoundedCornerShape(24.dp))
-                            .background(if (query.isNotBlank()) AccentColor else LightBgGray)
-                            .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) { if (query.isNotBlank()) onSearch() }
-                            .padding(horizontal = 20.dp),
-                        contentAlignment = Alignment.Center
+                }
+                if (hasSearched || isSearching) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (isSearching) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = AppColors.OnAccent)
-                        } else {
-                            Text(stringResource(R.string.reader_search), fontSize = AppType.BodySmall, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, color = if (query.isNotBlank()) AppColors.OnAccent else LightTextSecondary)
+                        Text(
+                            stringResource(R.string.search_results_found, results.size),
+                            modifier = Modifier.weight(1f),
+                            fontSize = AppType.Caption,
+                            color = LightTextSecondary
+                        )
+                        val status = if (isSearching) R.string.txt_editor_searching else statusMessage
+                        if (status != null) {
+                            Text(stringResource(status), fontSize = AppType.Caption, color = LightTextSecondary)
                         }
                     }
                 }
-
-                // 结果区域（有结果时显示，自适应高度）
-                if (hasResults) {
-                    Spacer(Modifier.height(16.dp))
-                    Text(
-                        stringResource(R.string.search_results_found, results.size),
-                        fontSize = AppType.Caption,
-                        color = LightTextSecondary
-                    )
-                    Spacer(Modifier.height(8.dp))
-
-                    // 结果列表
+                if (isSearching) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp), color = AccentColor)
+                }
+                if (results.isNotEmpty()) {
                     LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(250.dp)
+                        modifier = Modifier.fillMaxWidth().weight(1f).testTag("reader_search_results"),
+                        contentPadding = PaddingValues(bottom = 8.dp)
                     ) {
-                        items(results.size) { idx ->
+                        items(
+                            count = results.size,
+                            key = { idx -> results[idx].let { it.chapterIndex.toString() + ":" + it.charOffset } }
+                        ) { idx ->
                             val r = results[idx]
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 4.dp)
-                                    .clip(AppRoundedCornerShape(12.dp))
-                                    .background(LightBgGray)
-                                    .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) {
-                                        onResultClick(r)
-                                    }
-                                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                            Column(
+                                modifier = Modifier.fillMaxWidth()
+                                    .clickable { onResultClick(r) }
+                                    .padding(horizontal = 8.dp, vertical = 10.dp)
                             ) {
-                                Column {
-                                    Text(
-                                        text = r.chapterTitle,
-                                        fontSize = AppType.Caption,
-                                        color = AccentColor,
-                                        maxLines = 1
-                                    )
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = r.context,
-                                        fontSize = AppType.BodySmall,
-                                        color = AppColors.TextPrimary,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                Text(
+                                    text = (idx + 1).toString() + ". " + r.chapterTitle,
+                                    fontSize = AppType.Caption,
+                                    color = AccentColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                val snippet = remember(r, query) {
+                                    buildAnnotatedString {
+                                        append(r.context)
+                                        val needle = r.epubLocator?.exact?.replace(Regex("\\s+"), " ")?.trim()
+                                            ?.takeIf { it.isNotEmpty() } ?: query
+                                        if (needle.isNotEmpty()) {
+                                            var from = 0
+                                            while (from <= r.context.length - needle.length) {
+                                                val at = r.context.indexOf(needle, from, ignoreCase = true)
+                                                if (at < 0) break
+                                                addStyle(SpanStyle(fontWeight = FontWeight.Bold), at, at + needle.length)
+                                                from = at + needle.length
+                                            }
+                                        }
+                                    }
                                 }
+                                Text(
+                                    text = snippet,
+                                    fontSize = AppType.BodySmall,
+                                    color = AppColors.TextPrimary,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
+                            HorizontalDivider(color = LightTextSecondary.copy(alpha = 0.12f))
                         }
                     }
-                } else if (!isSearching && hasSearched) {
-                    // 已搜索但无结果
-                    Spacer(Modifier.height(24.dp))
-                    Box(
-                        Modifier.fillMaxWidth(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(stringResource(R.string.search_no_results), fontSize = AppType.BodySmall, color = LightTextSecondary)
-                    }
-                    Spacer(Modifier.height(8.dp))
+                } else if (!isSearching && hasSearched && statusMessage == null) {
+                    Text(
+                        stringResource(R.string.search_no_results),
+                        modifier = Modifier.fillMaxWidth().padding(top = 20.dp),
+                        fontSize = AppType.BodySmall,
+                        color = LightTextSecondary,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                    )
                 }
             }
         }

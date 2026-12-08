@@ -87,8 +87,13 @@ class KindleParser(private val context: Context) : BookParser, BookRenderSource,
             is MobiParser -> active.openRenderSession(program)
             else -> error("Kindle book has not been parsed yet")
         }
-    override suspend fun searchBook(query: String, maxResults: Int): List<EpubSearchMatch> =
-        (delegate as? BookSearchSource)?.searchBook(query, maxResults).orEmpty()
+    override suspend fun scanBook(
+        query: String,
+        maxResults: Int,
+        onBatch: suspend (List<EpubSearchMatch>) -> Unit
+    ) {
+        (delegate as? BookSearchSource)?.scanBook(query, maxResults, onBatch)
+    }
 
     override fun close() {
         try { delegate?.close() } finally {

@@ -148,8 +148,19 @@ interface BookRenderSource {
 }
 
 interface BookSearchSource {
+    suspend fun scanBook(
+        query: String,
+        maxResults: Int,
+        onBatch: suspend (List<EpubSearchMatch>) -> Unit
+    )
+
+    /** Compatibility API for callers that need a complete list or an explicit limit. */
     suspend fun searchBook(
         query: String,
-        maxResults: Int = 200
-    ): List<EpubSearchMatch>
+        maxResults: Int = Int.MAX_VALUE
+    ): List<EpubSearchMatch> {
+        val results = ArrayList<EpubSearchMatch>()
+        scanBook(query, maxResults) { results.addAll(it) }
+        return results
+    }
 }

@@ -1,5 +1,11 @@
 package com.huangder.lumibooks.ui.reader
 
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.Flow
+import com.huangder.lumibooks.util.epub.EpubSearchMatch
+import com.huangder.lumibooks.util.epub.SearchBatcher
+import com.huangder.lumibooks.util.epub.LiteralBookMatcher
 import com.huangder.lumibooks.replacement.BookReplacementRules
 import com.huangder.lumibooks.replacement.ReplacementPreview
 import com.huangder.lumibooks.replacement.ReplacementProgram
@@ -7491,89 +7497,75 @@ class ReaderViewModel @Inject constructor(
         val epubLocator: EpubLocator? = null
     )
 
-    /**
-     * 全书搜索关键词，返回匹配列表（章节索引 + 字符偏移 + 上下文）。
-     * CSS 原排版 EPUB 使用按次流式扫描和 locator；所有模式最多返回 [maxResults] 条。
-     */
-    suspend fun searchAllChapters(query: String, maxResults: Int = 200): List<SearchResult> =
-        withContext(Dispatchers.IO) {
-            if (query.isEmpty() || maxResults <= 0) return@withContext emptyList()
-            val resultLimit = maxResults.coerceAtMost(200)
+    /** Full results for non-UI callers; only an explicitly supplied limit can stop the scan. */
+    suspend fun searchAllChapters(query: String, maxResults: Int = Int.MAX_VALUE): List<SearchResult> {
+        val results = ArrayList<SearchResult>()
+        scanAllChapters(query, maxResults) { results.addAll(it) }
+        return results
+    }
 
-            val activeParser = parser ?: return@withContext emptyList()
-            val state = _uiState.value
-            val titles = state.chapterTitles
-            val formatName = state.book?.format?.name
-            if (state.renderMode == EpubRenderMode.BOOK_LAYOUT && replacementProgram.active) {
-                val session = getRenderSession()
-                if (session != null) {
-                    return@withContext BookTextSearch.collect(
-                        chapterCount = session.chapterCount,
-                        query = query,
-                        maxResults = resultLimit,
-                        chapterText = session::searchText,
-                        chapterHref = session::chapterHref
-                    ).map { match ->
-                        SearchResult(match.chapterIndex, titles.getOrNull(match.chapterIndex).orEmpty(),
-                            match.charOffset, match.context, match.matchLength, match.locator)
-                    }
-                }
-            }
-            if ((readerFormatSupportsBookLayout(formatName)) &&
-                state.renderMode == EpubRenderMode.BOOK_LAYOUT &&
-                activeParser is BookSearchSource
-            ) {
-                return@withContext activeParser.searchBook(query, resultLimit).map { match ->
-                    SearchResult(
-                        chapterIndex = match.chapterIndex,
-                        chapterTitle = titles.getOrElse(match.chapterIndex) {
-                            context.getString(R.string.chapter_number, match.chapterIndex + 1)
-                        }.ifBlank { context.getString(R.string.chapter_number, match.chapterIndex + 1) },
-                        charOffset = match.charOffset,
-                        context = match.context,
-                        matchLength = match.matchLength,
-                        epubLocator = match.locator
-                    )
-                }
-            }
+    /** A cold, cancellable stream. A two-batch buffer bounds queued work on slow devices. */
+    fun searchAllChapterBatches(query: String): Flow<List<SearchResult>> =
+        channelFlow<List<SearchResult>> {
+            scanAllChapters(query, Int.MAX_VALUE) { send(it) }
+        }.buffer(2)
 
-            val results = mutableListOf<SearchResult>()
-            for (chIdx in 0 until state.chapterCount) {
-                kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                // Search the exact CharSequence the reader lays out. Searching parser output directly
-                // makes offsets drift when the reader adds a title break or paragraph formatting.
-                val text = getChapterText(chIdx)?.toString() ?: continue
-
-                var searchStart = 0
-                while (true) {
-                    val foundIdx = text.indexOf(query, searchStart, ignoreCase = true)
-                    if (foundIdx == -1) break
-
-                    val ctxStart = (foundIdx - 12).coerceAtLeast(0)
-                    val ctxEnd = (foundIdx + query.length + 20).coerceAtMost(text.length)
-                    val contextSnippet = text.substring(ctxStart, ctxEnd)
-                        .replace('\n', ' ')
-                        .replace('\r', ' ')
-
-                    val title = titles.getOrElse(chIdx) {
-                        context.getString(R.string.chapter_number, chIdx + 1)
-                    }.ifBlank { context.getString(R.string.chapter_number, chIdx + 1) }
-                    results.add(
-                        SearchResult(
-                            chapterIndex = chIdx,
-                            chapterTitle = title,
-                            charOffset = foundIdx,
-                            context = contextSnippet,
-                            matchLength = query.length
-                        )
-                    )
-                    searchStart = foundIdx + query.length
-                    if (results.size >= resultLimit) break
-                }
-                if (results.size >= resultLimit) break
-            }
-            results
+    private suspend fun scanAllChapters(
+        query: String,
+        maxResults: Int,
+        onBatch: suspend (List<SearchResult>) -> Unit
+    ): Unit = withContext(Dispatchers.IO) {
+        if (query.isBlank() || maxResults <= 0) return@withContext
+        val activeParser = parser ?: return@withContext
+        val state = _uiState.value
+        val titles = state.chapterTitles
+        val formatName = state.book?.format?.name
+        fun title(index: Int): String =
+            titles.getOrNull(index).orEmpty().ifBlank { context.getString(R.string.chapter_number, index + 1) }
+        val locatorBatch: suspend (List<EpubSearchMatch>) -> Unit = { matches ->
+            onBatch(matches.map { match ->
+                SearchResult(match.chapterIndex, title(match.chapterIndex), match.charOffset,
+                    match.context, match.matchLength, match.locator)
+            })
         }
+        if (state.renderMode == EpubRenderMode.BOOK_LAYOUT && replacementProgram.active) {
+            val session = getRenderSession()
+            if (session != null) {
+                BookTextSearch.scan(
+                    chapterCount = session.chapterCount,
+                    query = query,
+                    maxResults = maxResults,
+                    chapterText = session::searchText,
+                    chapterHref = session::chapterHref,
+                    onBatch = locatorBatch
+                )
+                return@withContext
+            }
+        }
+        if (readerFormatSupportsBookLayout(formatName) &&
+            state.renderMode == EpubRenderMode.BOOK_LAYOUT && activeParser is BookSearchSource
+        ) {
+            activeParser.scanBook(query, maxResults, locatorBatch)
+            return@withContext
+        }
+
+        val matcher = LiteralBookMatcher(query)
+        val batches = SearchBatcher(maxResults, onBatch)
+        for (chIdx in 0 until state.chapterCount) {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            // Use the actual laid-out text, so title breaks and paragraph formatting cannot shift offsets.
+            val text = getChapterText(chIdx)?.toString() ?: continue
+            val chapterTitle = title(chIdx)
+            matcher.scan(text) { foundIdx, end ->
+                val ctxStart = (foundIdx - 12).coerceAtLeast(0)
+                val ctxEnd = (end + 20).coerceAtMost(text.length)
+                val snippet = text.substring(ctxStart, ctxEnd).replace('\n', ' ').replace('\r', ' ')
+                batches.add(SearchResult(chIdx, chapterTitle, foundIdx, snippet, end - foundIdx))
+            }
+            if (batches.isFull) break
+        }
+        batches.flush()
+    }
 
     /**
      * 获取章节文本长度（用于估算搜索结果的页码位置）。

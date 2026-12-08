@@ -1659,4 +1659,5 @@
     <string name="floating_subtitle_locked_notification_text">点按解锁，解锁后可拖动和展开控制</string>
     <string name="floating_subtitle_color_reset">恢复默认</string>
     <string name="webdav_sync_reader_theme_deferred">当前阅读主题已保留。请在仍有原图片或字体文件的设备上重新同步。</string>
+    <string name="reader_search_cancelled">搜索已取消（结果不完整）</string>
 </resources>
