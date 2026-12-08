@@ -1,0 +1,23 @@
+name: Retire closed PR cache snapshots
+on:
+  pull_request_target:
+    types: [closed]
+permissions:
+  actions: write
+  contents: read
+jobs:
+  cleanup:
+    if: github.repository == 'wxyu71/Lumi_Books'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # No checkout or PR code execution; delete only this closed PR's merge ref.
+      - name: Delete isolated PR caches
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ ]]
+          gh cache delete --all --succeed-on-no-caches --ref "refs/pull/$PR_NUMBER/merge" --repo "$GITHUB_REPOSITORY"

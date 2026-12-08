@@ -1,6 +1,11 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.gradle.api.tasks.WriteProperties
 import org.gradle.api.tasks.testing.Test
+import com.android.build.api.artifact.SingleArtifact
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.TaskAction
 
 plugins {
     id("com.android.application")
@@ -179,9 +184,58 @@ android {
     }
 }
 
+// CI-only import of AGP's APK directory and output-metadata.json.
+// Preserve native AGP/UTP test execution and reporting.
+abstract class ImportCiApks : DefaultTask() {
+    @get:InputDirectory
+    abstract val sourceDirectory: DirectoryProperty
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @TaskAction
+    fun importApks() {
+        val source = sourceDirectory.get().asFile
+        require(source.resolve("output-metadata.json").isFile)
+        require(source.listFiles().orEmpty().any { it.isFile && it.extension == "apk" })
+        val output = outputDirectory.get().asFile
+        check(output.deleteRecursively())
+        check(source.copyRecursively(output, overwrite = true))
+    }
+}
+
+val ciPrebuiltApks = providers.environmentVariable("LUMI_CI_PREBUILT_APKS").orNull
+require(ciPrebuiltApks == null || System.getenv("CI") == "true") {
+    "Prebuilt APK import is only supported by the verified CI device lane"
+}
 androidComponents {
     onVariants { variant ->
         if (premiumEdition) variant.sources.manifests.addStaticManifestFile("src/premium/AndroidManifest.xml")
+        if (ciPrebuiltApks != null && variant.name == "debug") {
+            val test = checkNotNull(variant.androidTest)
+            val appApks = tasks.register<ImportCiApks>("importCiDebugApks") {
+                sourceDirectory.set(file("$ciPrebuiltApks/app"))
+            }
+            val testApks = tasks.register<ImportCiApks>("importCiDebugAndroidTestApks") {
+                sourceDirectory.set(file("$ciPrebuiltApks/test"))
+            }
+            variant.artifacts.use(appApks).wiredWith(ImportCiApks::outputDirectory)
+                .toCreate(SingleArtifact.APK)
+            test.artifacts.use(testApks).wiredWith(ImportCiApks::outputDirectory)
+                .toCreate(SingleArtifact.APK)
+        }
+    }
+}
+
+// Fail rather than silently reverting to another compilation on an AGP upgrade.
+if (ciPrebuiltApks != null) {
+    gradle.taskGraph.whenReady {
+        val redundant = listOf("packageDebug", "packageDebugAndroidTest",
+            "compileDebugKotlin", "compileDebugAndroidTestKotlin",
+            "compileDebugJavaWithJavac", "compileDebugAndroidTestJavaWithJavac")
+        check(redundant.none { hasTask(":app:$it") }) {
+            "Prebuilt device APK lane unexpectedly scheduled compilation/packaging"
+        }
     }
 }
 
@@ -349,9 +403,11 @@ robolectricSdkVersions.forEachIndexed { index, version ->
 tasks.withType<Test>().configureEach {
     if (System.getenv("CI") == "true") dependsOn(robolectricSdkDownload)
     if (name == "testDebugUnitTest" && System.getenv("CI") == "true") {
-        // A single fork at a time protects the hosted runner from Gradle + Robolectric OOM.
+        // Gradle dynamically schedules all discovered classes; no fixed filters.
+        // The standard PR runner pilots two bounded workers; legacy defaults to one.
+        maxParallelForks = (System.getenv("LUMI_JVM_PARALLEL_FORKS") ?: "1").toInt()
+            .also { require(it in 1..2) }
         // A bounded worker lifetime prevents one test's static state leaking indefinitely.
-        maxParallelForks = 1
         forkEvery = 100
         maxHeapSize = "1536m"
         testLogging {

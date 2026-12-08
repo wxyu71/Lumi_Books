@@ -30,11 +30,32 @@ jobs:
     name: Repository static analysis
     runs-on: ubuntu-24.04
     timeout-minutes: 12
+    outputs:
+      full: ${{ steps.scope.outputs.full }}
     steps:
       - name: Checkout sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
+
+      - name: Classify exact tested PR tree
+        id: scope
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          full=true
+          # Main/manual runs, including sync and release candidates, run every gate.
+          if [[ "$EVENT" == pull_request ]] &&
+             [[ "$(git rev-parse HEAD^1)" == "$PR_BASE" && "$(git rev-parse HEAD^2)" == "$PR_HEAD" ]]; then
+            full="$(bash tools/ci_classify_changes.sh "$PR_BASE" HEAD)"
+          fi
+          echo "full=$full" >> "$GITHUB_OUTPUT"
+          echo "Android full validation: $full" >> "$GITHUB_STEP_SUMMARY"
 
       - name: actionlint + ShellCheck
         shell: bash
@@ -43,7 +64,7 @@ jobs:
           docker run --rm -v "$PWD:/repo:ro" -w /repo \
             rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 \
               -shellcheck='shellcheck -S warning' -color
-          shellcheck --severity=warning tools/ci_run_device_smoke.sh tools/ci_sync_upstream.sh tools/ci_run_extended_device.sh
+          shellcheck --severity=warning tools/ci_run_device_smoke.sh tools/ci_sync_upstream.sh tools/ci_run_extended_device.sh tools/ci_classify_changes.sh
 
       - name: Inventory hard-coded UI emoji candidates
         shell: bash
@@ -79,8 +100,11 @@ jobs:
   verify:
     name: JVM compile + Robolectric (JDK 21)
     needs: policy
+    if: needs.policy.outputs.full == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 100
+    env:
+      LUMI_JVM_PARALLEL_FORKS: '2'
     steps:
       - name: Checkout sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -92,6 +116,7 @@ jobs:
         uses: ./.github/actions/setup-android-toolchain
         with:
           java-version: '21'
+          daemon: 'true'
 
       # Resolve external dependencies with bounded retry, following the same pattern
       # used by AnkiDroid: network/bootstrap failures may retry, compilation and tests do not.
@@ -136,6 +161,17 @@ jobs:
           ./gradlew --daemon --console=plain --stacktrace --max-workers=2 \
             :app:testDebugUnitTest 2>&1 | tee test-logs/jvm/gradle.log
 
+      - name: Summarize Gradle task reuse
+        if: always()
+        shell: bash
+        run: |
+          if [[ -f test-logs/jvm/gradle.log ]]; then
+            {
+              echo '### JVM Gradle task outcomes'
+              grep -E '^[0-9]+ actionable tasks:' test-logs/compile/gradle.log test-logs/jvm/gradle.log || true
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Publish native JUnit results
         if: ${{ always() && !cancelled() && steps.jvm_test.outcome != 'skipped' }}
         uses: mikepenz/action-junit-report@4a26df3e2ae132254ba12a53f65a388d0961e786 # v6.7.0
@@ -164,8 +200,8 @@ jobs:
 
   quality:
     name: Android Lint — zero errors
-    needs: [policy, verify]
-    if: ${{ needs.policy.result == 'success' && needs.verify.result == 'success' }}
+    needs: policy
+    if: needs.policy.outputs.full == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 65
     steps:
@@ -245,6 +281,9 @@ jobs:
           dependency-hit: ${{ steps.toolchain.outputs.cache-hit }}
           dependency-key: ${{ steps.toolchain.outputs.cache-key }}
           output-key: ${{ steps.toolchain.outputs.output-cache-key }}
+
+      - name: Stage immutable app and test APKs for emulator matrix
+        uses: ./.github/actions/upload-device-apks
 
       - name: Verify APK metadata and create SHA-256 checksums
         id: apk_metadata
@@ -455,12 +494,14 @@ jobs:
 
   device-smoke:
     name: Emulator API ${{ matrix.api }} integration + UI + screenshots
-    # The debug APK/cache is the only P3 input to connectedDebugAndroidTest.
+    # Import exact same-run app/test APKs via the public AGP artifact API.
     # Release and Diagnostic still gate publication in ci-gate below.
     needs: [policy, verify, quality, apk]
     if: ${{ needs.policy.result == 'success' && needs.verify.result == 'success' && needs.quality.result == 'success' && needs.apk.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 80
+    env:
+      LUMI_CI_PREBUILT_APKS: ${{ github.workspace }}/ci-device-apks
     strategy:
       fail-fast: false
       matrix:
@@ -471,33 +512,17 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Download and verify the same-run device APKs
+        uses: ./.github/actions/download-device-apks
+
       - name: Set up Android Gradle toolchain (JDK 21)
-        id: toolchain
         uses: ./.github/actions/setup-android-toolchain
         with:
           java-version: '21'
-          output-cache-seed: apk
+          restore-output-cache: 'false'
 
-      # Compile/package before booting the emulator: compiler failures must not
-      # consume device runtime or masquerade as Android rendering failures.
-      - name: Prepare instrumentation APK before emulator boot
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p test-logs/device
-          ./gradlew --no-daemon --console=plain --stacktrace --max-workers=2 \
-            :app:assembleDebug :app:assembleDebugAndroidTest 2>&1 | tee test-logs/device/prepare-apk.log
-
-      # The APK job already checkpoints this task graph. Neither matrix leg
-      # produces a new build variant or has downstream Gradle consumers.
       - name: Enable KVM
-        shell: bash
-        run: |
-          set -euo pipefail
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
-            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
+        uses: ./.github/actions/enable-kvm
 
       - name: Run blocking integration/UI/screenshot tests
         id: device_tests
@@ -550,6 +575,7 @@ jobs:
       - name: Verify all required checks passed
         shell: bash
         env:
+          FULL: ${{ needs.policy.outputs.full }}
           POLICY: ${{ needs.policy.result }}
           VERIFY: ${{ needs.verify.result }}
           QUALITY: ${{ needs.quality.result }}
@@ -573,7 +599,13 @@ jobs:
             echo
             echo "PR JVM scope is Android 13+ (API 33/35/36). Historical explicit SDK cases are covered by the weekly legacy workflow using the same Gradle test task."
           } >> "$GITHUB_STEP_SUMMARY"
-          [[ "$POLICY" == success && "$VERIFY" == success && "$QUALITY" == success && "$APK" == success && "$DIAGNOSTIC" == success && "$RELEASE" == success && "$DEVICE" == success ]]
+          [[ "$POLICY" == success ]]
+          if [[ "$FULL" == false ]]; then
+            [[ "$VERIFY" == skipped && "$QUALITY" == skipped && "$APK" == skipped && "$DIAGNOSTIC" == skipped && "$RELEASE" == skipped && "$DEVICE" == skipped ]]
+            echo 'Documentation-only PR: static checks are the complete gate.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            [[ "$FULL" == true && "$VERIFY" == success && "$QUALITY" == success && "$APK" == success && "$DIAGNOSTIC" == success && "$RELEASE" == success && "$DEVICE" == success ]]
+          fi
 
 
   publish-beta:

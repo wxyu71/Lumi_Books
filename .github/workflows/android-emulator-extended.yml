@@ -25,8 +25,37 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  apk:
+    name: Build shared extended device APKs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare toolchain
+        id: toolchain
+        uses: ./.github/actions/setup-android-toolchain
+        with:
+          java-version: '21'
+          output-cache-seed: apk
+      - name: Build app and instrumentation once
+        shell: bash
+        run: ./gradlew --no-daemon --console=plain --stacktrace --max-workers=2 :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Checkpoint Gradle outputs
+        if: github.ref == 'refs/heads/main'
+        uses: ./.github/actions/save-android-cache
+        with:
+          dependency-hit: ${{ steps.toolchain.outputs.cache-hit }}
+          dependency-key: ${{ steps.toolchain.outputs.cache-key }}
+          output-key: ${{ steps.toolchain.outputs.output-cache-key }}
+      - uses: ./.github/actions/upload-device-apks
+
   device:
     name: Extended emulator API ${{ matrix.api }} (${{ matrix.profile }})
+    needs: apk
+    env:
+      LUMI_CI_PREBUILT_APKS: ${{ github.workspace }}/ci-device-apks
     runs-on: ubuntu-24.04
     timeout-minutes: 100
     strategy:
@@ -47,29 +76,16 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Download and verify shared device APKs
+        uses: ./.github/actions/download-device-apks
       - name: Set up Android Gradle toolchain (JDK 21)
         id: toolchain
         uses: ./.github/actions/setup-android-toolchain
         with:
           java-version: '21'
-
-      # Compile/package before booting the emulator: compiler failures must not
-      # consume device runtime or masquerade as Android rendering failures.
-      - name: Prepare instrumentation APK before emulator boot
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p test-logs/device
-          ./gradlew --no-daemon --console=plain --stacktrace --max-workers=2 \
-            :app:assembleDebug :app:assembleDebugAndroidTest 2>&1 | tee test-logs/device/prepare-apk.log
-
-      - name: Enable KVM for hardware-accelerated emulator
-        shell: bash
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
-            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
+          restore-output-cache: ${{ inputs.run_macrobenchmarks && matrix.api == 36 && matrix.profile == 'pixel_6' && 'true' || 'false' }}
+      - name: Enable KVM
+        uses: ./.github/actions/enable-kvm
 
       - name: Run targeted Android UI tests (and optional Macrobenchmark)
         id: device_tests
@@ -88,8 +104,8 @@ jobs:
           # The emulator action executes commands via /usr/bin/sh, not Bash.
           script: bash tools/ci_run_extended_device.sh
 
-      - name: Checkpoint Gradle dependencies and successful task outputs
-        if: ${{ always() && !cancelled() && steps.toolchain.outcome == 'success' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
+      - name: Checkpoint optional benchmark Gradle outputs
+        if: ${{ always() && !cancelled() && steps.toolchain.outcome == 'success' && github.ref == 'refs/heads/main' && inputs.run_macrobenchmarks && matrix.api == 36 && matrix.profile == 'pixel_6' }}
         uses: ./.github/actions/save-android-cache
         with:
           dependency-hit: ${{ steps.toolchain.outputs.cache-hit }}
