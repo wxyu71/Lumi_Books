@@ -48,7 +48,7 @@ import com.huangder.lumibooks.ui.animation.VisualMotion.spring
 import com.huangder.lumibooks.ui.animation.VisualMotion.tween
 import com.huangder.lumibooks.ui.components.*
 import com.huangder.lumibooks.ui.icons.AppIcons
-import com.huangder.lumibooks.ui.bookshelf.loadCoverSwatches
+import com.huangder.lumibooks.ui.reader.engine.ReaderBackgroundConfig
 import com.huangder.lumibooks.ui.theme.*
 import com.huangder.lumibooks.util.ReaderBackgroundBlurTransformation
 import kotlinx.coroutines.Job
@@ -81,7 +81,7 @@ internal data class ListeningActions(
 )
 
 @Composable
-internal fun FullScreenTtsRoute(model: FullScreenTtsViewModel, onExit: () -> Unit) {
+internal fun FullScreenTtsRoute(model: FullScreenTtsViewModel, background: ReaderBackgroundConfig, onExit: () -> Unit) {
     val book by model.book.collectAsState()
     val playback by model.controller.playbackState.collectAsState()
     val activeBook by model.controller.activeBookId.collectAsState()
@@ -109,7 +109,7 @@ internal fun FullScreenTtsRoute(model: FullScreenTtsViewModel, onExit: () -> Uni
             model::seekProgress, model::rate, model::pitch, model::rateMode, model::pitchMode,
             model.controller::setSleepTimer, model.controller::cancelSleepTimer, model::engine,
             openSettings = { context.startActivity(Intent(context, com.huangder.lumibooks.ui.settings.ListeningPageSettingsActivity::class.java)) }),
-        entered = model.entered, onEntered = { model.entered = true },
+        background = background, entered = model.entered, onEntered = { model.entered = true },
         sessionEnded = activeBook != model.bookId || playback == TtsPlaybackState.IDLE || !model.isCurrentSession(),
         onExit = onExit
     )
@@ -118,12 +118,18 @@ internal fun FullScreenTtsRoute(model: FullScreenTtsViewModel, onExit: () -> Uni
 @Composable
 internal fun FullScreenTtsScreen(
     state: ListeningScreenState, actions: ListeningActions,
-    entered: Boolean = false, onEntered: () -> Unit = {}, sessionEnded: Boolean = false, onExit: () -> Unit
+    entered: Boolean = false, onEntered: () -> Unit = {}, sessionEnded: Boolean = false,
+    background: ReaderBackgroundConfig = ReaderBackgroundConfig(
+        AppColors.WindowBg.toArgb(), AppColors.TextPrimary.toArgb(), null, 1f, 0f
+    ),
+    onExit: () -> Unit
 ) {
     val eInk = LocalEInkMode.current
     val animated = LocalMotionEnabled.current && !eInk
     val reduce = LocalReduceTransparency.current || eInk
-    val foreground = if (eInk) Color.Black else Color.White
+    val paper = if (eInk) Color.White else Color(background.color)
+    val foreground = if (eInk) Color(0xFF111111) else Color(background.textColor)
+    val menuContent = if (paper.luminance() < .4f) Color.White else Color(0xFF1C1C1E)
     val scope = rememberCoroutineScope()
     val motion = remember { ListeningMotion(entered || !animated) }
     var transition by remember { mutableStateOf<Job?>(null) }
@@ -176,9 +182,7 @@ internal fun FullScreenTtsScreen(
     var coverBounds by remember { mutableStateOf(Rect.Zero) }
     val density = LocalDensity.current
     val context = LocalContext.current
-    val coverTone by produceState(Color(0xFF7196A9), state.cover) {
-        value = loadCoverSwatches(context, state.cover).glow ?: Color(0xFF7196A9)
-    }
+
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().testTag("listening-page")) {
         val heightPx = constraints.maxHeight.toFloat()
         val effective = dragProgress ?: max(motion.background.value, back * .65f)
@@ -246,18 +250,20 @@ internal fun FullScreenTtsScreen(
             }
         }
         Box(Modifier.fillMaxSize().then(dragModifier)) {
-            // One cached, downsampled blur. Translation never recomputes bitmap pixels.
+            // The selected reading paper, never the book cover, owns the background.
             Box(Modifier.fillMaxSize().graphicsLayer { translationY = effective * heightPx; clip = true }
-                .background(if (eInk) Color.White else Color(0xFF789FB3))) {
-                if (!reduce && state.cover != null) {
-                    val request = remember(state.cover) {
-                        ImageRequest.Builder(context).data(state.cover).size(400)
-                            .transformations(ReaderBackgroundBlurTransformation(48)).build()
+                .background(paper).testTag("listening-paper")) {
+                val imagePath = background.imagePath
+                if (!eInk && imagePath != null) {
+                    val blurPx = with(density) { background.imageBlurDp.dp.roundToPx() }
+                    val request = remember(imagePath, blurPx) {
+                        ImageRequest.Builder(context).data(imagePath).apply {
+                            if (blurPx > 0) transformations(ReaderBackgroundBlurTransformation(blurPx))
+                        }.build()
                     }
-                    AsyncImage(request, null, Modifier.fillMaxSize().scale(1.2f), contentScale = ContentScale.Crop)
+                    AsyncImage(request, null, Modifier.fillMaxSize().alpha(background.imageOpacity.coerceIn(0f, 1f)),
+                        contentScale = ContentScale.Crop)
                 }
-                if (!eInk) Box(Modifier.fillMaxSize().background(
-                    Brush.verticalGradient(listOf(Color(0x147AABC6), Color(0x337AABC6), Color(0xC0DFE5E7)))))
             }
             BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(vertical = 16.dp)) {
                 val w = maxWidth.coerceAtMost(480.dp)
@@ -281,12 +287,12 @@ internal fun FullScreenTtsScreen(
                 Box(Modifier.offset(x = xInset + coverX, y = coverY).size(coverW, coverH)
                     .then(layer(0)).zIndex(1f).testTag("listening-cover").onGloballyPositioned { coverBounds = it.boundsInRoot() }
                     .shadow(if (eInk) 0.dp else 24.dp, AppRoundedCornerShape(8.dp))
-                    .clip(AppRoundedCornerShape(8.dp)).background(Color(0xFF44596F))
+                    .clip(AppRoundedCornerShape(8.dp)).background(foreground.copy(alpha = .12f))
                     .clickable(enabled = !closing, indication = null, interactionSource = remember { MutableInteractionSource() }) {
                         touch(); actions.toggleMode()
                     }) {
                     if (state.cover != null) AsyncImage(state.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                    else Icon(AppIcons.BookOpen, null, Modifier.align(Alignment.Center).size(coverW * .4f), tint = Color.White.copy(.8f))
+                    else Icon(AppIcons.BookOpen, null, Modifier.align(Alignment.Center).size(coverW * .4f), tint = foreground.copy(alpha = .8f))
                 }
                 Column(Modifier.offset(x = xInset + lerpDp(w * .087f, w * .287f, mode))
                     .width(lerpDp(w * .826f, w * .568f, mode))
@@ -297,14 +303,14 @@ internal fun FullScreenTtsScreen(
                         val y = centered + ((h * .065f).toPx() - centered) * mode
                         layout(metadata.width, metadata.height) { metadata.placeRelative(0, y.roundToInt()) }
                     }.testTag("listening-metadata").then(layer(1)).zIndex(1f)) {
-                    val metadataColor = if (eInk) Color.Black else Color(0xFF182C35)
+                    val metadataColor = foreground
                     Text(state.title, color = metadataColor, fontSize = (20f - mode * 4f).sp,
                         fontWeight = FontWeight.Normal, maxLines = 2, overflow = TextOverflow.Ellipsis,
                         lineHeight = (28f - mode * 5f).sp,
                         textAlign = if (mode < .5f) TextAlign.Center else TextAlign.Start,
                         modifier = Modifier.fillMaxWidth())
                     Spacer(Modifier.height(8.dp))
-                    Text(state.author, color = metadataColor.copy(.5f), fontSize = (13f - mode).sp,
+                    Text(state.author, color = metadataColor.copy(.72f), fontSize = (13f - mode).sp,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                         textAlign = if (mode < .5f) TextAlign.Center else TextAlign.Start,
                         modifier = Modifier.fillMaxWidth())
@@ -325,17 +331,16 @@ internal fun FullScreenTtsScreen(
                         onScrolling = { scrollingSubtitles = it }, onTouch = touch, onSeek = actions.seek)
                 }
                 val controlsEnabled = controlsVisible && !closing && effective < .1f
-                ListeningSettings(state, actions, controlsEnabled, touch, foreground,
+                ListeningSettings(state, actions, controlsEnabled, touch, foreground, paper, menuContent,
                     Modifier.offset(controlsLeft, settingsY).width(controlsWidth).testTag("listening-settings")
                         .then(layer(2, controlsAlpha)))
                 Column(Modifier.offset(controlsLeft, progressY).width(controlsWidth)
                     .then(layer(3, controlsAlpha))) {
-                    ListeningProgress(state.text.progress, controlsEnabled, animated, foreground, if (eInk) Color.Black else coverTone,
-                        onDragging = { draggingProgress = it; touch() }, onSeek = actions.progress)
-                    Text(if (state.text.chapterCount > 0) stringResource(
+                    val chapterLabel = if (state.text.chapterCount > 0) stringResource(
                         if (state.pdf) R.string.tts_full_page else R.string.tts_full_chapter,
-                        state.text.chapter + 1, state.text.chapterCount) else "",
-                        color = foreground.copy(.55f), fontSize = 10.sp, modifier = Modifier.padding(top = 2.dp))
+                        state.text.chapter + 1, state.text.chapterCount) else ""
+                    ListeningProgress(state.text.progress, controlsEnabled, animated, foreground, chapterLabel,
+                        onDragging = { draggingProgress = it; touch() }, onSeek = actions.progress)
                 }
                 Row(Modifier.offset(xInset, playbackY).width(w).testTag("listening-playback").then(layer(4, controlsAlpha)),
                     horizontalArrangement = Arrangement.spacedBy(w * .10f, Alignment.CenterHorizontally),
@@ -373,13 +378,7 @@ internal fun FullScreenTtsScreen(
                             Icon(painterResource(R.drawable.ic_listening_lyrics), null, Modifier.size(21.dp), tint = foreground)
                         }
                     }
-                    ListeningPressControl(stringResource(R.string.tts_page_settings_title),
-                        !closing, animated, foreground, onClick = { touch(); actions.openSettings() }) {
-                        Box(Modifier.size(32.dp).clip(RoundedCornerShape(50)).background(foreground.copy(.2f)),
-                            contentAlignment = Alignment.Center) {
-                            Icon(AppIcons.Gear, null, Modifier.size(21.dp), tint = foreground)
-                        }
-                    }
+                    ListeningMoreSettings(state, actions, !closing, touch, foreground, paper, menuContent)
                 }
             }
         }
@@ -409,7 +408,7 @@ private fun ListeningPressControl(
             }
             onClick()
         }, contentAlignment = Alignment.Center) {
-        Box(Modifier.matchParentSize().graphicsLayer {
+        Box((if (pill) Modifier.fillMaxWidth().height(36.dp) else Modifier.matchParentSize()).graphicsLayer {
             scaleX = scale; scaleY = scale; translationX = nudge.value * density
             alpha = if (enabled) 1f else .35f
         }.clip(AppRoundedCornerShape(30.dp)).background(
@@ -421,63 +420,105 @@ private fun ListeningPressControl(
 @Composable
 private fun ListeningSettings(
     state: ListeningScreenState, actions: ListeningActions, enabled: Boolean, onTouch: () -> Unit,
-    foreground: Color, modifier: Modifier
+    foreground: Color, paper: Color, menuContent: Color, modifier: Modifier
 ) {
     val host = LocalLiquidGlassMenuHost.current
-    val ids = remember { List(4) { Any() } }
+    val ids = remember { List(2) { Any() } }
     val animated = LocalMotionEnabled.current && !LocalEInkMode.current
-    val eInk = LocalEInkMode.current
-    val solid = LocalReduceTransparency.current || eInk
+    val solid = LocalReduceTransparency.current || LocalEInkMode.current
+    val follow = stringResource(R.string.tts_follow_engine)
+    val cancel = stringResource(R.string.tts_timer_cancel)
+    val labels = listOf(stringResource(R.string.tts_full_rate_value, formatListeningNumber(state.rate)),
+        state.timer?.let { "%02d:%02d".format(it / 60000, it / 1000 % 60) } ?: stringResource(R.string.tts_timer_label))
+    val descriptions = listOf(stringResource(R.string.tts_speech_rate), stringResource(R.string.tts_timer_label))
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
+        repeat(2) { index ->
+            ListeningPressControl(descriptions[index], enabled, animated, foreground,
+                Modifier.weight(1f, fill = false).widthIn(max = 112.dp).fillMaxWidth().height(48.dp)
+                    .liquidGlassMenuAnchor(ids[index]), pill = true,
+                onClick = {
+                    onTouch()
+                    fun option(label: String, selected: Boolean = false, click: () -> Unit) =
+                        LiquidGlassMenuItem(label = label, selected = selected, onClick = click)
+                    val options = if (index == 0) {
+                        (if (state.androidEngine) listOf(option(follow, state.rateMode == TtsProsodyMode.FOLLOW_ENGINE) {
+                            actions.rateMode(TtsProsodyMode.FOLLOW_ENGINE) }) else emptyList()) +
+                            listOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f, 3f, 4f, 5f).map { value ->
+                                option("${formatListeningNumber(value)}x", state.rate == value &&
+                                    (!state.androidEngine || state.rateMode == TtsProsodyMode.OVERRIDE)) { actions.rate(value) } }
+                    } else {
+                        listOf(10, 20, 30, 40, 50, 60, 90, 120, 150, 180).map { minutes ->
+                            option("$minutes min", state.timer?.let { (it + 59999) / 60000 == minutes.toLong() } == true) { actions.timer(minutes) }
+                        } + if (state.timer != null) listOf(option(cancel) { actions.cancelTimer() }) else emptyList()
+                    }
+                    host?.toggle(LiquidGlassMenuSpec(Rect.Zero, 180.dp, options, sourceId = ids[index],
+                        preferAbove = true, surfaceColor = paper, contentColor = menuContent, forceSolid = solid))
+                }) {
+                Crossfade(labels[index], animationSpec = if (animated) tween(120) else snap(), label = "setting value") { value ->
+                    Text(value, color = foreground, fontSize = AppType.Caption, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 5.dp))
+                }
+            }
+        }
+    }
+}
+
+/** Infrequent engine and pitch settings belong in the existing anchored menu. */
+@Composable
+private fun ListeningMoreSettings(
+    state: ListeningScreenState, actions: ListeningActions, enabled: Boolean, onTouch: () -> Unit,
+    foreground: Color, paper: Color, menuContent: Color
+) {
+    val host = LocalLiquidGlassMenuHost.current
+    val id = remember { Any() }
+    val animated = LocalMotionEnabled.current && !LocalEInkMode.current
+    val solid = LocalReduceTransparency.current || LocalEInkMode.current
     val system = stringResource(R.string.tts_full_system)
     val ai = stringResource(R.string.tts_full_ai)
     val follow = stringResource(R.string.tts_follow_engine)
-    val cancel = stringResource(R.string.tts_timer_cancel)
     val engineLabel = when (val selection = state.provider) {
         TtsProviderSelection.SystemDefault -> system
         TtsProviderSelection.AiModel -> ai
         is TtsProviderSelection.AndroidEngine -> state.engines.find { it.packageName == selection.packageName }?.label ?: selection.packageName
     }
-    val labels = listOf(stringResource(R.string.tts_full_rate_value, formatListeningNumber(state.rate)),
-        stringResource(R.string.tts_full_pitch_value, formatListeningNumber(state.pitch)),
-        state.timer?.let { "%02d:%02d".format(it / 60000, it / 1000 % 60) } ?: stringResource(R.string.tts_timer_label),
-        engineLabel)
-    val descriptions = listOf(stringResource(R.string.tts_speech_rate), stringResource(R.string.tts_pitch_label),
-        stringResource(R.string.tts_timer_label), stringResource(R.string.tts_full_engine))
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        repeat(4) { index ->
-            val active = enabled && (index != 1 || state.androidEngine) && (index != 3 || !state.engineBusy)
-            ListeningPressControl(descriptions[index], active, animated, foreground,
-                Modifier.weight(1f).height(36.dp).liquidGlassMenuAnchor(ids[index]), pill = true,
-                onClick = {
-                    onTouch()
-                    fun option(label: String, selected: Boolean = false, click: () -> Unit) =
-                        LiquidGlassMenuItem(label = label, selected = selected, onClick = click)
-                    val options = when (index) {
-                        0 -> (if (state.androidEngine) listOf(option(follow, state.rateMode == TtsProsodyMode.FOLLOW_ENGINE) {
-                            actions.rateMode(TtsProsodyMode.FOLLOW_ENGINE) }) else emptyList()) +
-                            listOf(.5f, .75f, 1f, 1.25f, 1.5f, 2f, 3f, 4f, 5f).map { value ->
-                                option("${formatListeningNumber(value)}x", state.rate == value && (!state.androidEngine || state.rateMode == TtsProsodyMode.OVERRIDE)) { actions.rate(value) } }
-                        1 -> listOf(option(follow, state.pitchMode == TtsProsodyMode.FOLLOW_ENGINE) { actions.pitchMode(TtsProsodyMode.FOLLOW_ENGINE) }) +
-                            listOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f).map { value ->
-                                option("${formatListeningNumber(value)}x", state.pitch == value && state.pitchMode == TtsProsodyMode.OVERRIDE) { actions.pitch(value) } }
-                        2 -> listOf(10, 20, 30, 40, 50, 60, 90, 120, 150, 180).map { minutes ->
-                            option("$minutes min", state.timer?.let { (it + 59999) / 60000 == minutes.toLong() } == true) { actions.timer(minutes) }
-                        } + if (state.timer != null) listOf(option(cancel) { actions.cancelTimer() }) else emptyList()
-                        else -> listOf(option(system, state.provider == TtsProviderSelection.SystemDefault) { actions.engine(TtsProviderSelection.SystemDefault) }) +
-                            state.engines.map { engine -> option(engine.label, state.provider == TtsProviderSelection.AndroidEngine(engine.packageName)) {
-                                actions.engine(TtsProviderSelection.AndroidEngine(engine.packageName)) } } +
-                            if (state.aiAvailable) listOf(option(ai, state.provider == TtsProviderSelection.AiModel) { actions.engine(TtsProviderSelection.AiModel) }) else emptyList()
+    val engineTitle = stringResource(R.string.tts_full_engine)
+    val pitchTitle = stringResource(R.string.tts_pitch_label)
+    val pageSettings = stringResource(R.string.tts_page_settings_title)
+    ListeningPressControl(pageSettings, enabled, animated, foreground,
+        modifier = Modifier.liquidGlassMenuAnchor(id), onClick = {
+            onTouch()
+            fun option(label: String, selected: Boolean = false, click: () -> Unit) =
+                LiquidGlassMenuItem(label = label, selected = selected, onClick = click)
+            val engineOptions = listOf(option(system, state.provider == TtsProviderSelection.SystemDefault) {
+                actions.engine(TtsProviderSelection.SystemDefault)
+            }) + state.engines.map { engine ->
+                val selection = TtsProviderSelection.AndroidEngine(engine.packageName)
+                option(engine.label, state.provider == selection) { actions.engine(selection) }
+            } + if (state.aiAvailable) listOf(option(ai, state.provider == TtsProviderSelection.AiModel) {
+                actions.engine(TtsProviderSelection.AiModel)
+            }) else emptyList()
+            val items = buildList {
+                add(LiquidGlassMenuItem(engineTitle, subtitle = engineLabel, enabled = !state.engineBusy,
+                    submenuItems = engineOptions))
+                if (state.androidEngine) {
+                    val pitchOptions = listOf(option(follow, state.pitchMode == TtsProsodyMode.FOLLOW_ENGINE) {
+                        actions.pitchMode(TtsProsodyMode.FOLLOW_ENGINE)
+                    }) + listOf(.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f).map { value ->
+                        option("${formatListeningNumber(value)}x", state.pitch == value &&
+                            state.pitchMode == TtsProsodyMode.OVERRIDE) { actions.pitch(value) }
                     }
-                    host?.toggle(LiquidGlassMenuSpec(Rect.Zero, if (index == 3) 240.dp else 180.dp,
-                        options, sourceId = ids[index], preferAbove = true,
-                        surfaceColor = if (eInk) Color.White else Color(0xFF25303F),
-                        contentColor = foreground, forceSolid = solid))
-                }) {
-                Crossfade(labels[index], animationSpec = if (animated) tween(120) else snap(), label = "setting value") { value ->
-                    Text(value, color = foreground, fontSize = AppType.Caption, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 5.dp))
+                    add(LiquidGlassMenuItem(pitchTitle,
+                        subtitle = if (state.pitchMode == TtsProsodyMode.FOLLOW_ENGINE) follow else "${formatListeningNumber(state.pitch)}x",
+                        submenuItems = pitchOptions))
                 }
+                add(LiquidGlassMenuItem(pageSettings, dividerBefore = true, onClick = actions.openSettings))
             }
+            host?.toggle(LiquidGlassMenuSpec(Rect.Zero, 220.dp, items, sourceId = id,
+                surfaceColor = paper, contentColor = menuContent, forceSolid = solid))
+        }) {
+        Box(Modifier.size(32.dp).clip(RoundedCornerShape(50)).background(foreground.copy(.13f)),
+            contentAlignment = Alignment.Center) {
+            Icon(AppIcons.Gear, null, Modifier.size(21.dp), tint = foreground)
         }
     }
 }
@@ -486,7 +527,7 @@ private fun formatListeningNumber(value: Float) = "%.2f".format(java.util.Locale
 
 @Composable
 private fun ListeningProgress(
-    progress: Float, enabled: Boolean, animated: Boolean, foreground: Color, tone: Color,
+    progress: Float, enabled: Boolean, animated: Boolean, foreground: Color, chapterLabel: String,
     onDragging: (Boolean) -> Unit, onSeek: (Float) -> Unit
 ) {
     var draft by remember { mutableStateOf<Float?>(null) }
@@ -496,10 +537,8 @@ private fun ListeningProgress(
         if (animated && draft == null) tween(550, easing = LinearEasing) else snap(), label = "listening progress")
     val latestProgress by rememberUpdatedState(displayedProgress)
     DisposableEffect(Unit) { onDispose { latestDragging(false) } }
-    val scale by animateFloatAsState(if (draft == null) 1f else 1.15f,
-        if (animated) spring(.65f, 450f) else snap(), label = "progress indicator")
     val description = stringResource(R.string.tts_full_progress)
-    Box(Modifier.fillMaxWidth().height(36.dp)
+    Box(Modifier.fillMaxWidth().height(48.dp)
         .semantics {
             contentDescription = description
             progressBarRangeInfo = ProgressBarRangeInfo(draft ?: progress, 0f..1f)
@@ -516,14 +555,16 @@ private fun ListeningProgress(
                     draft = ((draft ?: latestProgress) + delta / size.width).coerceIn(0f, 1f)
                 })
         }, contentAlignment = Alignment.CenterStart) {
-        Box(Modifier.fillMaxWidth().height(30.dp).testTag("listening-progress-track")
-            .clip(RoundedCornerShape(50)).background(foreground.copy(.55f))) {
+        Box(Modifier.fillMaxWidth().height(5.dp).testTag("listening-progress-track")
+            .clip(RoundedCornerShape(50)).background(foreground.copy(alpha = .20f))) {
             Box(Modifier.fillMaxWidth(displayedProgress).fillMaxHeight().testTag("listening-progress-fill")
-                .clip(RoundedCornerShape(50)).background(tone.copy(.55f)))
+                .clip(RoundedCornerShape(50)).background(foreground))
         }
-        Text("${(displayedProgress * 100).roundToInt()}%", color = foreground, fontSize = 22.sp,
-            fontWeight = FontWeight.Thin,
-            modifier = Modifier.padding(start = 14.dp).graphicsLayer { scaleX = scale; scaleY = scale })
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(chapterLabel, color = foreground.copy(alpha = .72f), fontSize = AppType.Caption)
+        Text("${(displayedProgress * 100).roundToInt()}%", color = foreground.copy(alpha = .72f),
+            fontSize = AppType.Caption, modifier = Modifier.testTag("listening-progress-value"))
     }
 }
 
@@ -618,8 +659,9 @@ private fun ListeningSubtitleChapter(
                         lag.animateTo(0f, spring(.78f, 200f))
                     } else lag.snapTo(0f)
                 }
-                val opacity by animateFloatAsState(if (focused) 1f else maxOf(.16f, .65f - abs(relative) * .1f),
-                    if (animated && !focused) tween(220) else snap(), label = "sentence opacity")
+                val opacity by animateFloatAsState(
+                    if (focused || clearWhileScrolling || reduce) 1f else maxOf(.30f, .72f - abs(relative) * .08f),
+                    if (animated && !focused && !clearWhileScrolling) tween(220) else snap(), label = "sentence opacity")
                 val blur by animateFloatAsState(if (relative > 0 && !clearWhileScrolling && !reduce)
                     minOf(relative * .65f, 2.5f) else 0f,
                     if (animated && !focused && !clearWhileScrolling) tween(140) else snap(), label = "sentence blur")

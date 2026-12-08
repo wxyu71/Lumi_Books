@@ -2823,18 +2823,10 @@ private fun ReaderScreenContent(
         selectedCustomBackground != null -> selectedCustomBackground.dominantColor ?: readerBackgroundColorInt
         else -> readerBackgroundColorInt
     }
-    val automaticReaderTextColorInt = when {
-        selectedCustomBackground != null -> {
-            if (ColorUtils.calculateLuminance(customBackgroundThemeColorInt) < 0.42) {
-                0xFFE8E8EA.toInt()
-            } else {
-                0xFF333333.toInt()
-            }
-        }
-        effectiveReaderBackgroundSelection in ReaderThemeSuites.THEME_IDS ->
-            readerPresetTextColor(effectiveReaderBackgroundSelection, nightDisplay)
-        else -> 0xFF333333.toInt()
-    }
+    val automaticReaderTextColorInt = automaticReaderTextColor(
+        selectedCustomBackground, customBackgroundThemeColorInt,
+        effectiveReaderBackgroundSelection, nightDisplay
+    )
     val readerTextColorInt = effectiveReaderTextColor ?: automaticReaderTextColorInt
 
     // The advanced settings preview follows the mode selected inside the sheet,
@@ -5520,7 +5512,15 @@ private fun ReaderScreenContent(
                     autoPageTurn = ttsState.autoPageTurn,
                     onPlayPause = viewModel::toggleTtsPlayPause,
                     onStop = viewModel::stopTts,
-                    onOpenFullscreen = { viewModel.openFullScreenTts(context) },
+                    onOpenFullscreen = {
+                        viewModel.openFullScreenTts(context, ReaderBackgroundConfig(
+                            color = readerBackgroundColorInt,
+                            textColor = if (publisherPaintSuiteActive) menuContentColor.toArgb() else readerTextColorInt,
+                            imagePath = readerBackgroundImagePath,
+                            imageOpacity = uiState.readerBackgroundImageOpacity,
+                            imageBlurDp = readerBackgroundImageBlurDp
+                        ))
+                    },
                     onSkipForward = viewModel::ttsSkipForward,
                     onSkipBackward = viewModel::ttsSkipBackward,
                     onRateChange = viewModel::setTtsSpeechRate,

@@ -87,4 +87,37 @@ class ReaderPaperColorTest {
             customReaderBackgrounds = listOf(image), readerDisplayMode = "day")
         assertEquals(0xFFB58A62.toInt(), state.resolveReaderPaperColor(false))
     }
+
+    @Test fun `listening uses the active suite day and night foreground without a cover`() {
+        val state = ReaderUiState(activeReaderLayoutThemeSuiteId = "custom-suite",
+            readerThemeSuites = listOf(ReaderThemeSuite("custom-suite",
+                settings = ReaderThemeSettings(backgroundSelection = "sepia", textColor = 0xFF543210.toInt()),
+                darkSettings = ReaderThemeSettings(backgroundSelection = "green", textColor = 0xFFABCDEF.toInt()))),
+            readerDisplayMode = "auto")
+        val day = state.resolveListeningBackground(false)
+        assertEquals(state.resolveReaderPaperColor(false), day.color)
+        assertEquals(0xFF543210.toInt(), day.textColor)
+        val night = state.resolveListeningBackground(true)
+        assertEquals(state.resolveReaderPaperColor(true), night.color)
+        assertEquals(0xFFABCDEF.toInt(), night.textColor)
+        assertEquals(day, state.copy(readerDisplayMode = "day").resolveListeningBackground(true))
+        assertEquals(night, state.copy(readerDisplayMode = "night").resolveListeningBackground(false))
+        val ink = state.copy(eInkModeEnabled = true).resolveListeningBackground(true)
+        assertEquals(0xFF111111.toInt(), ink.textColor)
+        assertNull(ink.imagePath)
+    }
+
+    @Test fun `listening uses the configured background image and not the cover`() {
+        val image = ReaderBackgroundPreset("image", ReaderBackgroundType.IMAGE, "reading-paper.jpg",
+            dominantColor = 0xFFB58A62.toInt())
+        val state = ReaderUiState(activeReaderLayoutThemeSuiteId = "image-suite",
+            readerThemeSuites = listOf(ReaderThemeSuite("image-suite", settings = ReaderThemeSettings(
+                backgroundSelection = image.selectionKey, backgroundImageOpacity = .6f, backgroundImageBlurDp = 12f))),
+            customReaderBackgrounds = listOf(image), readerDisplayMode = "day")
+        val config = state.resolveListeningBackground(false)
+        assertEquals("reading-paper.jpg", config.imagePath)
+        assertEquals(.6f, config.imageOpacity, .001f)
+        assertEquals(12f, config.imageBlurDp, .001f)
+        assertEquals(0xFFB58A62.toInt(), config.color)
+    }
 }
