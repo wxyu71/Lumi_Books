@@ -14,11 +14,12 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performImeAction
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.unit.dp
+import com.huangder.lumibooks.ui.theme.EBookReaderTheme
+import com.huangder.lumibooks.ui.theme.MotionPreference
 import com.huangder.lumibooks.ui.theme.LocalAppTheme
 import com.huangder.lumibooks.ui.theme.LocalEInkMode
 import com.huangder.lumibooks.ui.theme.LocalIsDarkTheme
@@ -117,5 +118,31 @@ class ReaderSearchSheetTest {
         compose.onNodeWithContentDescription("清除搜索").performClick()
         compose.runOnIdle { assertEquals("", query.value) }
         compose.onNodeWithText("搜索已取消（结果不完整）").assertDoesNotExist()
+    }
+    @Test
+    fun emptyStateAndResultsWorkUnderDarkTheme() {
+        val results = mutableStateOf<List<ReaderViewModel.SearchResult>>(emptyList())
+        compose.setContent {
+            EBookReaderTheme(
+                appTheme = "lumi", darkTheme = true,
+                motionPreference = MotionPreference.REDUCED
+            ) {
+                Box(Modifier.fillMaxSize()) {
+                    SearchSheet(
+                        visible = true, query = "needle", results = results.value,
+                        isSearching = false, hasSearched = true,
+                        onQueryChange = {}, onSearch = {},
+                        onResultClick = {}, onDismiss = {}
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("未找到匹配结果").assertIsDisplayed()
+        compose.runOnIdle {
+            results.value = listOf(ReaderViewModel.SearchResult(0, "第一章", 5, "needle", 6))
+        }
+        compose.onNodeWithText("未找到匹配结果").assertDoesNotExist()
+        compose.onNodeWithText("找到 1 条结果").assertIsDisplayed()
+        compose.onNodeWithTag("reader_search_results").assertIsDisplayed()
     }
 }
