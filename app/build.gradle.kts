@@ -403,10 +403,10 @@ robolectricSdkVersions.forEachIndexed { index, version ->
 tasks.withType<Test>().configureEach {
     if (System.getenv("CI") == "true") dependsOn(robolectricSdkDownload)
     if (name == "testDebugUnitTest" && System.getenv("CI") == "true") {
-        // Gradle dynamically schedules all discovered classes; no fixed filters.
-        // The standard PR runner pilots two bounded workers; legacy defaults to one.
-        maxParallelForks = (System.getenv("LUMI_JVM_PARALLEL_FORKS") ?: "1").toInt()
-            .also { require(it in 1..2) }
+        // Robolectric native-graphics tests share substantial native/runtime state
+        // and memory. The two-worker pilot hung in the native image contract.
+        // Keep the proven single-worker execution; Gradle still discovers every test.
+        maxParallelForks = 1
         // A bounded worker lifetime prevents one test's static state leaking indefinitely.
         forkEvery = 100
         maxHeapSize = "1536m"

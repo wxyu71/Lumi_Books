@@ -103,8 +103,6 @@ jobs:
     if: needs.policy.outputs.full == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 100
-    env:
-      LUMI_JVM_PARALLEL_FORKS: '2'
     steps:
       - name: Checkout sources
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -158,6 +156,31 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p test-logs/jvm
+          touch test-logs/jvm/gradle.log
+          # Preserve the actual worker stacks before a silent native test hang
+          # reaches the outer step timeout. No retries or test filtering.
+          (
+            last_dump=0
+            while sleep 30; do
+              now="$(date +%s)"
+              modified="$(stat -c %Y test-logs/jvm/gradle.log)"
+              if (( now - modified >= 120 && now - last_dump >= 120 )); then
+                last_dump="$now"
+                {
+                  date -u
+                  free -m
+                  ps -eo pid,ppid,rss,%cpu,comm --sort=-rss | head -n 20 || true
+                  timeout 15s jcmd -l || true
+                } > "test-logs/jvm/hang-$now.txt" 2>&1
+                while read -r pid; do
+                  timeout 15s jcmd "$pid" Thread.print -l \
+                    > "test-logs/jvm/hang-$now-$pid.threads.txt" 2>&1 || true
+                done < <(timeout 15s jcmd -l | awk '/GradleWorkerMain|GradleDaemon/ {print $1}' || true)
+              fi
+            done
+          ) &
+          watchdog=$!
+          trap 'kill "$watchdog" 2>/dev/null || true; wait "$watchdog" 2>/dev/null || true' EXIT
           ./gradlew --daemon --console=plain --stacktrace --max-workers=2 \
             :app:testDebugUnitTest 2>&1 | tee test-logs/jvm/gradle.log
 

@@ -34,7 +34,7 @@ CI 的事实来源是 [Android Community Beta](../../.github/workflows/android-b
 
 PR lane 设置 `robolectric.enabledSdks=33,35,36` 并预取相应 Android JAR，减少普通 PR 的下载成本。显式要求旧 SDK 的测试不会被宣称为 PR 已覆盖。
 
-每周 legacy lane 设置 `LUMI_ROBOLECTRIC_LEGACY=1`，额外准备 API 26/28/29/30/31/32/34，随后运行同一个标准 `:app:testDebugUnitTest`。两条 lane 使用相同的测试发现逻辑，没有自定义 test shard。常规 JVM 使用两个有界 1536 MiB Gradle test worker，原生动态调度全部 class；legacy 保持单 worker，worker 生命周期不变；常规 JVM Job 的 SDK 预取、编译和完整测试复用同一 Runner 内的 Gradle daemon，不再重复执行已包含在完整测试中的 smoke 用例；现代全量 JVM 步骤设置 20 分钟超时，防止异常挂起耗尽整个 Job 的时限。
+每周 legacy lane 设置 `LUMI_ROBOLECTRIC_LEGACY=1`，额外准备 API 26/28/29/30/31/32/34，随后运行同一个标准 `:app:testDebugUnitTest`。两条 lane 使用相同的测试发现逻辑，没有自定义 test shard。常规与 legacy JVM 使用一个有界 1536 MiB Gradle test worker，避免双 worker 试验中观察到的 native graphics 挂起；仍由 Gradle 原生发现全部 class，worker 生命周期不变；常规 JVM Job 的 SDK 预取、编译和完整测试复用同一 Runner 内的 Gradle daemon，不再重复执行已包含在完整测试中的 smoke 用例；现代全量 JVM 步骤设置 20 分钟超时；日志静默 120 秒时收集 JVM 线程栈与内存快照到同-run 诊断 artifact，不重试或跳过测试。
 
 ## Emulator
 
