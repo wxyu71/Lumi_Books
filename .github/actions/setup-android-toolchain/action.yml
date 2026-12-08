@@ -5,9 +5,9 @@ inputs:
     description: Gradle runtime JDK (17 for app; 21 for Robolectric)
     required: true
   output-cache-seed:
-    description: Preferred upstream job snapshot within the same run and attempt
+    description: Preferred upstream job snapshot (defaults to this job's own lane)
     required: false
-    default: verify
+    default: ''
 outputs:
   cache-hit:
     description: Whether the exact Gradle cache key was restored
@@ -50,10 +50,15 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ env.GRADLE_USER_HOME }}/caches/build-cache-1
-        key: lumi-gradle-outputs-v2-${{ runner.os }}-${{ runner.arch }}-jdk${{ inputs.java-version }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties') }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index || 0 }}
+        # Lane-first keys allow variant-specific caches to survive unrelated jobs.
+        key: lumi-gradle-outputs-v3-${{ runner.os }}-${{ runner.arch }}-jdk${{ inputs.java-version }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties') }}-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index || 0 }}
         restore-keys: |
-          lumi-gradle-outputs-v2-${{ runner.os }}-${{ runner.arch }}-jdk${{ inputs.java-version }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties') }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.output-cache-seed }}-
-          lumi-gradle-outputs-v2-${{ runner.os }}-${{ runner.arch }}-jdk${{ inputs.java-version }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties') }}-${{ github.run_id }}-
+          lumi-gradle-outputs-v3-${{ runner.os }}-${{ runner.arch }}-jdk${{ inputs.java-version }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties') }}-${{ inputs.output-cache-seed || github.job }}-${{ github.run_id }}-${{ github.run_attempt }}-
+          lumi-gradle-outputs-v3-${{ runner.os }}-${{ runner.arch }}-jdk${{ inputs.java-version }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties') }}-${{ inputs.output-cache-seed || github.job }}-
+          lumi-gradle-outputs-v3-${{ runner.os }}-${{ runner.arch }}-jdk${{ inputs.java-version }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties') }}-verify-${{ github.run_id }}-${{ github.run_attempt }}-
+          lumi-gradle-outputs-v3-${{ runner.os }}-${{ runner.arch }}-jdk${{ inputs.java-version }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties') }}-verify-
+          lumi-gradle-outputs-v2-${{ runner.os }}-${{ runner.arch }}-jdk${{ inputs.java-version }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties') }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.output-cache-seed || 'verify' }}-
+          lumi-gradle-outputs-v2-${{ runner.os }}-${{ runner.arch }}-jdk${{ inputs.java-version }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties') }}-${{ github.run_id }}-${{ github.run_attempt }}-
           lumi-gradle-outputs-v2-${{ runner.os }}-${{ runner.arch }}-jdk${{ inputs.java-version }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties') }}-
     - name: Install Android SDK 37.0 / NDK 28 / CMake 3.22
       shell: bash

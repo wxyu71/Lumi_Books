@@ -102,7 +102,7 @@ jobs:
           retry_wait_seconds: 60
           max_attempts: 3
           command: >
-            ./gradlew --no-daemon --console=plain --stacktrace --max-workers=2
+            ./gradlew --daemon --console=plain --stacktrace --max-workers=2
             :app:robolectricSdkDownload
 
       # Check source/test compilation only after the dependency/bootstrap stage is ready.
@@ -112,7 +112,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p test-logs/compile
-          ./gradlew --no-daemon --console=plain --stacktrace --max-workers=2 \
+          ./gradlew --daemon --console=plain --stacktrace --max-workers=2 \
             :app:compileDebugKotlin :app:compileDebugUnitTestKotlin :app:compileDebugAndroidTestKotlin \
             2>&1 | tee test-logs/compile/gradle.log
 
@@ -124,14 +124,8 @@ jobs:
           dependency-key: ${{ steps.toolchain.outputs.cache-key }}
           output-key: ${{ steps.toolchain.outputs.output-cache-key }}
 
-      - name: Smoke-test Robolectric API 33 runtime
-        shell: bash
-        run: |
-          set -euo pipefail
-          ./gradlew --no-daemon --console=plain --stacktrace --max-workers=2 \
-            :app:testDebugUnitTest \
-            --tests 'com.huangder.lumibooks.ui.reader.ReaderImageAdjustmentsTest.flatImagesKeepTheirColorIncludingBorders'
-
+      # The full native JUnit suite includes the former standalone smoke test.
+      # Reuse the runner-local daemon across SDK preparation, compile and tests.
       - name: Run the complete Android 13+ JVM suite
         id: jvm_test
         shell: bash
@@ -139,7 +133,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p test-logs/jvm
-          ./gradlew --no-daemon --console=plain --stacktrace --max-workers=2 \
+          ./gradlew --daemon --console=plain --stacktrace --max-workers=2 \
             :app:testDebugUnitTest 2>&1 | tee test-logs/jvm/gradle.log
 
       - name: Publish native JUnit results
@@ -230,6 +224,7 @@ jobs:
         uses: ./.github/actions/setup-android-toolchain
         with:
           java-version: '21'
+          output-cache-seed: verify
 
 # P3 starts only after compile, Robolectric/JVM and Android Lint have passed.
       # Also warm cacheable instrumentation compilation outputs for the device matrix.
@@ -493,14 +488,8 @@ jobs:
           ./gradlew --no-daemon --console=plain --stacktrace --max-workers=2 \
             :app:assembleDebug :app:assembleDebugAndroidTest 2>&1 | tee test-logs/device/prepare-apk.log
 
-      - name: Checkpoint Gradle dependencies and successful task outputs
-        if: ${{ always() && !cancelled() && steps.toolchain.outcome == 'success' && (github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) }}
-        uses: ./.github/actions/save-android-cache
-        with:
-          dependency-hit: ${{ steps.toolchain.outputs.cache-hit }}
-          dependency-key: ${{ steps.toolchain.outputs.cache-key }}
-          output-key: ${{ steps.toolchain.outputs.output-cache-key }}
-
+      # The APK job already checkpoints this task graph. Neither matrix leg
+      # produces a new build variant or has downstream Gradle consumers.
       - name: Enable KVM
         shell: bash
         run: |
