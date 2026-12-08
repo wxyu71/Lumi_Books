@@ -98,6 +98,9 @@ interface TtsPlaybackListener {
      */
     fun onPlaybackInterrupted()
 
+    /** A platform audio-focus event for this exact utterance. */
+    fun onAudioFocusChanged(utteranceId: String, change: Int) = Unit
+
     /** Android engines may report a finer spoken range within the complete utterance. */
     fun onRangeStart(utteranceId: String, start: Int, end: Int) = Unit
 

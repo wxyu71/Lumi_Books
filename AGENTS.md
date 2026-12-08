@@ -22,7 +22,7 @@
 
 ## 发布
 
-- 只有 `main` 的新版在正常 CI 成功后才能自动发布 Pre-release；见 [docs/development/release.md](docs/development/release.md)。
+- 只有 `main` 的新版在完整自动化 CI（含规定的模拟器测试）成功后才能发布 Pre-release。手动实机体验和视觉检查安排在 Beta 发布后，不作为发布门槛；见 [发布指南](docs/development/release.md)。
 - Release build 与 privileged signing/publish 分离：前者无 Secrets/写权限，后者只签名前者 artifact 并发布，不重新运行 Gradle。
 - 固定签名只使用 `LUMI_BETA_KEYSTORE_BASE64` 和 `LUMI_BETA_KEYSTORE_PASSWORD`；不能在 CI 中生成新密钥。
 - 正式合并或发布需用户明确要求；不得伪称未发生的 Release。
