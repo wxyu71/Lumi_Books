@@ -5,9 +5,17 @@ inputs:
     description: Gradle runtime JDK (17 for app; 21 for Robolectric)
     required: true
   output-cache-seed:
-    description: Preferred upstream job snapshot within the same run and attempt
+    description: Preferred upstream job snapshot (defaults to this job's own lane)
     required: false
-    default: verify
+    default: ''
+  restore-output-cache:
+    description: Restore Gradle build outputs for native task reuse
+    required: false
+    default: 'true'
+  daemon:
+    description: Reuse runner-local Gradle daemon for subsequent build invocations
+    required: false
+    default: 'false'
 outputs:
   cache-hit:
     description: Whether the exact Gradle cache key was restored
@@ -47,13 +55,20 @@ runs:
     # Gradle validates task inputs before reuse; cache keys are never overwritten.
     - name: Restore rolling Gradle task outputs
       id: gradle-outputs
+      if: inputs.restore-output-cache == 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ env.GRADLE_USER_HOME }}/caches/build-cache-1
-        key: lumi-gradle-outputs-v2-${{ runner.os }}-${{ runner.arch }}-jdk${{ inputs.java-version }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties') }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ strategy.job-index || 0 }}
+        # Lane-first keys allow variant-specific caches to survive unrelated jobs.
+        key: lumi-gradle-outputs-v3-${{ runner.os }}-${{ runner.arch }}-jdk${{ inputs.java-version }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties') }}-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index || 0 }}
         restore-keys: |
-          lumi-gradle-outputs-v2-${{ runner.os }}-${{ runner.arch }}-jdk${{ inputs.java-version }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties') }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.output-cache-seed }}-
-          lumi-gradle-outputs-v2-${{ runner.os }}-${{ runner.arch }}-jdk${{ inputs.java-version }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties') }}-${{ github.run_id }}-
+          lumi-gradle-outputs-v3-${{ runner.os }}-${{ runner.arch }}-jdk${{ inputs.java-version }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties') }}-${{ inputs.output-cache-seed || github.job }}-${{ github.run_id }}-${{ github.run_attempt }}-
+          lumi-gradle-outputs-v3-${{ runner.os }}-${{ runner.arch }}-jdk${{ inputs.java-version }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties') }}-${{ github.job }}-
+          lumi-gradle-outputs-v3-${{ runner.os }}-${{ runner.arch }}-jdk${{ inputs.java-version }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties') }}-${{ inputs.output-cache-seed || github.job }}-
+          lumi-gradle-outputs-v3-${{ runner.os }}-${{ runner.arch }}-jdk${{ inputs.java-version }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties') }}-verify-${{ github.run_id }}-${{ github.run_attempt }}-
+          lumi-gradle-outputs-v3-${{ runner.os }}-${{ runner.arch }}-jdk${{ inputs.java-version }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties') }}-verify-
+          lumi-gradle-outputs-v2-${{ runner.os }}-${{ runner.arch }}-jdk${{ inputs.java-version }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties') }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.output-cache-seed || 'verify' }}-
+          lumi-gradle-outputs-v2-${{ runner.os }}-${{ runner.arch }}-jdk${{ inputs.java-version }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties') }}-${{ github.run_id }}-${{ github.run_attempt }}-
           lumi-gradle-outputs-v2-${{ runner.os }}-${{ runner.arch }}-jdk${{ inputs.java-version }}-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties') }}-
     - name: Install Android SDK 37.0 / NDK 28 / CMake 3.22
       shell: bash
@@ -65,11 +80,15 @@ runs:
         if [[ ! -x "$sdkmanager" ]]; then
           sdkmanager="$(command -v sdkmanager)"
         fi
-        "$sdkmanager" --install \
-          "platforms;android-37.0" \
-          "build-tools;37.0.0" \
-          "ndk;28.0.13004108" \
-          "cmake;3.22.1"
+        missing=()
+        for package in "platforms;android-37.0" "build-tools;37.0.0" "ndk;28.0.13004108" "cmake;3.22.1"; do
+          if [[ ! -s "$sdk_root/${package//;/\/}/package.xml" ]]; then
+            missing+=("$package")
+          fi
+        done
+        if (( ${#missing[@]} )); then
+          "$sdkmanager" --install "${missing[@]}"
+        fi
     # Every hosted job gets its own Gradle user home. A successful upstream job
     # cannot guarantee this runner resolved the pinned build plugins.
     # Only bootstrap is retried; actual compile, lint, package and test tasks
@@ -81,4 +100,16 @@ runs:
         retry_wait_seconds: 60
         max_attempts: 3
         command: >-
-          ./gradlew --no-daemon --console=plain --stacktrace --info --max-workers=2 help
+          ./gradlew ${{ inputs.daemon == 'true' && '--daemon' || '--no-daemon' }} --console=plain --stacktrace --info --max-workers=2 help
+
+    - name: Record cache reuse
+      shell: bash
+      env:
+        DEPS: ${{ steps.gradle-cache.outputs.cache-matched-key }}
+        OUTPUTS: ${{ steps.gradle-outputs.outputs.cache-matched-key }}
+      run: |
+        {
+          echo '### Gradle cache'
+          printf 'Dependencies: %s\n' "${DEPS:-miss}"
+          printf 'Task outputs: %s\n' "${OUTPUTS:-not restored}"
+        } >> "$GITHUB_STEP_SUMMARY"

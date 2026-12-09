@@ -61,12 +61,25 @@ fi
 
 set +e
 timeout --signal=TERM --kill-after=30s 46m \
-  ./gradlew --no-daemon --console=plain --stacktrace --max-workers=2 \
+  ./gradlew --daemon --console=plain --stacktrace --max-workers=2 \
     :app:connectedDebugAndroidTest \
     "${args[@]}" \
     2>&1 | tee test-logs/device/gradle.log
 rc=${PIPESTATUS[0]}
 set -e
+
+# Capture actual task reuse rather than assuming an APK cache hit.
+if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+  {
+    echo '### Device Gradle task outcomes'
+    for log in test-logs/device/prepare-apk.log test-logs/device/gradle.log; do
+      if [[ -f "$log" ]]; then
+        grep -E '^[0-9]+ actionable tasks:' "$log" || true
+        grep -E '^> Task :app:(compileDebug(Kotlin|JavaWithJavac|AndroidTestKotlin|AndroidTestJavaWithJavac)|packageDebug(AndroidTest)?)( |$)' "$log" || true
+      fi
+    done
+  } >> "$GITHUB_STEP_SUMMARY"
+fi
 
 # Preserve emulator evidence even when instrumentation fails.
 adb logcat -d -b crash -v threadtime > test-logs/device/crash.txt 2>&1 || true

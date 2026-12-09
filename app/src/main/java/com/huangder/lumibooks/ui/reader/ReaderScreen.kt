@@ -8780,14 +8780,19 @@ internal fun ContinuousScrollReaderContent(
      */
     suspend fun awaitStableChapterMeasurement(
         target: Int,
-        startUserScrollGeneration: Int
+        startUserScrollGeneration: Int,
+        explicitRequest: Boolean
     ): androidx.compose.foundation.lazy.LazyListItemInfo? {
         var lastSize = -1
         var stableFrames = 0
         var reAnchors = 0
         var frames = 0
         val deadlineNanos = System.nanoTime() + CONTINUOUS_RESTORE_WAIT_BUDGET_MS * 1_000_000L
-        while (frames < CONTINUOUS_RESTORE_WAIT_MAX_FRAMES && System.nanoTime() < deadlineNanos) {
+        // Explicit note/search jumps must not lose their character anchor just
+        // because a fast frame clock outruns the asynchronous native layout.
+        // Keep the same elapsed-time limit, drag cancellation and re-anchor cap.
+        while ((explicitRequest || frames < CONTINUOUS_RESTORE_WAIT_MAX_FRAMES) &&
+            System.nanoTime() < deadlineNanos) {
             withFrameNanos { }
             frames++
             if (userScrollGeneration != startUserScrollGeneration) return null
@@ -8835,7 +8840,8 @@ internal fun ContinuousScrollReaderContent(
         fraction: Float,
         characterOffset: Int?,
         startUserScrollGeneration: Int,
-        lineViewportTop: Int = 0
+        lineViewportTop: Int = 0,
+        explicitRequest: Boolean = false
     ): Float? {
         // Decode before waiting for frames: slow chapters must not consume the restore while they
         // still show a placeholder, or lose their load when preceding chapters push them offscreen.
@@ -8844,7 +8850,12 @@ internal fun ContinuousScrollReaderContent(
         if (rawChapterTextCache[target].isNullOrEmpty()) {
             chapterLoadScope.launch { loadChapterOnce(target) }
             var decodeFrames = 0
-            while (decodeFrames < CONTINUOUS_RESTORE_WAIT_MAX_FRAMES &&
+            val decodeDeadlineNanos = System.nanoTime() + CONTINUOUS_RESTORE_WAIT_BUDGET_MS * 1_000_000L
+            // Decode runs on IO/Default, independently of the Compose frame
+            // clock. An explicit pending jump gets the bounded wall-clock
+            // budget even on a fast display or a synthetic test frame clock.
+            while ((explicitRequest || decodeFrames < CONTINUOUS_RESTORE_WAIT_MAX_FRAMES) &&
+                System.nanoTime() < decodeDeadlineNanos &&
                 rawChapterTextCache[target].isNullOrEmpty()
             ) {
                 if (userScrollGeneration != startUserScrollGeneration) return null
@@ -8855,7 +8866,7 @@ internal fun ContinuousScrollReaderContent(
         // 用户在解码期间自己滚了：立刻让位，不再把位置拉到目标章。
         if (userScrollGeneration != startUserScrollGeneration) return null
         listState.scrollToItem(target)
-        val item = awaitStableChapterMeasurement(target, startUserScrollGeneration) ?: return null
+        val item = awaitStableChapterMeasurement(target, startUserScrollGeneration, explicitRequest) ?: return null
         val textOffset = characterOffset?.let { offset ->
             chapterTextViews[target]?.get()?.layout?.let { continuousCharacterTop(it, offset) }
                 ?: rawChapterTextCache[target]?.let { text ->
@@ -8895,7 +8906,8 @@ internal fun ContinuousScrollReaderContent(
                     fraction,
                     if (request != null) request.characterOffset else restoreCharacterOffset,
                     startUserScrollGeneration,
-                    request?.lineViewportTop ?: 0
+                    request?.lineViewportTop ?: 0,
+                    explicitRequest = request != null
                 )
             }
             reached?.let { value ->

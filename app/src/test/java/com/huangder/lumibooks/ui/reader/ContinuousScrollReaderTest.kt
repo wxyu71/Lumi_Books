@@ -1505,14 +1505,32 @@ class ContinuousScrollReaderTest {
 
     @Test fun noteRequestedDuringReaderModeTransitionSurvivesMounting() {
         val mounted = mutableStateOf(false)
+        // Distinct chapter contents prevent a prefetched neighbour's TextView
+        // from satisfying the character-layout assertion.
+        loadChapter = { index, _ ->
+            if (index == 2) text else text.replace("Paragraph", "Chapter $index paragraph")
+        }
         show(mounted = mounted)
+        val request = ContinuousScrollRequest(2, characterOffset = targetOffset)
         compose.runOnIdle {
-            requests.tryEmit(ContinuousScrollRequest(2, characterOffset = targetOffset))
+            assertFalse(mounted.value)
+            assertTrue(requests.tryEmit(request))
+            assertEquals(request, requests.value)
             mounted.value = true
         }
-        compose.waitForIdle()
-        compose.waitUntil(15_000) { restored }
-        compose.waitUntil(15_000) { list.firstVisibleItemIndex == 2 && list.firstVisibleItemScrollOffset > 1000 }
+        // Observe real native View geometry on Main, not an unsynchronized
+        // list offset from the test thread. Completion alone can mean timeout.
+        awaitReaderState("Pending note was not restored at its exact character after mounting", targetOffset) {
+            restored && requests.value == null && list.firstVisibleItemIndex == 2 &&
+                anchorTextViewOrNull()?.let { view ->
+                    val layout = view.layout
+                    if (layout == null || view.isLayoutRequested) false
+                    else {
+                        val expected = layout.getLineTop(layout.getLineForOffset(targetOffset))
+                        expected > 1000 && kotlin.math.abs(expected - list.firstVisibleItemScrollOffset) <= 2
+                    }
+                } == true
+        }
     }
 
     /**
