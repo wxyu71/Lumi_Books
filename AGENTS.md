@@ -16,7 +16,7 @@
 
 - 先收集一轮失败日志再修改；每次结论绑定精确 head SHA。
 - 仅有 GitHub 插件时，优先用 Git tree/commit 一次提交同一逻辑变更，并用 `update_ref(expected_sha=...)` 防止覆盖并发更新；不要强推。
-- CI 顺序为静态分析 → 编译/Robolectric/JVM → Android Lint → APK/Diagnostic/Release → emulator → workflow summary。分支保护不是本仓库 CI 重构的验收目标。
+- CI 顺序为静态分析 → 并行共享 Debug app/JVM/instrumentation 编译与 APK、Diagnostic、unsigned Release → Debug APK 完成后并行 JVM/Robolectric、Lint 与设备测试。消费者优先恢复同-run Gradle 任务输出并执行原生 AGP 图。未通过完整汇总门禁不得发布；允许无权限的候选构建提前执行。仅严格文档 PR 走静态门禁；main、手动与同步候选仍执行全部门禁。分支保护不是本仓库 CI 重构的验收目标。
 - GitHub Actions 是无本地 SDK 时的正式远程 Android 执行环境：提交后读取精确 SHA 的编译、JUnit、emulator 结果和运行证据；未结束的运行不得称为通过。
 - UI、导航、闪退修复优先加入真实 Activity 用户入口的 instrumentation 回归；尽可能在修复前复现失败、修复后运行同一测试。无法复现时明确记录覆盖范围与缺口，不用静态推断替代根因证据。
 

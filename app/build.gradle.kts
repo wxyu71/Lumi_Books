@@ -349,9 +349,11 @@ robolectricSdkVersions.forEachIndexed { index, version ->
 tasks.withType<Test>().configureEach {
     if (System.getenv("CI") == "true") dependsOn(robolectricSdkDownload)
     if (name == "testDebugUnitTest" && System.getenv("CI") == "true") {
-        // A single fork at a time protects the hosted runner from Gradle + Robolectric OOM.
-        // A bounded worker lifetime prevents one test's static state leaking indefinitely.
+        // Robolectric native-graphics tests share substantial native/runtime state
+        // and memory. The two-worker pilot hung in the native image contract.
+        // Keep the proven single-worker execution; Gradle still discovers every test.
         maxParallelForks = 1
+        // A bounded worker lifetime prevents one test's static state leaking indefinitely.
         forkEvery = 100
         maxHeapSize = "1536m"
         testLogging {
