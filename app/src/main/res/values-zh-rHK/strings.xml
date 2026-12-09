@@ -1560,4 +1560,5 @@
     <string name="floating_subtitle_locked_notification_text">點按解鎖，解鎖後可拖曳並展開控制</string>
     <string name="floating_subtitle_color_reset">恢復預設</string>
     <string name="webdav_sync_reader_theme_deferred">目前的閱讀主題已保留。請在仍有原始圖片或字型檔案的裝置上重新同步。</string>
+    <string name="reader_search_cancelled">搜尋已取消（結果不完整）</string>
 </resources>

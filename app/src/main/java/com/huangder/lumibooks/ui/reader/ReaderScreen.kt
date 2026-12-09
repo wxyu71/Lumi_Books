@@ -1,5 +1,6 @@
 package com.huangder.lumibooks.ui.reader
 
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.key
 
 import com.huangder.lumibooks.ui.icons.ControlIcon
@@ -2740,9 +2741,8 @@ private fun ReaderScreenContent(
         returnToLinkedSource()
     }
     var searchQuery by remember(bookId) { mutableStateOf("") }
-    var searchResults by remember(bookId) {
-        mutableStateOf<List<ReaderViewModel.SearchResult>>(emptyList())
-    }
+    val searchResults = remember(bookId) { mutableStateListOf<ReaderViewModel.SearchResult>() }
+    var searchStatusMessage by remember(bookId) { mutableStateOf<Int?>(null) }
     var isSearching by remember(bookId) { mutableStateOf(false) }
     var hasSearched by remember(bookId) { mutableStateOf(false) }
     var searchResultQuery by remember(bookId) { mutableStateOf("") }
@@ -2761,7 +2761,8 @@ private fun ReaderScreenContent(
     }
     val submitSearch: (String) -> Unit = submit@{ querySnapshot ->
         cancelActiveSearch()
-        searchResults = emptyList()
+        searchResults.clear()
+        searchStatusMessage = null
         searchResultQuery = querySnapshot
         hasSearched = true
         if (querySnapshot.isBlank()) return@submit
@@ -2769,14 +2770,16 @@ private fun ReaderScreenContent(
         val generation = searchGeneration
         searchJob = scope.launch {
             try {
-                val results = viewModel.searchAllChapters(querySnapshot)
-                if (generation == searchGeneration && searchResultQuery == querySnapshot) {
-                    searchResults = results
+                viewModel.searchAllChapterBatches(querySnapshot).collect { batch ->
+                    if (generation == searchGeneration && searchResultQuery == querySnapshot) {
+                        searchResults.addAll(batch)
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
                 if (generation == searchGeneration) {
+                    searchStatusMessage = R.string.reader_search_failed
                     Log.e("ReaderSearch", "Failed to search book", error)
                     Toast.makeText(context, R.string.reader_search_failed, Toast.LENGTH_SHORT).show()
                 }
@@ -2791,7 +2794,8 @@ private fun ReaderScreenContent(
     LaunchedEffect(uiState.replacementRevision) {
         if (uiState.replacementRevision > 0L) {
             cancelActiveSearch()
-            searchResults = emptyList()
+            searchResults.clear()
+            searchStatusMessage = null
             searchResultQuery = ""
             hasSearched = false
             continuousSearchHighlight = null
@@ -4515,7 +4519,8 @@ private fun ReaderScreenContent(
         onQueryChange = { value ->
             if (value != searchQuery) {
                 cancelActiveSearch()
-                searchResults = emptyList()
+                searchResults.clear()
+                searchStatusMessage = null
                 searchResultQuery = ""
                 hasSearched = false
             }
@@ -4523,6 +4528,11 @@ private fun ReaderScreenContent(
         },
         onSearch = {
             submitSearch(searchQuery)
+        },
+        statusMessage = searchStatusMessage,
+        onCancel = {
+            cancelActiveSearch()
+            searchStatusMessage = R.string.reader_search_cancelled
         },
         onResultClick = resultClick@{ result ->
             if (searchResultQuery != searchQuery) return@resultClick
@@ -4581,7 +4591,8 @@ private fun ReaderScreenContent(
             requestCloseSearch = false
             searchQuery = ""
             searchResultQuery = ""
-            searchResults = emptyList()
+            searchResults.clear()
+            searchStatusMessage = null
             hasSearched = false
         },
         onDismiss = {
@@ -4590,7 +4601,8 @@ private fun ReaderScreenContent(
             requestCloseSearch = false
             searchQuery = ""
             searchResultQuery = ""
-            searchResults = emptyList()
+            searchResults.clear()
+            searchStatusMessage = null
             hasSearched = false
         }
     )
@@ -10817,188 +10829,6 @@ private fun DraggableScrollbar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-            }
-        }
-    }
-}
-
-/**
- * 全文搜索弹窗——底部弹出，可伸缩高度。
- */
-@Composable
-internal fun SearchSheet(
-    visible: Boolean,
-    requestClose: Boolean = false,
-    query: String,
-    results: List<ReaderViewModel.SearchResult>,
-    isSearching: Boolean,
-    hasSearched: Boolean,
-    onQueryChange: (String) -> Unit,
-    onSearch: () -> Unit,
-    onResultClick: (ReaderViewModel.SearchResult) -> Unit,
-    onDismiss: () -> Unit
-) {
-    if (!visible) return
-
-    val sheetOffset = remember { Animatable(1f) }
-    val hasResults = results.isNotEmpty()
-
-    LaunchedEffect(visible) {
-        if (visible) {
-            sheetOffset.snapTo(1f)
-            sheetOffset.animateBottomSheetIn()
-        }
-    }
-
-    var isClosing by remember { mutableStateOf(false) }
-    val predictiveBackProgress = ConfigurableBottomSheetBackHandler { isClosing = true }
-
-    // 监听 requestClose 状态，触发动画关闭
-    LaunchedEffect(requestClose) {
-        if (requestClose && !isClosing) {
-            isClosing = true
-        }
-    }
-
-    LaunchedEffect(isClosing) {
-        if (isClosing) {
-            sheetOffset.animateBottomSheetOut()
-            onDismiss()
-        }
-    }
-
-    Box(Modifier.fillMaxSize()) {
-        // 遮罩
-        Box(
-            Modifier.fillMaxSize()
-                .background(
-                    AppColors.Scrim.copy(
-                        alpha = 0.20f * (1f - sheetOffset.value.coerceIn(0f, 1f))
-                    )
-                )
-                .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) { isClosing = true }
-        )
-
-        // 底部弹出容器（自适应高度）；平板为居中卡片
-        LiquidGlassSheetContainer(
-            modifier = adaptiveSheetFrame()
-                .materialBottomSheetMotion(sheetOffset.value, predictiveBackProgress),
-            contentModifier = Modifier
-                .imePadding()
-                .navigationBarsPadding()
-                .padding(24.dp),
-            fallbackColor = AppColors.CardBg,
-            shape = AppRoundedCornerShape(topStart = AppPresentation.SheetCorner, topEnd = AppPresentation.SheetCorner)
-        ) {
-            Column {
-                // 标题栏
-                AppSheetHeader(title = stringResource(R.string.reader_search), onClose = { isClosing = true })
-
-                Spacer(Modifier.height(16.dp))
-
-                // 搜索输入框 + 按钮
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(52.dp)
-                            .clip(AppRoundedCornerShape(26.dp))
-                            .background(LightBgGray)
-                            .padding(horizontal = 16.dp),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        androidx.compose.material3.TextField(
-                            value = query,
-                            onValueChange = onQueryChange,
-                            placeholder = { Text(stringResource(R.string.search_placeholder), fontSize = AppType.BodySmall, color = LightTextSecondary) },
-                            textStyle = androidx.compose.ui.text.TextStyle(fontSize = AppType.BodySmall, color = AppColors.TextPrimary),
-                            singleLine = true,
-                            colors = androidx.compose.material3.TextFieldDefaults.colors(
-                                focusedContainerColor = Color.Transparent,
-                                unfocusedContainerColor = Color.Transparent,
-                                focusedIndicatorColor = Color.Transparent,
-                                unfocusedIndicatorColor = Color.Transparent
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Box(
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .clip(AppRoundedCornerShape(24.dp))
-                            .background(if (query.isNotBlank()) AccentColor else LightBgGray)
-                            .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) { if (query.isNotBlank()) onSearch() }
-                            .padding(horizontal = 20.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (isSearching) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = AppColors.OnAccent)
-                        } else {
-                            Text(stringResource(R.string.reader_search), fontSize = AppType.BodySmall, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, color = if (query.isNotBlank()) AppColors.OnAccent else LightTextSecondary)
-                        }
-                    }
-                }
-
-                // 结果区域（有结果时显示，自适应高度）
-                if (hasResults) {
-                    Spacer(Modifier.height(16.dp))
-                    Text(
-                        stringResource(R.string.search_results_found, results.size),
-                        fontSize = AppType.Caption,
-                        color = LightTextSecondary
-                    )
-                    Spacer(Modifier.height(8.dp))
-
-                    // 结果列表
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(250.dp)
-                    ) {
-                        items(results.size) { idx ->
-                            val r = results[idx]
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 4.dp)
-                                    .clip(AppRoundedCornerShape(12.dp))
-                                    .background(LightBgGray)
-                                    .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) {
-                                        onResultClick(r)
-                                    }
-                                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                            ) {
-                                Column {
-                                    Text(
-                                        text = r.chapterTitle,
-                                        fontSize = AppType.Caption,
-                                        color = AccentColor,
-                                        maxLines = 1
-                                    )
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = r.context,
-                                        fontSize = AppType.BodySmall,
-                                        color = AppColors.TextPrimary,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                    }
-                } else if (!isSearching && hasSearched) {
-                    // 已搜索但无结果
-                    Spacer(Modifier.height(24.dp))
-                    Box(
-                        Modifier.fillMaxWidth(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(stringResource(R.string.search_no_results), fontSize = AppType.BodySmall, color = LightTextSecondary)
-                    }
-                    Spacer(Modifier.height(8.dp))
-                }
             }
         }
     }

@@ -1561,4 +1561,5 @@
     <string name="floating_subtitle_locked_notification_text">タップして解除すると、移動や操作ができます</string>
     <string name="floating_subtitle_color_reset">デフォルトに戻す</string>
     <string name="webdav_sync_reader_theme_deferred">現在の読書テーマを保持しました。元の画像やフォントが残っている端末でもう一度同期してください。</string>
+    <string name="reader_search_cancelled">検索をキャンセルしました（結果は一部のみ）</string>
 </resources>

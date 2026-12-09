@@ -1029,9 +1029,13 @@ class EpubParser(private val context: Context? = null) : BookParser, BookRenderS
             ?.renditionLayout != com.huangder.lumibooks.util.epub.EpubRenditionLayout.PRE_PAGINATED
     }
 
-    override suspend fun searchBook(query: String, maxResults: Int): List<EpubSearchMatch> {
+    override suspend fun scanBook(
+        query: String,
+        maxResults: Int,
+        onBatch: suspend (List<EpubSearchMatch>) -> Unit
+    ) {
         val epubPackage = parsedPackage ?: EpubPackageReader.read(epubFilePath)
-        return EpubTextSearch.search(epubFilePath, epubPackage, query, maxResults)
+        EpubTextSearch.scan(epubFilePath, epubPackage, query, maxResults, onBatch)
     }
 
     private fun extractOpfPath(containerXml: String): String {

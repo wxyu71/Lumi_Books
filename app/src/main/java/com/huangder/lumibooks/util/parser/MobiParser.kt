@@ -243,14 +243,18 @@ class MobiParser(private val context: Context? = null) : BookParser, BookRenderS
         return MobiRenderSession(this, file, program).also { activeSession = it }
     }
 
-    override suspend fun searchBook(query: String, maxResults: Int): List<EpubSearchMatch> =
-        BookTextSearch.collect(
-            chapterCount = chapters.size,
-            query = query,
-            maxResults = maxResults,
-            chapterText = { index -> getSearchText(index) },
-            chapterHref = { index -> chapterHrefName(index) }
-        )
+    override suspend fun scanBook(
+        query: String,
+        maxResults: Int,
+        onBatch: suspend (List<EpubSearchMatch>) -> Unit
+    ) = BookTextSearch.scan(
+        chapterCount = chapters.size,
+        query = query,
+        maxResults = maxResults,
+        chapterText = { index -> getSearchText(index) },
+        chapterHref = { index -> chapterHrefName(index) },
+        onBatch = onBatch
+    )
 
     override fun close() {
         activeSession?.let { session -> runCatching { session.close() } }
