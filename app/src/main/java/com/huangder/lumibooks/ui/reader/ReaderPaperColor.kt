@@ -4,9 +4,17 @@ import com.huangder.lumibooks.domain.model.ReaderBackgroundType
 import com.huangder.lumibooks.domain.model.ReaderThemeSuites
 import com.huangder.lumibooks.data.local.ReaderPreferencesSnapshot
 import com.huangder.lumibooks.domain.model.Book
+import com.huangder.lumibooks.domain.model.ReaderBackgroundPreset
+import com.huangder.lumibooks.domain.model.resolveImageSource
+import com.huangder.lumibooks.ui.reader.engine.ReaderBackgroundConfig
+import androidx.core.graphics.ColorUtils
 
 /** Read only the saved appearance; do not construct the reader during the hero motion. */
-internal fun ReaderPreferencesSnapshot.resolveOpeningPaperColor(book: Book, appIsDark: Boolean): Int {
+internal fun ReaderPreferencesSnapshot.resolveOpeningPaperColor(book: Book, appIsDark: Boolean): Int =
+    readerAppearanceState(book).resolveReaderPaperColor(appIsDark)
+
+/** Reuse the same per-book/layout suite selection for non-renderer reading surfaces. */
+internal fun ReaderPreferencesSnapshot.readerAppearanceState(book: Book): ReaderUiState {
     val suites = readerThemeSuiteState
     val readerId = if (readerThemeSuiteBookScoped) {
         readerThemeSuiteBookActiveId?.takeIf { id -> suites.suites.any { it.id == id } }
@@ -23,10 +31,13 @@ internal fun ReaderPreferencesSnapshot.resolveOpeningPaperColor(book: Book, appI
         readerBackgroundSelection = readerBackgroundSelection,
         readerBackgroundColorSelection = readerBackgroundColorSelection,
         customReaderBackgrounds = customReaderBackgrounds,
+        readerBackgroundImageOpacity = readerBackgroundImageOpacity,
+        readerBackgroundImageBlurDp = readerBackgroundImageBlurDp,
+        readerTextColor = readerTextColor,
         readerThemeSuites = suites.suites,
         activeReaderLayoutThemeSuiteId = readerId ?: suites.activeSuiteId,
         activeBookLayoutThemeSuiteId = bookId ?: suites.activeBookLayoutSuiteId
-    ).resolveReaderPaperColor(appIsDark)
+    )
 }
 
 internal fun publisherFallbackPaperColor(nightDisplay: Boolean): Int =
@@ -79,4 +90,55 @@ internal fun ReaderUiState.resolveReaderPaperColor(appIsDark: Boolean): Int {
             readerPresetBackgroundColor(effectiveReaderBackgroundSelection, nightDisplay)
         else -> 0xFFFBFBFC.toInt()
     }
+}
+
+/** The reader and listening surface use the same automatic foreground rules. */
+internal fun automaticReaderTextColor(
+    selectedCustomBackground: ReaderBackgroundPreset?,
+    themeColor: Int,
+    selection: String,
+    nightDisplay: Boolean
+): Int = when {
+    selectedCustomBackground != null -> if (ColorUtils.calculateLuminance(themeColor) < 0.42) {
+        0xFFE8E8EA.toInt()
+    } else {
+        0xFF333333.toInt()
+    }
+    selection in ReaderThemeSuites.THEME_IDS -> readerPresetTextColor(selection, nightDisplay)
+    else -> 0xFF333333.toInt()
+}
+
+/** Resolve the existing renderer background configuration without loading a document. */
+internal fun ReaderUiState.resolveListeningBackground(appIsDark: Boolean): ReaderBackgroundConfig {
+    val night = !eInkModeEnabled && when (readerDisplayMode) {
+        "day" -> false
+        "night" -> true
+        else -> appIsDark
+    }
+    val settings = activeThemeSettingsForMode(night)
+    val paper = resolveReaderPaperColor(appIsDark)
+    val selection = if (eInkModeEnabled) "day" else settings.backgroundSelection
+    val custom = if (eInkModeEnabled) null else customReaderBackgrounds.firstOrNull {
+        it.selectionKey == selection
+    }
+    val publisher = keepsPublisherPaint() && !eInkModeEnabled
+    val themeColor = when {
+        publisher -> paper
+        night && custom?.type == ReaderBackgroundType.COLOR -> paper
+        else -> custom?.dominantColor ?: paper
+    }
+    val foreground = when {
+        eInkModeEnabled -> 0xFF111111.toInt()
+        // There is no publisher CSS in a sentence-only surface. Use the existing
+        // reader menu's contrast rule over the publisher fallback paper.
+        publisher -> if (ColorUtils.calculateLuminance(paper) < 0.4) {
+            0xFFFFFFFF.toInt()
+        } else {
+            0xFF1C1C1E.toInt()
+        }
+        else -> settings.textColor ?: automaticReaderTextColor(custom, themeColor, selection, night)
+    }
+    val image = if (publisher) null else custom?.resolveImageSource(settings.backgroundImageBlurDp)
+    return ReaderBackgroundConfig(paper, foreground, image?.path,
+        settings.backgroundImageOpacity, image?.runtimeBlurDp ?: 0f)
 }

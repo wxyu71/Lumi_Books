@@ -11,6 +11,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.*
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import com.huangder.lumibooks.domain.model.AppUiIconStyle
+import com.huangder.lumibooks.ui.components.LocalLiquidGlassContrastEnabled
+import com.huangder.lumibooks.ui.reader.engine.ReaderBackgroundConfig
+import com.huangder.lumibooks.util.epub.EpubRenderMode
 import androidx.compose.ui.platform.LocalContext
 import android.widget.Toast
 import com.huangder.lumibooks.R
@@ -39,25 +47,63 @@ class FullScreenTtsActivity : ComponentActivity() {
         val snapshot = LaunchThemeController.themeSnapshot(this)
         if (!model.isCurrentSession()) { finishOnce(); return }
         setContent {
-            val motion by model.settings.motionPreference.collectAsState(snapshot.motionPreference)
-            val eInk by model.settings.eInkModeEnabled.collectAsState(snapshot.eInkModeEnabled)
-            val reduce by model.settings.reduceTransparencyEnabled.collectAsState(snapshot.reduceTransparencyEnabled)
-            val predictive by model.settings.predictiveBackEnabled.collectAsState(snapshot.predictiveBackEnabled)
-            val menus by model.settings.menuAnimationStyle.collectAsState(snapshot.menuAnimationStyle)
-            val appTheme by model.settings.appTheme.collectAsState(snapshot.appTheme)
-            val glassSamplingQuality by model.settings.liquidGlassSamplingQuality.collectAsState(snapshot.liquidGlassSamplingQuality)
+            val theme by model.settings.launchThemeSnapshot.collectAsState(snapshot)
+            val iconStyle by model.settings.appUiIconStyle.collectAsState(AppUiIconStyle.DEFAULT.storedValue)
+            val book by model.book.collectAsState()
+            val preferences by remember(model) { model.settings.readerPreferences(model.bookId) }
+                .collectAsState(initial = null)
+            val appDark = when (theme.darkMode) {
+                "dark" -> true
+                "light" -> false
+                else -> isSystemInDarkTheme()
+            }
+            val appearance = book?.let { currentBook ->
+                preferences?.readerAppearanceState(currentBook)?.let { state ->
+                    // Preserve the effective renderer layout (e.g. Word's native fallback).
+                    val mode = intent.getStringExtra(RENDER_MODE)?.let {
+                        runCatching { EpubRenderMode.valueOf(it) }.getOrNull()
+                    }
+                    if (mode == null) state else state.copy(renderMode = mode)
+                }
+            }
+            val initialBackground = remember {
+                if (intent.hasExtra(PAPER_COLOR)) ReaderBackgroundConfig(
+                    intent.getIntExtra(PAPER_COLOR, 0xFFFBFBFC.toInt()),
+                    intent.getIntExtra(TEXT_COLOR, 0xFF333333.toInt()),
+                    intent.getStringExtra(IMAGE_PATH),
+                    intent.getFloatExtra(IMAGE_OPACITY, 1f),
+                    intent.getFloatExtra(IMAGE_BLUR, 0f)
+                ) else null
+            }
+            val background = if (theme.eInkModeEnabled) ReaderBackgroundConfig(
+                Color.White.toArgb(), 0xFF111111.toInt(), null, 1f, 0f
+            ) else appearance?.resolveListeningBackground(appDark) ?: initialBackground
+                ?: ReaderBackgroundConfig(readerPresetBackgroundColor("day", appDark),
+                    readerPresetTextColor("day", appDark), null, 1f, 0f)
+            val dark = Color(background.color).luminance() < 0.42f
             val context = LocalContext.current
             LaunchedEffect(model) {
                 model.engineError.collect { Toast.makeText(context, R.string.tts_full_engine_failed, Toast.LENGTH_LONG).show() }
             }
             EBookReaderTheme(
-                liquidGlassSamplingQuality = glassSamplingQuality,
-                darkTheme = true, appTheme = appTheme, eInkMode = eInk,
-                reduceTransparencyEnabled = reduce, motionPreference = MotionPreference.fromStoredValue(motion),
-                menuAnimationStyle = MenuAnimationStyle.fromStoredValue(menus)
+                darkTheme = dark, dynamicColor = theme.appTheme == "material3", appTheme = theme.appTheme,
+                appUiIconStyle = AppUiIconStyle.fromStoredValue(iconStyle),
+                appAccentColor = theme.appAccentColor, appFontSize = theme.appFontSize,
+                globalFontMode = theme.globalFontMode, eInkMode = theme.eInkModeEnabled,
+                liquidGlassStyle = theme.liquidGlassStyle,
+                liquidGlassSamplingQuality = theme.liquidGlassSamplingQuality,
+                liquidGlassTransparency = theme.liquidGlassTransparency,
+                liquidGlassHdrHighlightEnabled = theme.liquidGlassHdrHighlightEnabled,
+                cardOutlinesEnabled = theme.cardOutlinesEnabled,
+                reduceTransparencyEnabled = theme.reduceTransparencyEnabled,
+                motionPreference = MotionPreference.fromStoredValue(theme.motionPreference),
+                menuAnimationStyle = MenuAnimationStyle.fromStoredValue(theme.menuAnimationStyle)
             ) {
-                CompositionLocalProvider(LocalPredictiveBackEnabled provides predictive) {
-                    LiquidGlassMenuHost { FullScreenTtsRoute(model, ::finishOnce) }
+                CompositionLocalProvider(
+                    LocalPredictiveBackEnabled provides theme.predictiveBackEnabled,
+                    LocalLiquidGlassContrastEnabled provides (preferences?.readerButtonContrastEnabled ?: false)
+                ) {
+                    LiquidGlassMenuHost { FullScreenTtsRoute(model, background, ::finishOnce) }
                 }
             }
         }
@@ -86,10 +132,22 @@ class FullScreenTtsActivity : ComponentActivity() {
     companion object {
         const val BOOK_ID = "tts_book_id"
         const val SESSION_ID = "tts_session_id"
-        fun launch(context: Context, bookId: String, sessionId: Long) {
+        private const val PAPER_COLOR = "tts_paper_color"
+        private const val TEXT_COLOR = "tts_text_color"
+        private const val IMAGE_PATH = "tts_paper_image"
+        private const val IMAGE_OPACITY = "tts_paper_image_opacity"
+        private const val IMAGE_BLUR = "tts_paper_image_blur"
+        private const val RENDER_MODE = "tts_reader_layout"
+
+        fun launch(context: Context, bookId: String, sessionId: Long,
+                   background: ReaderBackgroundConfig? = null, renderMode: EpubRenderMode? = null) {
             val intent = Intent(context, FullScreenTtsActivity::class.java)
                 .putExtra(BOOK_ID, bookId).putExtra(SESSION_ID, sessionId)
                 .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            if (background != null) intent.putExtra(PAPER_COLOR, background.color)
+                .putExtra(TEXT_COLOR, background.textColor).putExtra(IMAGE_PATH, background.imagePath)
+                .putExtra(IMAGE_OPACITY, background.imageOpacity).putExtra(IMAGE_BLUR, background.imageBlurDp)
+            renderMode?.let { intent.putExtra(RENDER_MODE, it.name) }
             if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent, ActivityOptions.makeCustomAnimation(context, 0, 0).toBundle())
         }

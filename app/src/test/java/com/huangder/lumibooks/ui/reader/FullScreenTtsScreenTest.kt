@@ -21,6 +21,7 @@ import com.huangder.lumibooks.ui.components.LocalLiquidGlassMenuHost
 import com.huangder.lumibooks.ui.components.LiquidGlassMenuHostState
 import com.huangder.lumibooks.ui.components.LocalPredictiveBackEnabled
 import com.huangder.lumibooks.ui.theme.*
+import com.huangder.lumibooks.ui.reader.engine.ReaderBackgroundConfig
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -44,6 +45,7 @@ class FullScreenTtsScreenTest {
     private val state = mutableStateOf(ListeningScreenState(
         title = "工程数学、复变函数、积分变换与场论", author = "许孟",
         cover = System.getenv("LUMI_TTS_REFERENCE_COVER"), text = initialText))
+    private val background = mutableStateOf(ReaderBackgroundConfig(Color.BLACK, Color.WHITE, null, 1f, 0f))
     private var exits = 0
     private var plays = 0
     private var seeks = 0
@@ -66,7 +68,7 @@ class FullScreenTtsScreenTest {
                             toggleMode = { state.value = state.value.copy(subtitles = !state.value.subtitles) },
                             togglePlayback = { plays++ }, seek = { seeks++ }, progress = { progressSeeks++; lastProgress = it },
                             openSettings = { settingsOpened++ }),
-                            entered = entered, sessionEnded = ended?.value == true, onExit = { exits++ })
+                            entered = entered, sessionEnded = ended?.value == true, background = background.value, onExit = { exits++ })
                     }
                 }
             }
@@ -99,6 +101,8 @@ class FullScreenTtsScreenTest {
         val settings = control(R.string.tts_page_settings_title)
         assertTrue(settings.fetchSemanticsNode().boundsInRoot.left >= lyrics.right)
         settings.performTouchInput { click() }
+        compose.onNodeWithText(RuntimeEnvironment.getApplication().getString(R.string.tts_page_settings_title))
+            .performClick()
         compose.runOnIdle {
             assertEquals(1, settingsOpened)
             assertFalse(state.value.subtitles)
@@ -206,7 +210,9 @@ class FullScreenTtsScreenTest {
         advance(4100)
         control(R.string.tts_pause).assertIsEnabled()
         compose.onNodeWithText("Speed 1x").assertExists()
-        compose.onNodeWithText("Pitch 1x").assertExists()
+        control(R.string.tts_timer_label).assertIsEnabled()
+        control(R.string.tts_pitch_label).assertDoesNotExist()
+        control(R.string.tts_full_engine).assertDoesNotExist()
         compose.onNodeWithTag("listening-cover").performTouchInput { click() }
         advance(32)
         control(R.string.tts_full_cover).assertExists()
@@ -310,6 +316,57 @@ class FullScreenTtsScreenTest {
         assertTrue(playback.bottom <= page.bottom - clearance + .5f)
         assertTrue(track.bottom < playback.top)
         assertTrue(settings.bottom < track.top)
+        assertEquals(with(compose.density) { 5.dp.toPx() }, track.height, 1f)
+        val value = compose.onNodeWithTag("listening-progress-value").fetchSemanticsNode().boundsInRoot
+        assertTrue("percentage is outside the track", value.top >= track.bottom)
+        assertTrue(value.bottom <= playback.top)
+        assertTrue(control(R.string.tts_full_progress).fetchSemanticsNode().boundsInRoot.height >=
+            with(compose.density) { 48.dp.toPx() } - 1f)
+    }
+
+    @Test fun readerPaperChangesWithoutUsingTheCover() {
+        show()
+        fun paperPixel(): Int = compose.runOnIdle {
+            val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            try {
+                view.draw(Canvas(bitmap))
+                bitmap.getPixel(3, bitmap.height / 2)
+            } finally { bitmap.recycle() }
+        }
+        assertEquals(Color.BLACK, paperPixel())
+        val sepia = 0xFFF5E6D3.toInt()
+        compose.runOnIdle { background.value = ReaderBackgroundConfig(sepia, 0xFF4A3728.toInt(), null, 1f, 0f) }
+        assertEquals(sepia, paperPixel())
+        compose.runOnIdle { state.value = state.value.copy(cover = "/not-a-real-cover.jpg", subtitles = true) }
+        assertEquals(sepia, paperPixel())
+    }
+
+    @Test fun engineAndPitchAreInSettingsAndAiHasNoPitchControl() {
+        state.value = state.value.copy(aiAvailable = true)
+        show()
+        val context = RuntimeEnvironment.getApplication()
+        val gear = control(R.string.tts_page_settings_title)
+        val pitch = context.getString(R.string.tts_pitch_label)
+        val engine = context.getString(R.string.tts_full_engine)
+        val shortcuts = compose.onNodeWithTag("listening-settings").fetchSemanticsNode().boundsInRoot
+        control(R.string.tts_pitch_label).assertDoesNotExist()
+        control(R.string.tts_full_engine).assertDoesNotExist()
+        gear.performTouchInput { click() }
+        compose.runOnIdle {
+            assertTrue(menus.activeMenu!!.items.any { it.label == engine && it.submenuItems.isNotEmpty() })
+            assertTrue(menus.activeMenu!!.items.any { it.label == pitch && it.submenuItems.isNotEmpty() })
+            menus.dismiss()
+            state.value = state.value.copy(androidEngine = false, provider = TtsProviderSelection.AiModel)
+        }
+        gear.performTouchInput { click() }
+        compose.runOnIdle {
+            assertTrue(menus.activeMenu!!.items.any { it.label == engine })
+            assertFalse(menus.activeMenu!!.items.any { it.label == pitch })
+            menus.dismiss()
+        }
+        assertEquals(shortcuts, compose.onNodeWithTag("listening-settings").fetchSemanticsNode().boundsInRoot)
+        control(R.string.tts_speech_rate).assertIsEnabled()
+        control(R.string.tts_timer_label).assertIsEnabled()
     }
 
     @Test fun progressFillMovesContinuouslyBetweenPlaybackUpdates() {

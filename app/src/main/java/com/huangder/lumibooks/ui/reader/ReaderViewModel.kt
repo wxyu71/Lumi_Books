@@ -5524,10 +5524,15 @@ class ReaderViewModel @Inject constructor(
         ttsController.skip(forward = false)
     }
 
-    /** 听书进行中双击某句：朗读从该句开始，阅读页保持不动。 */
-    fun openFullScreenTts(activityContext: Context) {
+    /** Open the active listening session with the reader's already resolved appearance. */
+    fun openFullScreenTts(
+        activityContext: Context,
+        background: com.huangder.lumibooks.ui.reader.engine.ReaderBackgroundConfig
+    ) {
         val bookId = ttsController.activeBookId.value ?: return
-        FullScreenTtsActivity.launch(activityContext, bookId, ttsController.currentSessionId)
+        if (bookId != _uiState.value.book?.id) return
+        FullScreenTtsActivity.launch(activityContext, bookId, ttsController.currentSessionId,
+            background, _uiState.value.renderMode)
     }
 
     fun seekTtsToSentence(chapterIndex: Int, characterOffset: Int) {
