@@ -9,13 +9,14 @@ CI 的事实来源是 [Android Community Beta](../../.github/workflows/android-b
 | 阶段 | 真实执行内容 |
 | --- | --- |
 | Repository static analysis | actionlint + ShellCheck、zizmor、markdownlint-cli2、Lychee、本 Fork 极少量发行边界检查 |
-| JVM compile + Robolectric | Kotlin/JVM/instrumentation 测试源码真实编译、Robolectric JAR 由 Gradle 预取、标准 `:app:testDebugUnitTest`（包含原 API 33 smoke 用例） |
+| Debug compile + APK | 单个 Gradle 图真实编译 Kotlin/JVM/instrumentation 测试源码、构建 app/test APK、校验 debug APK 签名及元数据，预取 SDK 并保存可复用任务输出 |
+| JVM + Robolectric | Gradle 校验共享编译缓存并执行标准 `:app:testDebugUnitTest`（包含原 API 33 smoke 用例） |
 | Android Lint | 标准 `:app:lintDebug`，Error/Fatal 直接失败 |
-| P3 packages | Debug APK、Diagnostic、unsigned Release 分别独立构建和报告 |
+| Other packages | Diagnostic、unsigned Release 分别独立构建和报告 |
 | Emulator | API 33/35 的真实 `connectedDebugAndroidTest`、UI/Room/截图测试 |
 | Required CI summary | 汇总上述 workflow job 结果；不承担仓库权限/分支规则职责 |
 
-静态分析成功后，JVM 与 Lint 并行；APK、Diagnostic、Release 都必须等 JVM 与 Lint 成功后才启动。emulator 等待 APK Job 成功后优先恢复其 Gradle 任务输出缓存，并在设备启动前执行原生 AGP 构建图。仅确切 PR merge 的维护 Markdown 改动可跳过 Android 阶段；main、手动、同步候选仍运行全部门禁。Required CI summary 仍要求所有 P3 与设备任务成功。main 的 P3 Release job 还会验证并上传唯一的 unsigned universal APK；完整 gate 通过后，发布 workflow 直接签名这一同-run不可变 artifact，不再二次构建。
+静态分析成功后，Debug compile + APK、Diagnostic、unsigned Release 并行；Debug producer 成功后，JVM、Lint 和 API 33/35 emulator 同时开始，优先恢复同-run Debug producer 的 Gradle 任务输出缓存并执行原生 AGP 图。候选构建是无发布权限的提前执行，失败 PR 可能消耗更多 Runner 分钟；所有阶段仍必须通过最终门禁才能发布。仅确切 PR merge 的维护 Markdown 改动可跳过 Android 阶段；main、手动、同步候选仍运行全部门禁。Required CI summary 仍要求所有 P3 与设备任务成功。main 的 P3 Release job 还会验证并上传唯一的 unsigned universal APK；完整 gate 通过后，发布 workflow 直接签名这一同-run不可变 artifact，不再二次构建。
 
 ## 社区工具而非自建解析器
 
@@ -36,7 +37,7 @@ CI 的事实来源是 [Android Community Beta](../../.github/workflows/android-b
 
 PR lane 设置 `robolectric.enabledSdks=33,35,36` 并预取相应 Android JAR，减少普通 PR 的下载成本。显式要求旧 SDK 的测试不会被宣称为 PR 已覆盖。
 
-每周 legacy lane 设置 `LUMI_ROBOLECTRIC_LEGACY=1`，额外准备 API 26/28/29/30/31/32/34，随后运行同一个标准 `:app:testDebugUnitTest`。两条 lane 使用相同的测试发现逻辑，没有自定义 test shard。常规与 legacy JVM 使用一个有界 1536 MiB Gradle test worker，避免双 worker 试验中观察到的 native graphics 挂起；仍由 Gradle 原生发现全部 class，worker 生命周期不变；常规 JVM Job 的 SDK 预取、编译和完整测试复用同一 Runner 内的 Gradle daemon，不再重复执行已包含在完整测试中的 smoke 用例；现代全量 JVM 步骤设置 20 分钟超时；日志静默 120 秒时收集 JVM 线程栈与内存快照到同-run 诊断 artifact，不重试或跳过测试。
+每周 legacy lane 设置 `LUMI_ROBOLECTRIC_LEGACY=1`，额外准备 API 26/28/29/30/31/32/34，随后运行同一个标准 `:app:testDebugUnitTest`。两条 lane 使用相同的测试发现逻辑，没有自定义 test shard。常规与 legacy JVM 使用一个有界 1536 MiB Gradle test worker，避免双 worker 试验中观察到的 native graphics 挂起；仍由 Gradle 原生发现全部 class，worker 生命周期不变；常规 JVM Job 优先复用同-run Debug producer 的编译任务输出，SDK 预取和完整测试复用其 Runner 内的 Gradle daemon，不再重复执行已包含在完整测试中的 smoke 用例；现代全量 JVM 步骤设置 20 分钟超时；日志静默 120 秒时收集 JVM 线程栈与内存快照到同-run 诊断 artifact，不重试或跳过测试。
 
 ## Emulator
 
@@ -58,7 +59,7 @@ UI 文字与图标：书籍详情采用 Compose 标准单行输入，在实际 A
 
 UI Automator 和 Compose Test 已足以覆盖当前流程。Maestro/Appium 仅在需要独立于 instrumentation 的发布 APK 黑盒验收时选用，不默认安装第二套 UI 测试框架。物理 GPU、厂商 ROM 等在 Beta 发布后用设备农场或实机补充；这些手动检查不阻塞 Beta，规定的自动化模拟器测试仍须通过。
 
-API 26/33/36 手机与 API 36 平板的扩展 emulator、完整历史 Robolectric 和可选 Macrobenchmark 位于定期/手动 workflow。仪器测试源码在 JVM 阶段提前编译，阻塞矩阵的 APK Job 构建 app/test APK 并保存可复用的 Gradle 任务输出缓存。设备任务优先恢复同-run APK Job 的缓存（不可用时使用已有回退键），由 Gradle 验证任务输入，在启动 emulator 前运行原生 `assembleDebug` / `assembleDebugAndroidTest`，再执行标准 `connectedDebugAndroidTest`。不替换 AGP APK 生产者、不排除编译或打包任务；不可缓存的任务仍正常执行，不保证 APK 只构建一次。预构建与设备测试复用同一 Runner 的 Gradle daemon，并在 Job Summary 记录实际编译/打包任务状态及 task cache 命中统计；Lint、Debug APK、Diagnostic、Release 也复用各自 Runner 的 daemon。各设备独立上传 JUnit、截图与日志。完整测试模式仍使用 AndroidJUnitRunner 发现，不通过脚本解析结果替代 Gradle。
+API 26/33/36 手机与 API 36 平板的扩展 emulator、完整历史 Robolectric 和可选 Macrobenchmark 位于定期/手动 workflow。阻塞矩阵的 Debug producer 在一个 Gradle 图中编译 app/JVM/instrumentation 测试并构建 app/test APK，保存可复用的 Gradle 任务输出缓存。设备任务优先恢复同-run APK Job 的缓存（不可用时使用已有回退键），由 Gradle 验证任务输入，在启动 emulator 前运行原生 `assembleDebug` / `assembleDebugAndroidTest`，再执行标准 `connectedDebugAndroidTest`。不替换 AGP APK 生产者、不排除编译或打包任务；不可缓存的任务仍正常执行，不保证 APK 只构建一次。预构建与设备测试复用同一 Runner 的 Gradle daemon，并在 Job Summary 记录实际编译/打包任务状态及 task cache 命中统计；Lint、Debug APK、Diagnostic、Release 也复用各自 Runner 的 daemon。各设备独立上传 JUnit、截图与日志。完整测试模式仍使用 AndroidJUnitRunner 发现，不通过脚本解析结果替代 Gradle。
 
 ### Room 与 Compose 异步同步
 
@@ -95,7 +96,7 @@ API 26/33/36 手机与 API 36 平板的扩展 emulator、完整历史 Robolectri
 1. 绑定当前 head SHA，先看最早失败 job。
 2. 静态分析失败就修 workflow/docs，不启动 Android 重任务。
 3. 编译失败先修编译；Robolectric/JUnit 失败读取真实测试名、stack trace 和原生 XML/HTML 报告。
-4. 网络/CDN 失败与业务断言分开处理。Gradle Wrapper 使用 60 秒网络超时；每个 Runner 的插件准备及 Robolectric SDK 预取分别最多尝试 3 次、间隔 60 秒。插件准备使用 `--info` 记录依赖仓库解析信息，不以先前 Runner 的成功代替本 Runner 的解析结果。固定依赖版本；Google Maven 按 Android/Google/AndroidX group 过滤，现有 Google Cloud Central 镜像解析完整 Central 依赖图（包括传递 BOM 和父 POM），Foojay 由 Plugin Portal 解析。采用 setup-gradle 的 external 模式与标准 actions/cache restore/save，构建文件哈希变化可回退同一 Gradle Wrapper 版本的缓存；可信 main 及同仓库 PR 的 JVM Job 在成功编译后、测试之前保存缓存；PR 缓存由 GitHub 隔离在 merge ref，fork 只读。任务输出缓存优先恢复当前 Job 的历史 lane（Lint、Diagnostic、Release 等），Debug APK 优先恢复本次 JVM 编译，设备优先恢复本次 APK；保留旧键回退。可信打包 Job 保存各自的成功任务输出，常规设备矩阵恢复依赖和可复用任务输出，不重复上传缓存；扩展矩阵仅可信 main 的 API 36 手机 lane 保存缓存；已关闭 PR 的 merge-ref 缓存由独立定期、无 checkout 的最小权限 workflow 清理。缓存命中不是门禁成功的替代条件。
+4. 网络/CDN 失败与业务断言分开处理。Gradle Wrapper 使用 60 秒网络超时；每个 Runner 的插件准备及 Robolectric SDK 预取分别最多尝试 3 次、间隔 60 秒。插件准备使用 `--info` 记录依赖仓库解析信息，不以先前 Runner 的成功代替本 Runner 的解析结果。固定依赖版本；Google Maven 按 Android/Google/AndroidX group 过滤，现有 Google Cloud Central 镜像解析完整 Central 依赖图（包括传递 BOM 和父 POM），Foojay 由 Plugin Portal 解析。采用 setup-gradle 的 external 模式与标准 actions/cache restore/save，构建文件哈希变化可回退同一 Gradle Wrapper 版本的缓存；可信 main 及同仓库 PR 的 Debug producer 在编译打包后、消费测试之前保存缓存；PR 缓存由 GitHub 隔离在 merge ref，fork 只读。任务输出缓存优先恢复当前 Job 的历史 lane（Lint、Diagnostic、Release 等），JVM、Lint 与设备优先恢复本次 Debug producer；保留旧键回退。可信打包 Job 保存各自的成功任务输出，常规设备矩阵恢复依赖和可复用任务输出，不重复上传缓存；扩展矩阵仅可信 main 的 API 36 手机 lane 保存缓存；已关闭 PR 的 merge-ref 缓存由独立定期、无 checkout 的最小权限 workflow 清理。缓存命中不是门禁成功的替代条件。
 5. Kotlin 编译、Robolectric/JUnit 断言、Lint 和 instrumentation 不使用自动重试；这些失败必须按真实根因修复。
 
 发布权限和签名边界见 [发布指南](release.md)。
