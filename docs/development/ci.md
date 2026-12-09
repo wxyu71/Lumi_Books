@@ -4,6 +4,8 @@ CI 的事实来源是 [Android Community Beta](../../.github/workflows/android-b
 
 ## PR / main 分层
 
+普通 PR 和堆叠 PR（包括以其他功能分支为目标的 PR）均自动触发 Android Community Beta；push 触发仍只限 `main`，避免重复运行。PR 仅验证，不发布；手动验证分支使用 `workflow_dispatch` 并保持 `publish=false`。已打开的堆叠 PR 不会因工作流改动而追溯触发，需在其包含新版工作流后发生新的 PR 事件，或手动验证当前分支。
+
 | 阶段 | 真实执行内容 |
 | --- | --- |
 | Repository static analysis | actionlint + ShellCheck、zizmor、markdownlint-cli2、Lychee、本 Fork 极少量发行边界检查 |

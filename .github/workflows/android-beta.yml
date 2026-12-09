@@ -4,11 +4,9 @@ on:
   push:
     branches:
       - main
-  # Community feature branches are already validated through PRs; avoid duplicate
-  # push+PR runs that cancel one another before producing reusable Gradle caches.
+  # Validate PRs against any target branch, including stacked PRs.
+  # Keep push limited to main to avoid duplicate feature-branch CI runs.
   pull_request:
-    branches:
-      - main
   workflow_dispatch:
     inputs:
       publish:
