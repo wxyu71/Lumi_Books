@@ -11,6 +11,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.huangder.lumibooks.util.markdown.native.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import okhttp3.mockwebserver.MockResponse
@@ -47,36 +48,46 @@ class MarkdownImageAndRuleTest {
         } finally { source.close() }
     }
 
-    @Test(timeout = 20000) fun httpRasterAndSvgImagesRenderAndFailuresKeepAPlaceholder() = runBlocking {
-        Dispatchers.setMain(Dispatchers.Unconfined)
-        val server = MockWebServer()
-        val png = ByteArrayOutputStream().also { output ->
-            Bitmap.createBitmap(32, 16, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
-                .compress(Bitmap.CompressFormat.PNG, 100, output)
-        }.toByteArray()
-        server.enqueue(MockResponse().setHeader("Content-Type", "image/png").setBody(Buffer().write(png)))
-        server.enqueue(MockResponse().setHeader("Content-Type", "image/svg+xml").setBody(
-            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"20\"><rect width=\"40\" height=\"20\" fill=\"red\"/></svg>"))
-        server.enqueue(MockResponse().setResponseCode(404))
-        server.start()
-        val document = MarkdownNativeParser.parse("![raster](${server.url("/picture.png")})\n\n" +
-            "![svg](${server.url("/picture.svg")})\n\n![missing](${server.url("/missing.png")})")
-        val source = MarkwonBlockSource(ApplicationProvider.getApplicationContext(), document, emptyMap())
-        try {
-            for ((index, block) in document.blocks.withIndex()) {
-                val text = source.renderBlock(index, style)
-                assertEquals(block.text, text.toString())
-                val spans = text.getSpans(0, text.length, ImageSpan::class.java)
-                if (index < 2) {
-                    val drawable = spans.single().drawable
-                    assertTrue(drawable.bounds.width() in 1..style.width)
-                    assertTrue(drawable.bounds.height() > 0)
-                } else {
-                    assertTrue(spans.isEmpty())
-                    assertEquals(1, text.getSpans(0, text.length, ReplacementSpan::class.java).size)
+    @Test fun httpRasterAndSvgImagesRenderAndFailuresKeepAPlaceholder() = runBlocking {
+        // JUnit's timeout wrapper executes on another thread, outside the normal
+        // Robolectric test invocation. Keep native graphics on the sandbox test
+        // thread and use a structured coroutine deadline instead.
+        withTimeout(20_000) {
+            Dispatchers.setMain(Dispatchers.Unconfined)
+            try {
+                MockWebServer().use { server ->
+                    val png = ByteArrayOutputStream().also { output ->
+                        Bitmap.createBitmap(32, 16, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
+                            .compress(Bitmap.CompressFormat.PNG, 100, output)
+                    }.toByteArray()
+                    server.enqueue(MockResponse().setHeader("Content-Type", "image/png").setBody(Buffer().write(png)))
+                    server.enqueue(MockResponse().setHeader("Content-Type", "image/svg+xml").setBody(
+                        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"20\"><rect width=\"40\" height=\"20\" fill=\"red\"/></svg>"))
+                    server.enqueue(MockResponse().setResponseCode(404))
+                    server.start()
+                    val document = MarkdownNativeParser.parse("![raster](${server.url("/picture.png")})\n\n" +
+                        "![svg](${server.url("/picture.svg")})\n\n![missing](${server.url("/missing.png")})")
+                    val source = MarkwonBlockSource(ApplicationProvider.getApplicationContext(), document, emptyMap())
+                    try {
+                        for ((index, block) in document.blocks.withIndex()) {
+                            val text = source.renderBlock(index, style)
+                            assertEquals(block.text, text.toString())
+                            val spans = text.getSpans(0, text.length, ImageSpan::class.java)
+                            if (index < 2) {
+                                val drawable = spans.single().drawable
+                                assertTrue(drawable.bounds.width() in 1..style.width)
+                                assertTrue(drawable.bounds.height() > 0)
+                            } else {
+                                assertTrue(spans.isEmpty())
+                                assertEquals(1, text.getSpans(0, text.length, ReplacementSpan::class.java).size)
+                            }
+                        }
+                        assertEquals(3, server.requestCount)
+                    } finally { source.close() }
                 }
+            } finally {
+                Dispatchers.resetMain()
             }
-            assertEquals(3, server.requestCount)
-        } finally { source.close(); server.shutdown(); Dispatchers.resetMain() }
+        }
     }
 }

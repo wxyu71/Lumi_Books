@@ -1,0 +1,38 @@
+name: Retire closed PR cache snapshots
+on:
+  schedule:
+    - cron: '37 4 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  cleanup:
+    if: github.repository == 'wxyu71/Lumi_Books' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      pull-requests: read
+    steps:
+      # No checkout or PR code execution. Only delete caches on verified closed PR refs.
+      - name: Delete isolated closed PR caches
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          refs="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100" --jq '.actions_caches[].ref' | sort -u)"
+          while IFS= read -r ref; do
+            [[ "$ref" =~ ^refs/pull/([1-9][0-9]*)/merge$ ]] || continue
+            number="${BASH_REMATCH[1]}"
+            state="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$number" --jq '.state')"
+            if [[ "$state" == closed ]]; then
+              gh cache delete --all --succeed-on-no-caches --ref "$ref" --repo "$GITHUB_REPOSITORY"
+            fi
+          done <<< "$refs"
+      - name: Report remaining cache usage
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/cache/usage" --jq '"Active cache bytes: \(.active_caches_size_in_bytes); entries: \(.active_caches_count)"' >> "$GITHUB_STEP_SUMMARY"
