@@ -236,13 +236,14 @@ jobs:
         uses: ./.github/actions/setup-android-toolchain
         with:
           java-version: '21'
+          daemon: 'true'
 
       - name: Full Android Lint — zero errors required
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p test-logs/lint
-          ./gradlew --no-daemon --console=plain --stacktrace --max-workers=2 \
+          ./gradlew --daemon --console=plain --stacktrace --max-workers=2 \
             :app:lintDebug 2>&1 | tee test-logs/lint/gradle.log
 
       - name: Checkpoint Gradle dependencies and successful task outputs
@@ -282,6 +283,7 @@ jobs:
         with:
           java-version: '21'
           output-cache-seed: verify
+          daemon: 'true'
 
 # P3 starts only after compile, Robolectric/JVM and Android Lint have passed.
       # Also warm cacheable instrumentation compilation outputs for the device matrix.
@@ -292,7 +294,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p test-logs/apk
-          ./gradlew --no-daemon --console=plain --stacktrace --max-workers=2 \
+          ./gradlew --daemon --console=plain --stacktrace --max-workers=2 \
             :app:assembleDebug :app:assembleDebugAndroidTest 2>&1 | tee test-logs/apk/gradle.log
 
       - name: Checkpoint Gradle dependencies and successful task outputs
@@ -394,7 +396,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p test-logs/diagnostic
-          ./gradlew --no-daemon --console=plain --stacktrace --max-workers=2 \
+          ./gradlew --daemon --console=plain --stacktrace --max-workers=2 \
             :app:assembleDiagnostic 2>&1 | tee test-logs/diagnostic/gradle.log
           find app/build/oss/outputs/apk/diagnostic -name '*.apk' -type f | grep -q '.'
       - name: Checkpoint Gradle dependencies and successful task outputs
@@ -431,13 +433,14 @@ jobs:
         uses: ./.github/actions/setup-android-toolchain
         with:
           java-version: '21'
+          daemon: 'true'
 
       - name: Assemble unsigned release independently
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p test-logs/release
-          ./gradlew --no-daemon --console=plain --stacktrace --max-workers=2 \
+          ./gradlew --daemon --console=plain --stacktrace --max-workers=2 \
             :app:assembleRelease 2>&1 | tee test-logs/release/gradle.log
 
       - name: Checkpoint Gradle dependencies and successful task outputs

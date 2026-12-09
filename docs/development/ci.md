@@ -58,7 +58,7 @@ UI 文字与图标：书籍详情采用 Compose 标准单行输入，在实际 A
 
 UI Automator 和 Compose Test 已足以覆盖当前流程。Maestro/Appium 仅在需要独立于 instrumentation 的发布 APK 黑盒验收时选用，不默认安装第二套 UI 测试框架。物理 GPU、厂商 ROM 等在 Beta 发布后用设备农场或实机补充；这些手动检查不阻塞 Beta，规定的自动化模拟器测试仍须通过。
 
-API 26/33/36 手机与 API 36 平板的扩展 emulator、完整历史 Robolectric 和可选 Macrobenchmark 位于定期/手动 workflow。仪器测试源码在 JVM 阶段提前编译，阻塞矩阵的 APK Job 构建 app/test APK 并保存可复用的 Gradle 任务输出缓存。设备任务优先恢复同-run APK Job 的缓存（不可用时使用已有回退键），由 Gradle 验证任务输入，在启动 emulator 前运行原生 `assembleDebug` / `assembleDebugAndroidTest`，再执行标准 `connectedDebugAndroidTest`。不替换 AGP APK 生产者、不排除编译或打包任务；不可缓存的任务仍正常执行，不保证 APK 只构建一次。各设备独立上传 JUnit、截图与日志。完整测试模式仍使用 AndroidJUnitRunner 发现，不通过脚本解析结果替代 Gradle。
+API 26/33/36 手机与 API 36 平板的扩展 emulator、完整历史 Robolectric 和可选 Macrobenchmark 位于定期/手动 workflow。仪器测试源码在 JVM 阶段提前编译，阻塞矩阵的 APK Job 构建 app/test APK 并保存可复用的 Gradle 任务输出缓存。设备任务优先恢复同-run APK Job 的缓存（不可用时使用已有回退键），由 Gradle 验证任务输入，在启动 emulator 前运行原生 `assembleDebug` / `assembleDebugAndroidTest`，再执行标准 `connectedDebugAndroidTest`。不替换 AGP APK 生产者、不排除编译或打包任务；不可缓存的任务仍正常执行，不保证 APK 只构建一次。预构建与设备测试复用同一 Runner 的 Gradle daemon，并在 Job Summary 记录实际编译/打包任务状态及 task cache 命中统计；Lint、Debug APK、Diagnostic、Release 也复用各自 Runner 的 daemon。各设备独立上传 JUnit、截图与日志。完整测试模式仍使用 AndroidJUnitRunner 发现，不通过脚本解析结果替代 Gradle。
 
 ### Room 与 Compose 异步同步
 
