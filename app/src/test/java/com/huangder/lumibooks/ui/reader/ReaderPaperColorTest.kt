@@ -107,6 +107,36 @@ class ReaderPaperColorTest {
         assertNull(ink.imagePath)
     }
 
+    @Test fun `PDF listening resolves the same per-book theme on entry and after preference load`() = kotlinx.coroutines.runBlocking {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val book = Book("pdf-listening", "title", "author", "book.pdf", null, BookFormat.PDF,
+            0L, 0f, createdAt = 0L)
+        val preferences = com.huangder.lumibooks.data.local.DataStoreManager(context)
+            .readerPreferences(book.id).first()
+        val suite = ReaderThemeSuite("pdf-paper", settings = ReaderThemeSettings(
+            backgroundSelection = "sepia", textColor = 0xFF543210.toInt()),
+            darkSettings = ReaderThemeSettings(backgroundSelection = "green", textColor = 0xFFABCDEF.toInt()))
+        val saved = preferences.copy(
+            readerThemeSuiteState = com.huangder.lumibooks.domain.model.ReaderThemeSuiteState(
+                com.huangder.lumibooks.domain.model.ReaderThemeSuites.defaults() + suite, "day"),
+            readerThemeSuiteBookScoped = true,
+            readerThemeSuiteBookActiveId = suite.id,
+            renderMode = EpubRenderMode.READER_LAYOUT,
+            readerDisplayMode = "day",
+            eInkModeEnabled = false
+        )
+        val live = ReaderUiState(book = book, readerThemeSuites = saved.readerThemeSuiteState.suites,
+            activeReaderLayoutThemeSuiteId = suite.id, readerDisplayMode = "day")
+        val entry = live.resolveListeningBackground(appIsDark = true)
+        assertEquals(0xFFF5E6D3.toInt(), entry.color)
+        assertEquals(0xFF543210.toInt(), entry.textColor)
+        assertEquals(entry, saved.readerAppearanceState(book).resolveListeningBackground(appIsDark = true))
+        val night = saved.copy(readerDisplayMode = "night").readerAppearanceState(book)
+            .resolveListeningBackground(appIsDark = false)
+        assertEquals(0xFF142A1A.toInt(), night.color)
+        assertEquals(0xFFABCDEF.toInt(), night.textColor)
+    }
+
     @Test fun `listening uses the configured background image and not the cover`() {
         val image = ReaderBackgroundPreset("image", ReaderBackgroundType.IMAGE, "reading-paper.jpg",
             dominantColor = 0xFFB58A62.toInt())

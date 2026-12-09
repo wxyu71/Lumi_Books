@@ -574,6 +574,7 @@ fun RasterReaderScreen(
     var observedActiveConversion by remember { mutableStateOf(false) }
     var pendingModePage by remember { mutableStateOf<Int?>(null) }
     val eInkMode = LocalEInkMode.current || uiState.eInkModeEnabled
+    val appIsDark = LocalIsDarkTheme.current
     val rasterBackgroundColor = if (eInkMode) Color.White else AppColors.WindowBg
     val darkMaskOpacity = uiState.activeThemeDarkMaskOpacity()
     // NavHost keeps the outgoing reader composed during pop animations; it must not
@@ -2032,7 +2033,12 @@ fun RasterReaderScreen(
                 autoPageTurn = ttsState.autoPageTurn,
                 onPlayPause = viewModel::toggleTtsPlayPause,
                 onStop = viewModel::stopTts,
-                onOpenFullscreen = { viewModel.openFullScreenTts(context) },
+                onOpenFullscreen = {
+                    viewModel.openFullScreenTts(
+                        context,
+                        uiState.copy(eInkModeEnabled = eInkMode).resolveListeningBackground(appIsDark)
+                    )
+                },
                 onSkipForward = viewModel::ttsSkipForward,
                 onSkipBackward = viewModel::ttsSkipBackward,
                 onRateChange = viewModel::setTtsSpeechRate,
