@@ -391,6 +391,7 @@ jobs:
         uses: ./.github/actions/setup-android-toolchain
         with:
           java-version: '21'
+          daemon: 'true'
       - name: Assemble diagnostic independently
         shell: bash
         run: |
