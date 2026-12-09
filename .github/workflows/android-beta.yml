@@ -303,9 +303,6 @@ jobs:
           dependency-key: ${{ steps.toolchain.outputs.cache-key }}
           output-key: ${{ steps.toolchain.outputs.output-cache-key }}
 
-      - name: Stage immutable app and test APKs for emulator matrix
-        uses: ./.github/actions/upload-device-apks
-
       - name: Verify APK metadata and create SHA-256 checksums
         id: apk_metadata
         shell: bash
@@ -515,14 +512,12 @@ jobs:
 
   device-smoke:
     name: Emulator API ${{ matrix.api }} integration + UI + screenshots
-    # Import exact same-run app/test APKs via the public AGP artifact API.
+    # Seed the native AGP device build with verified upstream task outputs.
     # Release and Diagnostic still gate publication in ci-gate below.
     needs: [policy, verify, quality, apk]
     if: ${{ needs.policy.result == 'success' && needs.verify.result == 'success' && needs.quality.result == 'success' && needs.apk.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 80
-    env:
-      LUMI_CI_PREBUILT_APKS: ${{ github.workspace }}/ci-device-apks
     strategy:
       fail-fast: false
       matrix:
@@ -533,14 +528,22 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Download and verify the same-run device APKs
-        uses: ./.github/actions/download-device-apks
-
       - name: Set up Android Gradle toolchain (JDK 21)
         uses: ./.github/actions/setup-android-toolchain
         with:
           java-version: '21'
-          restore-output-cache: 'false'
+          output-cache-seed: apk
+          daemon: 'true'
+
+      # Let AGP resolve its complete build graph; cached tasks are reused only
+      # when Gradle validates their inputs. Prepare before consuming device time.
+      - name: Prepare instrumentation APK before emulator boot
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p test-logs/device
+          ./gradlew --daemon --console=plain --stacktrace --max-workers=2 \
+            :app:assembleDebug :app:assembleDebugAndroidTest 2>&1 | tee test-logs/device/prepare-apk.log
 
       - name: Enable KVM
         uses: ./.github/actions/enable-kvm

@@ -9,7 +9,7 @@ inputs:
     required: false
     default: ''
   restore-output-cache:
-    description: Restore Gradle build outputs (not needed by prebuilt APK consumers)
+    description: Restore Gradle build outputs for native task reuse
     required: false
     default: 'true'
   daemon:

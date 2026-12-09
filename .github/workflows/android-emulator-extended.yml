@@ -25,37 +25,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  apk:
-    name: Build shared extended device APKs
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Prepare toolchain
-        id: toolchain
-        uses: ./.github/actions/setup-android-toolchain
-        with:
-          java-version: '21'
-          output-cache-seed: apk
-      - name: Build app and instrumentation once
-        shell: bash
-        run: ./gradlew --no-daemon --console=plain --stacktrace --max-workers=2 :app:assembleDebug :app:assembleDebugAndroidTest
-      - name: Checkpoint Gradle outputs
-        if: github.ref == 'refs/heads/main'
-        uses: ./.github/actions/save-android-cache
-        with:
-          dependency-hit: ${{ steps.toolchain.outputs.cache-hit }}
-          dependency-key: ${{ steps.toolchain.outputs.cache-key }}
-          output-key: ${{ steps.toolchain.outputs.output-cache-key }}
-      - uses: ./.github/actions/upload-device-apks
-
   device:
     name: Extended emulator API ${{ matrix.api }} (${{ matrix.profile }})
-    needs: apk
-    env:
-      LUMI_CI_PREBUILT_APKS: ${{ github.workspace }}/ci-device-apks
     runs-on: ubuntu-24.04
     timeout-minutes: 100
     strategy:
@@ -76,14 +47,24 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Download and verify shared device APKs
-        uses: ./.github/actions/download-device-apks
       - name: Set up Android Gradle toolchain (JDK 21)
         id: toolchain
         uses: ./.github/actions/setup-android-toolchain
         with:
           java-version: '21'
-          restore-output-cache: ${{ inputs.run_macrobenchmarks && matrix.api == 36 && matrix.profile == 'pixel_6' && 'true' || 'false' }}
+          output-cache-seed: apk
+          daemon: 'true'
+
+      # Let AGP resolve its complete build graph; cached tasks are reused only
+      # when Gradle validates their inputs. Prepare before consuming device time.
+      - name: Prepare instrumentation APK before emulator boot
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p test-logs/device
+          ./gradlew --daemon --console=plain --stacktrace --max-workers=2 \
+            :app:assembleDebug :app:assembleDebugAndroidTest 2>&1 | tee test-logs/device/prepare-apk.log
+
       - name: Enable KVM
         uses: ./.github/actions/enable-kvm
 
@@ -104,8 +85,9 @@ jobs:
           # The emulator action executes commands via /usr/bin/sh, not Bash.
           script: bash tools/ci_run_extended_device.sh
 
-      - name: Checkpoint optional benchmark Gradle outputs
-        if: ${{ always() && !cancelled() && steps.toolchain.outcome == 'success' && github.ref == 'refs/heads/main' && inputs.run_macrobenchmarks && matrix.api == 36 && matrix.profile == 'pixel_6' }}
+      # One trusted extended lane seeds future runs; avoid four duplicate uploads.
+      - name: Checkpoint extended Gradle outputs
+        if: ${{ always() && !cancelled() && steps.toolchain.outcome == 'success' && github.ref == 'refs/heads/main' && matrix.api == 36 && matrix.profile == 'pixel_6' }}
         uses: ./.github/actions/save-android-cache
         with:
           dependency-hit: ${{ steps.toolchain.outputs.cache-hit }}
