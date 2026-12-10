@@ -272,7 +272,9 @@ internal fun FullScreenTtsScreen(
                 val controlsLeft = xInset + w * .073f
                 val controlsWidth = w * .854f
                 val playbackY = (h - 64.dp).coerceAtLeast(0.dp)
-                val progressY = (playbackY - 64.dp).coerceAtLeast(0.dp)
+                // Reserve the full seek touch target plus the scaled caption and a small gap.
+                val captionHeight = with(LocalDensity.current) { AppType.Caption.toDp() } * 1.5f
+                val progressY = (playbackY - 48.dp - captionHeight - 4.dp).coerceAtLeast(0.dp)
                 val settingsY = (progressY - 54.dp).coerceAtLeast(0.dp)
                 fun layer(index: Int, opacity: Float = 1f): Modifier = Modifier.graphicsLayer {
                     translationY = effective * heightPx * (1f + index * .025f) + motion.groups[index].value * heightPx * .18f
