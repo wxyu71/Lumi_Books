@@ -911,7 +911,9 @@ class ContinuousScrollReaderTest {
         currentChapter = 0
         chapterCount = 1
         show(initialOffset = targetOffset, verticalMargin = 64f, mirrorProgress = true)
-        awaitMeasuredText()
+        // Restoration completion alone does not guarantee a nonzero viewport.
+        // Establish the actual navigation anchor before testing upward scrolling.
+        establishReflowAnchor()
         var handle = Offset.Zero
         var top = Offset.Zero
         var middle = Offset.Zero
