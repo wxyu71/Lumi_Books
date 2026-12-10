@@ -286,7 +286,8 @@ internal fun LumiTextField(
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     textStyle: TextStyle? = null,
-    @Suppress("UNUSED_PARAMETER") shape: Shape? = null
+    shape: Shape? = null,
+    fieldModifier: Modifier = Modifier
 ) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -297,7 +298,7 @@ internal fun LumiTextField(
         eInk -> Color.Black.copy(alpha = .4f)
         else -> Color.Transparent
     }, tween(160), label = "fieldBorder")
-    val shapeR = AppRoundedCornerShape(AppRadius.md)
+    val shapeR = shape ?: AppRoundedCornerShape(AppRadius.md)
     Column(modifier) {
         if (label != null) {
             Box(Modifier.padding(start = 4.dp, bottom = 6.dp)) {
@@ -313,7 +314,7 @@ internal fun LumiTextField(
             visualTransformation = visualTransformation, interactionSource = interaction,
             textStyle = (textStyle ?: TextStyle(fontSize = AppType.Body)).copy(color = if (enabled) AppColors.TextPrimary else AppColors.TextSecondary),
             cursorBrush = SolidColor(if (eInk) Color.Black else AppColors.Accent),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = fieldModifier.fillMaxWidth(),
             decorationBox = { inner ->
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shapeR)
                     .background(if (eInk) Color.White else AppColors.BgGray)
