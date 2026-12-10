@@ -10,6 +10,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
@@ -50,6 +52,7 @@ internal fun SearchSheet(
     val sheetOffset = remember { Animatable(if (motion) 1f else 0f) }
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
+    val queryFocus = remember { FocusRequester() }
     val submit = {
         if (query.isNotBlank()) {
             focusManager.clearFocus()
@@ -113,6 +116,7 @@ internal fun SearchSheet(
             forceFallback = LocalEInkMode.current
         ) {
             AppSheetHeader(title = stringResource(R.string.reader_search), onClose = { isClosing = true })
+            Spacer(Modifier.height(16.dp))
             Row(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(AppSpace.sm),
@@ -130,7 +134,7 @@ internal fun SearchSheet(
                                 imageVector = AppIcons.X,
                                 contentDescription = stringResource(R.string.import_search_clear),
                                 onClick = { onQueryChange("") },
-                                size = 44.dp,
+                                size = 24.dp,
                                 iconSize = 16.dp,
                                 contentColor = AppColors.TextSecondary
                             )
@@ -138,6 +142,8 @@ internal fun SearchSheet(
                     } else null,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { submit() }),
+                    shape = AppRoundedCornerShape(AppRadius.full),
+                    fieldModifier = Modifier.focusRequester(queryFocus),
                     modifier = Modifier.weight(1f).testTag("reader_search_query")
                 )
                 LiquidGlassTextButton(
@@ -205,7 +211,8 @@ internal fun SearchSheet(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Spacer(Modifier.height(AppSpace.xs))
-                                val snippet = remember(r, query) {
+                                val highlight = AppColors.Accent.copy(alpha = .24f)
+                                val snippet = remember(r, query, highlight) {
                                     buildAnnotatedString {
                                         append(r.context)
                                         val needle = r.epubLocator?.exact?.replace(Regex("\\s+"), " ")?.trim()
@@ -215,7 +222,7 @@ internal fun SearchSheet(
                                             while (from <= r.context.length - needle.length) {
                                                 val at = r.context.indexOf(needle, from, ignoreCase = true)
                                                 if (at < 0) break
-                                                addStyle(SpanStyle(fontWeight = FontWeight.Bold), at, at + needle.length)
+                                                addStyle(SpanStyle(fontWeight = FontWeight.Bold, background = highlight), at, at + needle.length)
                                                 from = at + needle.length
                                             }
                                         }
@@ -225,7 +232,7 @@ internal fun SearchSheet(
                                     text = snippet,
                                     fontSize = AppType.Body,
                                     color = AppColors.TextPrimary,
-                                    maxLines = 3,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
@@ -242,7 +249,12 @@ internal fun SearchSheet(
                 EmptyState(
                     message = stringResource(if (hasSearched) R.string.search_no_results else R.string.search_placeholder),
                     icon = AppIcons.MagnifyingGlass,
-                    modifier = Modifier.fillMaxWidth().weight(1f)
+                    modifier = Modifier.fillMaxWidth().weight(1f).then(
+                        if (!hasSearched && query.isBlank()) Modifier.clickable {
+                            queryFocus.requestFocus()
+                            keyboardController?.show()
+                        } else Modifier
+                    )
                 )
             }
         }
