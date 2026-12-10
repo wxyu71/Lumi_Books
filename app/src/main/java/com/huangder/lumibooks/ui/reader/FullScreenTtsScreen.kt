@@ -271,8 +271,8 @@ internal fun FullScreenTtsScreen(
                 val xInset = (maxWidth - w) / 2
                 val controlsLeft = xInset + w * .073f
                 val controlsWidth = w * .854f
-                val playbackY = (h - 48.dp).coerceAtLeast(0.dp)
-                val progressY = (playbackY - 72.dp).coerceAtLeast(0.dp)
+                val playbackY = (h - 64.dp).coerceAtLeast(0.dp)
+                val progressY = (playbackY - 64.dp).coerceAtLeast(0.dp)
                 val settingsY = (progressY - 54.dp).coerceAtLeast(0.dp)
                 fun layer(index: Int, opacity: Float = 1f): Modifier = Modifier.graphicsLayer {
                     translationY = effective * heightPx * (1f + index * .025f) + motion.groups[index].value * heightPx * .18f
@@ -286,13 +286,14 @@ internal fun FullScreenTtsScreen(
                 val coverY = lerpDp(h * .12f, h * .055f, mode)
                 Box(Modifier.offset(x = xInset + coverX, y = coverY).size(coverW, coverH)
                     .then(layer(0)).zIndex(1f).testTag("listening-cover").onGloballyPositioned { coverBounds = it.boundsInRoot() }
-                    .shadow(if (eInk) 0.dp else 24.dp, AppRoundedCornerShape(8.dp))
-                    .clip(AppRoundedCornerShape(8.dp)).background(foreground.copy(alpha = .12f))
+                    .shadow(if (eInk || state.cover == null) 0.dp else 24.dp, AppRoundedCornerShape(8.dp))
+                    .clip(AppRoundedCornerShape(8.dp))
+                    .then(if (state.cover == null) Modifier.border(1.dp, foreground.copy(alpha = if (eInk) .65f else .20f), AppRoundedCornerShape(8.dp)) else Modifier.background(foreground.copy(alpha = .12f)))
                     .clickable(enabled = !closing, indication = null, interactionSource = remember { MutableInteractionSource() }) {
                         touch(); actions.toggleMode()
                     }) {
                     if (state.cover != null) AsyncImage(state.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                    else Icon(AppIcons.BookOpen, null, Modifier.align(Alignment.Center).size(coverW * .4f), tint = foreground.copy(alpha = .8f))
+                    else Icon(AppIcons.BookOpen, null, Modifier.align(Alignment.Center).size(coverW * .4f), tint = foreground.copy(alpha = .65f))
                 }
                 Column(Modifier.offset(x = xInset + lerpDp(w * .087f, w * .287f, mode))
                     .width(lerpDp(w * .826f, w * .568f, mode))
@@ -434,7 +435,7 @@ private fun ListeningSettings(
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)) {
         repeat(2) { index ->
             ListeningPressControl(descriptions[index], enabled, animated, foreground,
-                Modifier.weight(1f, fill = false).widthIn(max = 112.dp).fillMaxWidth().height(48.dp)
+                Modifier.weight(1f, fill = false).widthIn(max = 96.dp).fillMaxWidth().height(48.dp)
                     .liquidGlassMenuAnchor(ids[index]), pill = true,
                 onClick = {
                     onTouch()
@@ -554,8 +555,8 @@ private fun ListeningProgress(
                     // Relative movement: touching the far end never jumps playback there.
                     draft = ((draft ?: latestProgress) + delta / size.width).coerceIn(0f, 1f)
                 })
-        }, contentAlignment = Alignment.CenterStart) {
-        Box(Modifier.fillMaxWidth().height(5.dp).testTag("listening-progress-track")
+        }, contentAlignment = Alignment.BottomStart) {
+        Box(Modifier.fillMaxWidth().padding(bottom = 6.dp).height(5.dp).testTag("listening-progress-track")
             .clip(RoundedCornerShape(50)).background(foreground.copy(alpha = .20f))) {
             Box(Modifier.fillMaxWidth(displayedProgress).fillMaxHeight().testTag("listening-progress-fill")
                 .clip(RoundedCornerShape(50)).background(foreground))
