@@ -117,7 +117,7 @@ object UpdateChecker {
             val noticeJson = json.optJSONObject("notice")
             // Fail closed on network/API errors. A version advertised by static JSON
             // must never become an update before its signed GitHub asset exists.
-            val published = selectLatestPublishedBeta(JSONArray(openJsonConnection(BETA_RELEASES_API)))
+            val published = selectLatestPublishedBeta(JSONArray(openJsonConnection(BETA_RELEASES_API)), android.os.Build.SUPPORTED_ABIS.toList())
 
             UpdateConfig(
                 latestVersion = published?.version.orEmpty(),
@@ -144,7 +144,7 @@ object UpdateChecker {
     }
 
     /** Only real, downloadable GitHub Pre-releases are eligible for update prompts. */
-    internal fun selectLatestPublishedBeta(releases: JSONArray): PublishedBeta? {
+    internal fun selectLatestPublishedBeta(releases: JSONArray, supportedAbis: List<String> = emptyList()): PublishedBeta? {
         val tagPattern = Regex("""^v(\d+)\.(\d+)\.(\d+)-beta\.(\d+)$""")
         return (0 until releases.length()).mapNotNull { index ->
             val release = releases.optJSONObject(index) ?: return@mapNotNull null
@@ -156,18 +156,28 @@ object UpdateChecker {
             val parts = match.groupValues.drop(1).map {
                 it.toIntOrNull() ?: return@mapNotNull null
             }
-            val expectedApk = "Lumi-Community-$tag-universal.apk"
             val assets = release.optJSONArray("assets") ?: return@mapNotNull null
-            val hasApk = (0 until assets.length()).any { assetIndex ->
-                val asset = assets.optJSONObject(assetIndex)
-                asset?.optString("name") == expectedApk &&
+            val uploaded = (0 until assets.length()).mapNotNull { assetIndex ->
+                val asset = assets.optJSONObject(assetIndex) ?: return@mapNotNull null
+                asset.optString("name").takeIf {
                     asset.optString("state") == "uploaded" && asset.optLong("size") > 0L
-            }
-            if (!hasApk) return@mapNotNull null
+                }
+            }.toSet()
+            val armNames = listOf("arm64-v8a", "armeabi-v7a").associateWith { "Lumi-Community-$tag-$it.apk" }
+            val universal = "Lumi-Community-$tag-universal.apk"
+            val hasArmPair = armNames.values.all { it in uploaded } && "SHA256SUMS.txt" in uploaded
+            if (!hasArmPair && universal !in uploaded) return@mapNotNull null
+            val selected = supportedAbis.firstNotNullOfOrNull { abi ->
+                armNames[abi]?.takeIf { hasArmPair && it in uploaded }
+            } ?: universal.takeIf { it in uploaded && supportedAbis.isNotEmpty() }
+            val destination = selected?.let { "$BETA_RELEASES_URL/download/$tag/$it" }
+                ?: "$BETA_RELEASES_URL/tag/$tag"
             PublishedBeta(
                 version = tag.removePrefix("v"),
-                releaseUrl = "$BETA_RELEASES_URL/tag/$tag",
-                notes = release.optString("body", "").take(1200),
+                releaseUrl = destination,
+                notes = release.optString("body", "").let { body ->
+                    if (body.startsWith("## Download / 下载")) body.substringAfter("## Changes", body).trim() else body
+                }.take(1200),
                 major = parts[0],
                 minor = parts[1],
                 patch = parts[2],
