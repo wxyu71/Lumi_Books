@@ -456,38 +456,43 @@ jobs:
           version_code="$(sed -n 's/^lumi.communityVersionCode=//p' gradle.properties)"
           sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools/37.0.0"
           shopt -s nullglob
-          apks=(app/build/oss/outputs/apk/release/*universal*.apk)
-          [[ ${#apks[@]} -eq 1 ]] || {
-            echo "Expected exactly one universal Release APK, found ${#apks[@]}" >&2
-            exit 1
-          }
-
-          info="$("$sdk/aapt" dump badging "${apks[0]}" | grep '^package:')"
-          [[ "$info" == *"name='io.github.wxyu71.lumibooks'"* &&
-             "$info" == *"versionCode='$version_code'"* &&
-             "$info" == *"versionName='$version'"* ]] || {
-            echo "$info" >&2
-            exit 1
-          }
-
           mkdir -p release-input
-          cp "${apks[0]}" "release-input/Lumi-Community-v$version-universal-unsigned.apk"
-          cat > release-input/beta-notes.md <<'NOTES'
-          Lumi Community — non-official personal-use Beta built from public OSS sources.
+          for abi in arm64-v8a armeabi-v7a; do
+            apks=(app/build/oss/outputs/apk/release/*"$abi"*.apk)
+            [[ ${#apks[@]} -eq 1 ]] || { echo "Expected exactly one $abi Release APK" >&2; exit 1; }
+            badging="$("$sdk/aapt" dump badging "${apks[0]}")"
+            info="$(grep '^package:' <<< "$badging")"
+            [[ "$info" == *"name='io.github.wxyu71.lumibooks'"* &&
+               "$info" == *"versionCode='$version_code'"* &&
+               "$info" == *"versionName='$version'"* ]] || exit 1
+            [[ "$(grep '^native-code:' <<< "$badging" | xargs)" == "native-code: $abi" ]] || exit 1
+            cp "${apks[0]}" "release-input/Lumi-Community-v$version-$abi-unsigned.apk"
+          done
+          python3 - "$version" <<'PY'
+          import pathlib
+          import sys
 
-          This APK uses the stable Community Beta signing identity. Newer Betas can
-          normally install over older Community Betas when package ID, signature and
-          versionCode are compatible. It is not signed by the upstream author.
-
-          Builds using a debug or temporary signing key are not upgrade-compatible:
-          back up data before uninstalling those builds and installing this release.
-
-          Verify the downloadable APK using SHA256SUMS.txt.
-
-          ## Changes
-
-          NOTES
-          cat app/src/main/assets/changelog.md >> release-input/beta-notes.md
+          version = sys.argv[1]
+          tag = "v" + version
+          base = "https://github.com/wxyu71/Lumi_Books/releases/download/" + tag
+          lines = pathlib.Path("app/src/main/assets/changelog.md").read_text().splitlines()
+          heading = "## " + version + " · Lumi Community"
+          assert lines.count(heading) == 1, "Missing or duplicate current version changelog"
+          start = lines.index(heading) + 1
+          end = next((i for i in range(start, len(lines)) if lines[i].startswith("## ")), len(lines))
+          changes = "\n".join(lines[start:end]).strip()
+          assert changes, "Empty current version changelog"
+          notes = ["## Download / 下载", ""]
+          for abi, label in [("arm64-v8a", "ARMv8 64-bit"), ("armeabi-v7a", "ARMv7 32-bit")]:
+              name = f"Lumi-Community-{tag}-{abi}.apk"
+              notes.append(f"[![{label}](https://img.shields.io/badge/Download-{abi.replace('-', '--')}-blue?style=for-the-badge)]({base}/{name})")
+              notes.append(f"[{label} APK]({base}/{name})")
+              notes.append("")
+          notes += [f"[SHA256SUMS.txt]({base}/SHA256SUMS.txt)", "",
+                    "Community Beta uses the stable fork signing identity; debug builds are not upgrade-compatible.",
+                    "", "## Changes", "", changes, ""]
+          pathlib.Path("release-input/beta-notes.md").write_text("\n".join(notes))
+          PY
 
       - name: Upload release build diagnostics
         if: always()
@@ -500,8 +505,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
-      - name: Upload immutable unsigned Beta input for same-run publication
-        if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) }}
+      - name: Upload immutable unsigned Beta input for validation and same-run publication
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: lumi-community-unsigned-release
