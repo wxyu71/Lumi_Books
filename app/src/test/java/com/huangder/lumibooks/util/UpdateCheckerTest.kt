@@ -190,6 +190,30 @@ class UpdateCheckerTest {
         assertTrue(evaluateAppUpdate("2.3.13-beta.1", "2.3.12"))
     }
 
+    @Test
+    fun `selects matching ARM asset and rejects incomplete ARM publication`() {
+        val tag = "v2.3.12-beta.8"
+        val release = betaRelease(tag, withApk = false)
+        val assets = release.getJSONArray("assets")
+        fun add(name: String) {
+            assets.put(JSONObject().put("name", name).put("state", "uploaded").put("size", 1000))
+        }
+        add("Lumi-Community-$tag-arm64-v8a.apk")
+        val releases = JSONArray().put(release)
+        assertNull(UpdateChecker.selectLatestPublishedBeta(releases, listOf("arm64-v8a")))
+        add("Lumi-Community-$tag-armeabi-v7a.apk")
+        add("SHA256SUMS.txt")
+        val base = "https://github.com/wxyu71/Lumi_Books/releases"
+        for (abi in listOf("arm64-v8a", "armeabi-v7a")) {
+            assertEquals("$base/download/$tag/Lumi-Community-$tag-$abi.apk",
+                UpdateChecker.selectLatestPublishedBeta(releases, listOf(abi))!!.releaseUrl)
+        }
+        assertEquals("$base/tag/$tag",
+            UpdateChecker.selectLatestPublishedBeta(releases, listOf("x86_64"))!!.releaseUrl)
+        assertEquals("$base/download/$tag/Lumi-Community-$tag-arm64-v8a.apk",
+            UpdateChecker.selectLatestPublishedBeta(releases, listOf("arm64-v8a", "armeabi-v7a"))!!.releaseUrl)
+    }
+
     private fun betaRelease(
         tag: String,
         draft: Boolean = false,
