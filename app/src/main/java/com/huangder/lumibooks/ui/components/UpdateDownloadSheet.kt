@@ -26,7 +26,7 @@ import com.huangder.lumibooks.ui.theme.AppRoundedCornerShape
 import com.huangder.lumibooks.ui.theme.AppSpace
 import com.huangder.lumibooks.ui.theme.AppType
 
-/** Community builds offer only the verified fork's GitHub Releases page. */
+/** Open the verified fork's matching APK, or its exact release page as fallback. */
 @Composable
 internal fun UpdateDownloadSheet(
     githubUrl: String,
@@ -69,7 +69,12 @@ internal fun UpdateDownloadSheet(
                 Spacer(Modifier.size(AppSpace.sm))
                 Row {
                     Text(
-                        text = "GitHub Releases",
+                        text = when {
+                            githubUrl.endsWith("-arm64-v8a.apk") -> "GitHub · ARMv8 APK"
+                            githubUrl.endsWith("-armeabi-v7a.apk") -> "GitHub · ARMv7 APK"
+                            githubUrl.endsWith(".apk") -> "GitHub · APK"
+                            else -> "GitHub Releases"
+                        },
                         fontSize = AppType.Body,
                         fontWeight = FontWeight.SemiBold,
                         color = githubForeground
