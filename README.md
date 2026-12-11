@@ -10,7 +10,7 @@
 
 [社区 Beta 构建](https://github.com/wxyu71/Lumi_Books/actions/workflows/android-beta.yml) | [社区仓库](https://github.com/wxyu71/Lumi_Books) | [文档](docs/README.md) | [上游项目](https://github.com/huangder/Lumi_Books)
 
-[![Version](https://img.shields.io/badge/version-2.3.12--beta.1-coral)](https://github.com/wxyu71/Lumi_Books/releases)
+[![GitHub Release](https://img.shields.io/github/v/release/wxyu71/Lumi_Books?include_prereleases)](https://github.com/wxyu71/Lumi_Books/releases)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 [![Android](https://img.shields.io/badge/Android-8.0%2B-blue)](https://developer.android.com)
 
@@ -20,7 +20,7 @@
 
 </div>
 
-> **社区 Beta 分支（非官方版）**：本 Fork 提供独立安装的 Lumi Community，使用公开源码构建，不包含官方私有 Premium 功能或会员服务。当前目标版本：**2.3.12-beta.1**。公开 Beta 下载统一使用 [本 Fork 的 GitHub Releases](https://github.com/wxyu71/Lumi_Books/releases)；未发布时只有用于验证的 CI Debug Artifact。发布说明见 [COMMUNITY.md](COMMUNITY.md)。此项目与原作者的官方版本分别维护。
+> **社区 Beta 分支（非官方版）**：本 Fork 提供独立安装的 Lumi Community，使用公开源码构建，不包含官方私有 Premium 功能或会员服务。源码版本以 [gradle.properties](gradle.properties) 为准。公开 Beta 下载统一使用 [本 Fork 的 GitHub Releases](https://github.com/wxyu71/Lumi_Books/releases)；未发布时只有用于验证的 CI Debug Artifact。发布说明见 [COMMUNITY.md](COMMUNITY.md)。此项目与原作者的官方版本分别维护。
 
 Lumi 是一款 Android 本地电子书阅读器。书籍和阅读数据默认保存在手机上，基础功能免费、开源、无广告。
 
