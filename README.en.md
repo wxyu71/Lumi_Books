@@ -8,7 +8,7 @@
 
 **Keep your reading to yourself.**
 
-[![Version](https://img.shields.io/badge/version-2.3.12--beta.1-coral)](https://github.com/wxyu71/Lumi_Books/releases)
+[![GitHub Release](https://img.shields.io/github/v/release/wxyu71/Lumi_Books?include_prereleases)](https://github.com/wxyu71/Lumi_Books/releases)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 [![Android](https://img.shields.io/badge/Android-8.0%2B-blue)](https://developer.android.com)
 
@@ -100,7 +100,7 @@ Signed Community Beta APKs and `SHA256SUMS.txt` are published as **Pre-releases*
 
 ## Community Beta
 
-This is an independent, unofficial OSS fork (`io.github.wxyu71.lumibooks`, `2.3.12-beta.1`). It includes community tags, opt-in local reading journal and TXT/Markdown exports without private Premium features. See [COMMUNITY.md](COMMUNITY.md).
+This is an independent, unofficial OSS fork (`io.github.wxyu71.lumibooks`). It includes community tags, opt-in local reading journal and TXT/Markdown exports without private Premium features. See [COMMUNITY.md](COMMUNITY.md).
 
 ## License
 
