@@ -271,10 +271,11 @@ internal fun FullScreenTtsScreen(
                 val xInset = (maxWidth - w) / 2
                 val controlsLeft = xInset + w * .073f
                 val controlsWidth = w * .854f
+                // Measure the entire progress group, including its actual caption line height.
+                var progressHeightPx by remember { mutableIntStateOf(0) }
                 val playbackY = (h - 64.dp).coerceAtLeast(0.dp)
-                // Reserve the full seek touch target plus the scaled caption and a small gap.
-                val captionHeight = with(LocalDensity.current) { AppType.Caption.toDp() } * 1.5f
-                val progressY = (playbackY - 48.dp - captionHeight - 4.dp).coerceAtLeast(0.dp)
+                val progressHeight = if (progressHeightPx > 0) with(density) { progressHeightPx.toDp() } else 80.dp
+                val progressY = (playbackY - progressHeight - 4.dp).coerceAtLeast(0.dp)
                 val settingsY = (progressY - 54.dp).coerceAtLeast(0.dp)
                 fun layer(index: Int, opacity: Float = 1f): Modifier = Modifier.graphicsLayer {
                     translationY = effective * heightPx * (1f + index * .025f) + motion.groups[index].value * heightPx * .18f
@@ -338,6 +339,7 @@ internal fun FullScreenTtsScreen(
                     Modifier.offset(controlsLeft, settingsY).width(controlsWidth).testTag("listening-settings")
                         .then(layer(2, controlsAlpha)))
                 Column(Modifier.offset(controlsLeft, progressY).width(controlsWidth)
+                    .onSizeChanged { progressHeightPx = it.height }
                     .then(layer(3, controlsAlpha))) {
                     val chapterLabel = if (state.text.chapterCount > 0) stringResource(
                         if (state.pdf) R.string.tts_full_page else R.string.tts_full_chapter,
