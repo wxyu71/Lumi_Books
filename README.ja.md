@@ -94,7 +94,7 @@ Lumi は Android 向けのローカル電子書籍リーダーです。書籍と
 
 ## ダウンロード
 
-コミュニティ Beta は [このフォークの GitHub Releases](https://github.com/wxyu71/Lumi_Books/releases) で、署名付き APK と `SHA256SUMS.txt` を含む **Pre-release** として公開します。配布前に正式な Beta ダウンロードはありません。上流や外部ミラーの APK をコミュニティ版として使わないでください。
+コミュニティ Beta は [このフォークの GitHub Releases](https://github.com/wxyu71/Lumi_Books/releases) で、署名付き APK と `SHA256SUMS.txt` を含む **Pre-release** として公開します。未公開の候補版は CI 検証用であり、公開リリースではありません。上流や外部ミラーの APK をコミュニティ版として使わないでください。
 
 **署名と更新**：コミュニティ Beta は固定の署名鍵を使い、`versionCode` が上がれば同じ鍵の Beta に上書き更新できます。以前の Debug／一時署名版から最初に移行する際は、先にデータをバックアップし、旧版をアンインストールしてください。
 
