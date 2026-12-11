@@ -8,7 +8,7 @@
 
 **읽는 시간은 나에게만.**
 
-[![Version](https://img.shields.io/badge/version-2.3.12--beta.1-coral)](https://github.com/wxyu71/Lumi_Books/releases)
+[![GitHub Release](https://img.shields.io/github/v/release/wxyu71/Lumi_Books?include_prereleases)](https://github.com/wxyu71/Lumi_Books/releases)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 [![Android](https://img.shields.io/badge/Android-8.0%2B-blue)](https://developer.android.com)
 
@@ -100,7 +100,7 @@ Lumi는 Android용 로컬 전자책 리더입니다. 책과 독서 데이터는 
 
 ## 커뮤니티 Beta
 
-이 저장소는 독립적인 비공식 OSS 포크입니다(`io.github.wxyu71.lumibooks`, `2.3.12-beta.1`). 태그 관리, 선택적 로컬 독서 기록 및 TXT/Markdown 내보내기를 포함하며 비공개 Premium 기능은 포함하지 않습니다. 자세한 내용은 [COMMUNITY.md](COMMUNITY.md)를 확인하세요.
+이 저장소는 독립적인 비공식 OSS 포크입니다(`io.github.wxyu71.lumibooks`). 태그 관리, 선택적 로컬 독서 기록 및 TXT/Markdown 내보내기를 포함하며 비공개 Premium 기능은 포함하지 않습니다. 자세한 내용은 [COMMUNITY.md](COMMUNITY.md)를 확인하세요.
 
 ## 라이선스
 

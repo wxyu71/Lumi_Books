@@ -8,7 +8,7 @@
 
 **読書は、自分だけのものに。**
 
-[![Version](https://img.shields.io/badge/version-2.3.12--beta.1-coral)](https://github.com/wxyu71/Lumi_Books/releases)
+[![GitHub Release](https://img.shields.io/github/v/release/wxyu71/Lumi_Books?include_prereleases)](https://github.com/wxyu71/Lumi_Books/releases)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 [![Android](https://img.shields.io/badge/Android-8.0%2B-blue)](https://developer.android.com)
 
@@ -100,7 +100,7 @@ Lumi は Android 向けのローカル電子書籍リーダーです。書籍と
 
 ## コミュニティ Beta
 
-本リポジトリは非公式の独立 OSS フォークです（`io.github.wxyu71.lumibooks`、`2.3.12-beta.1`）。タグ管理、任意のローカル読書記録、TXT/Markdown 出力を含み、非公開 Premium 機能は含みません。詳細は [COMMUNITY.md](COMMUNITY.md)。
+本リポジトリは非公式の独立 OSS フォークです（`io.github.wxyu71.lumibooks`）。タグ管理、任意のローカル読書記録、TXT/Markdown 出力を含み、非公開 Premium 機能は含みません。詳細は [COMMUNITY.md](COMMUNITY.md)。
 
 ## ライセンス
 

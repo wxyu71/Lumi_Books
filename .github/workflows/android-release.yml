@@ -90,7 +90,9 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          test -s "release-input/Lumi-Community-v$VERSION-universal-unsigned.apk"
+          for abi in arm64-v8a armeabi-v7a; do
+            test -s "release-input/Lumi-Community-v$VERSION-$abi-unsigned.apk"
+          done
           test -s release-input/beta-notes.md
 
   publish:
@@ -158,8 +160,6 @@ jobs:
           }
 
           sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools/37.0.0"
-          unsigned="release-input/Lumi-Community-v$VERSION-universal-unsigned.apk"
-          test -s "$unsigned"
 
           umask 077
           store="$RUNNER_TEMP/lumi-community-release.p12"
@@ -168,22 +168,32 @@ jobs:
           printf '%s' "$LUMI_BETA_KEYSTORE_BASE64" | base64 --decode > "$store"
           test -s "$store"
 
-          "$sdk/zipalign" -f -p 4 "$unsigned" "$aligned"
           mkdir -p dist
-          name="Lumi-Community-v$VERSION-universal.apk"
-          "$sdk/apksigner" sign --ks "$store" --ks-type PKCS12 \
-            --ks-key-alias lumi-community \
-            --ks-pass env:LUMI_BETA_KEYSTORE_PASSWORD \
-            --key-pass env:LUMI_BETA_KEYSTORE_PASSWORD \
-            --out "dist/$name" "$aligned"
-
-          "$sdk/apksigner" verify --verbose --print-certs "dist/$name"
-          info="$("$sdk/aapt" dump badging "dist/$name" | grep '^package:')"
-          [[ "$info" == *"name='io.github.wxyu71.lumibooks'"* &&
-             "$info" == *"versionCode='$VERSION_CODE'"* &&
-             "$info" == *"versionName='$VERSION'"* ]] || exit 1
-
-          (cd dist && sha256sum "$name" > SHA256SUMS.txt && sha256sum --check SHA256SUMS.txt)
+          certificate=""
+          for abi in arm64-v8a armeabi-v7a; do
+            unsigned="release-input/Lumi-Community-v$VERSION-$abi-unsigned.apk"
+            test -s "$unsigned"
+            "$sdk/zipalign" -f -p 4 "$unsigned" "$aligned"
+            name="Lumi-Community-v$VERSION-$abi.apk"
+            "$sdk/apksigner" sign --ks "$store" --ks-type PKCS12 \
+              --ks-key-alias lumi-community \
+              --ks-pass env:LUMI_BETA_KEYSTORE_PASSWORD \
+              --key-pass env:LUMI_BETA_KEYSTORE_PASSWORD \
+              --out "dist/$name" "$aligned"
+            report="$("$sdk/apksigner" verify --verbose --print-certs "dist/$name")"
+            printf '%s\n' "$report"
+            digest="$(grep '^Signer #1 certificate SHA-256 digest:' <<< "$report")"
+            test -n "$digest"
+            [[ -z "$certificate" || "$certificate" == "$digest" ]] || exit 1
+            certificate="$digest"
+            badging="$("$sdk/aapt" dump badging "dist/$name")"
+            info="$(grep '^package:' <<< "$badging")"
+            [[ "$info" == *"name='io.github.wxyu71.lumibooks'"* &&
+               "$info" == *"versionCode='$VERSION_CODE'"* &&
+               "$info" == *"versionName='$VERSION'"* ]] || exit 1
+            [[ "$(grep '^native-code:' <<< "$badging" | xargs)" == "native-code: $abi" ]] || exit 1
+          done
+          (cd dist && sha256sum ./*.apk > SHA256SUMS.txt && sha256sum --check SHA256SUMS.txt)
 
       - name: Create version tag and GitHub Pre-release
         shell: bash
@@ -201,7 +211,8 @@ jobs:
           }
 
           gh release create "$TAG" \
-            "dist/Lumi-Community-v$VERSION-universal.apk" \
+            "dist/Lumi-Community-v$VERSION-arm64-v8a.apk" \
+            "dist/Lumi-Community-v$VERSION-armeabi-v7a.apk" \
             "dist/SHA256SUMS.txt" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$VERIFIED_SHA" \
