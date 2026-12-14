@@ -178,7 +178,8 @@ class TtsTextExtractor {
 
     data class MergeResult(
         val mergedText: String,
-        val consumedSourceChars: Int
+        val consumedSourceChars: Int,
+        internal val continuationRanges: List<IntRange> = emptyList()
     )
 
     /**
@@ -206,6 +207,7 @@ class TtsTextExtractor {
         }
 
         val merged = StringBuilder(trailing)
+        val ranges = mutableListOf<IntRange>()
         var rawIndex = 0
         val raw = continuationRawText
         while (rawIndex < raw.length && merged.length < maxTotalLength) {
@@ -219,15 +221,18 @@ class TtsTextExtractor {
                     val nextIndex = rawIndex + lineBreakLength
                     if (nextIndex < raw.length && (raw[nextIndex] == '\r' || raw[nextIndex] == '\n')) break
                     merged.append('\n')
+                    ranges += rawIndex until nextIndex
                     rawIndex = nextIndex
                 }
                 char == '\n' -> {
                     if (rawIndex + 1 < raw.length && raw[rawIndex + 1] == '\n') break
                     merged.append(char)
+                    ranges += rawIndex..rawIndex
                     rawIndex++
                 }
                 else -> {
                     merged.append(char)
+                    ranges += rawIndex..rawIndex
                     rawIndex++
                     if (isSentenceTerminatorAt(raw, rawIndex - 1)) {
                         val sentenceEnd = consumeSentenceEnd(raw, rawIndex - 1)
@@ -235,6 +240,7 @@ class TtsTextExtractor {
                         val appendEnd = minOf(sentenceEnd, rawIndex + available)
                         if (appendEnd > rawIndex) {
                             merged.append(raw, rawIndex, appendEnd)
+                            for (index in rawIndex until appendEnd) ranges += index..index
                             rawIndex = appendEnd
                         }
                         break
@@ -242,7 +248,10 @@ class TtsTextExtractor {
                 }
             }
         }
-        return MergeResult(merged.toString().trim(), rawIndex)
+        val text = merged.toString().trim()
+        // The caller supplies an already trimmed segment (possibly with a restored trailing
+        // page-edge space). Remove spans for characters trimmed off the continuation.
+        return MergeResult(text, rawIndex, ranges.take((text.length - trailing.length).coerceAtLeast(0)))
     }
 
     private fun appendSegment(
@@ -254,13 +263,14 @@ class TtsTextExtractor {
         canContinueAcrossPage: Boolean = true
     ) {
         if (start >= end) return
-        val normalized = normalize(source.substring(start, end))
+        val (normalized, ranges) = normalizeSegment(source.substring(start, end), baseCharacterOffset + start)
         if (normalized.isNotEmpty()) {
             output += TtsTextSegment(
                 text = normalized,
                 startCharacterOffset = baseCharacterOffset + start,
                 endCharacterOffset = baseCharacterOffset + end,
-                canContinueAcrossPage = canContinueAcrossPage
+                canContinueAcrossPage = canContinueAcrossPage,
+                sourceRanges = ranges.nonIdentityRanges(baseCharacterOffset + start)
             )
         }
     }
@@ -297,12 +307,7 @@ class TtsTextExtractor {
         output: MutableList<TtsTextSegment>
     ) {
         if (start >= end) return
-        output += TtsTextSegment(
-            text = segment.text.substring(start, end),
-            startCharacterOffset = segment.startCharacterOffset + start,
-            endCharacterOffset = segment.startCharacterOffset + end,
-            canContinueAcrossPage = false
-        )
+        output += segment.spokenSlice(start, end)
     }
 
     private fun graphemeCount(text: String, start: Int, end: Int): Int {
@@ -339,6 +344,44 @@ class TtsTextExtractor {
             index--
         }
         return start
+    }
+
+    /**
+     * Match normalize() while retaining the original UTF-16 range of every emitted character.
+     * Segments are bounded by MAX_SENTENCE_LENGTH; no chapter-sized mapping is retained.
+     */
+    private fun normalizeSegment(raw: String, base: Int): Pair<String, List<IntRange>> {
+        val text = StringBuilder()
+        val ranges = mutableListOf<IntRange>()
+        var index = 0
+        while (index < raw.length) {
+            val start = index
+            val char = when (val original = raw[index++]) {
+                '\uFFFC', '\u200B', '\t', '\u00A0' -> ' '
+                '\r' -> {
+                    if (raw.getOrNull(index) == '\n') index++
+                    '\n'
+                }
+                else -> original
+            }
+            val range = (base + start) until (base + index)
+            if (char == ' ') {
+                if (text.lastOrNull() == '\n') continue
+                if (text.lastOrNull() == ' ') {
+                    ranges[ranges.lastIndex] = ranges.last().first..range.last
+                    continue
+                }
+            } else if (char == '\n' && text.lastOrNull() == ' ') {
+                text.deleteCharAt(text.lastIndex)
+                ranges.removeAt(ranges.lastIndex)
+            }
+            text.append(char)
+            ranges += range
+        }
+        val start = text.indexOfFirst { !it.isWhitespace() }
+        if (start < 0) return "" to emptyList()
+        val end = text.indexOfLast { !it.isWhitespace() } + 1
+        return text.substring(start, end) to ranges.subList(start, end).toList()
     }
 
     private fun normalize(text: String): String {

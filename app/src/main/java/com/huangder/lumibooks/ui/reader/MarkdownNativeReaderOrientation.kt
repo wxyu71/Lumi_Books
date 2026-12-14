@@ -38,6 +38,7 @@ internal fun MarkdownNativeReader(
     onPaginationReady: (Boolean) -> Unit,
     onError: (String) -> Unit,
     modifier: Modifier = Modifier,
+    ttsFollowPosition: TtsSentencePosition? = ttsSentence,
 ) {
     val args = MarkdownNativeReaderOrientationArguments(
         source = source,
@@ -50,6 +51,7 @@ internal fun MarkdownNativeReader(
         navigation = navigation,
         notes = notes,
         ttsSentence = ttsSentence,
+        ttsFollowPosition = ttsFollowPosition,
         selectionClearToken = selectionClearToken,
         onPage = onPage,
         onPageIndex = onPageIndex,
@@ -87,6 +89,7 @@ private class MarkdownNativeReaderOrientationArguments(
     val navigation: EpubNavigationRequest?,
     val notes: List<Note>,
     val ttsSentence: TtsSentencePosition?,
+    val ttsFollowPosition: TtsSentencePosition?,
     val selectionClearToken: Int,
     val onPage: (Int, Int, String) -> Unit,
     val onPageIndex: (List<Int>) -> Unit,
@@ -129,6 +132,7 @@ private class MarkdownNativeReaderOrientationArguments(
             navigation = if (active && navigation != null) navigation else if ((!active || events.preparationPending) && !events.preparationFailed) hiddenNavigation else null,
             notes = notes,
             ttsSentence = ttsSentence,
+            ttsFollowPosition = ttsFollowPosition,
             selectionClearToken = selectionClearToken,
             onPage = { page, count, locator -> events.dispatch("onPage", true) { updateAnchor(locator); onPage(page, count, locator) } },
             onPageIndex = { p0 -> events.dispatch("onPageIndex", true) { onPageIndex(p0) } },

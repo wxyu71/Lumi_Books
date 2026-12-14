@@ -28,6 +28,13 @@ internal class ReflowTtsPageSource(
     }
     private var closed = false
 
+    override val paginationRevision: Long get() = layoutEngine.bookPages.value.generation
+
+    override fun cachedLocationAt(chapterIndex: Int, characterOffset: Int): TtsPageLocation? =
+        layoutEngine.getChapterLayout(chapterIndex)?.pages?.indexOfFirst {
+            characterOffset in it.startCharOffset until it.endCharOffset
+        }?.takeIf { it >= 0 }?.let { TtsPageLocation(chapterIndex, it) }
+
     override suspend fun getPage(chapterIndex: Int, pageIndex: Int): TtsPageContent? {
         if (closed || chapterIndex !in 0 until chapterCount || pageIndex < 0) return null
         val fullText = chapterText(chapterIndex)?.takeUnless { it.isEmpty() } ?: return null
@@ -144,7 +151,8 @@ internal class OriginalLayoutEpubTtsPageSource(
     private var webPageProvider: (suspend (Int, Int) -> EpubPageText?)?,
     private var chapterTextProvider: (suspend (Int) -> String?)?,
     private val webPageTimeoutMs: Long = WEB_PAGE_TIMEOUT_MS,
-    prefetchDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate
+    prefetchDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
+    private var paginationSignatureProvider: (() -> String?)? = null
 ) : TtsPageSource {
     private data class PageBoundary(val start: Int, val end: Int)
 
@@ -156,9 +164,34 @@ internal class OriginalLayoutEpubTtsPageSource(
     private var prefetchJob: Job? = null
     private var closed = false
     private var readerVisible = true
+    private var signature = paginationSignatureProvider?.invoke()
+    private var revision = 0L
+
+    override val paginationRevision: Long
+        get() {
+            val current = paginationSignatureProvider?.invoke() ?: return revision
+            if (signature == null) signature = current
+            else if (signature != current) {
+                signature = current
+                revision++
+                prefetchJob?.cancel()
+                pageCache.clear()
+                pageBoundaries.clear()
+                lastServedEnd.clear()
+            }
+            return revision
+        }
+
+    override fun cachedLocationAt(chapterIndex: Int, characterOffset: Int): TtsPageLocation? {
+        paginationRevision // discard any previous renderer layout before consulting its boundaries
+        return pageBoundaries[chapterIndex]?.entries?.firstOrNull { (_, range) ->
+            characterOffset in range.start until range.end
+        }?.let { TtsPageLocation(chapterIndex, it.key) }
+    }
 
     override suspend fun getPage(chapterIndex: Int, pageIndex: Int): TtsPageContent? {
         if (closed || chapterIndex !in 0 until chapterCount || pageIndex < 0) return null
+        paginationRevision
         val location = TtsPageLocation(chapterIndex, pageIndex)
         pageCache[location]?.let { cached ->
             lastServedEnd[chapterIndex] = maxOf(lastServedEnd[chapterIndex] ?: 0, cached.endCharacterOffset)
@@ -213,15 +246,17 @@ internal class OriginalLayoutEpubTtsPageSource(
             location = TtsPageLocation(chapterIndex, 0), text = text,
             previous = (chapterIndex - 1).takeIf { it >= 0 }?.let { TtsPageLocation(it, 0) },
             next = (chapterIndex + 1).takeIf { it < chapterCount }?.let { TtsPageLocation(it, 0) },
-            startCharacterOffset = 0, endCharacterOffset = text.length
+            startCharacterOffset = 0, endCharacterOffset = text.length, isVisualPage = false
         ).also { pageCache[it.location] = it }
     }
 
     private suspend fun requestWebPage(chapterIndex: Int, pageIndex: Int): EpubPageText? {
         if (!readerVisible) return null
         val provider = webPageProvider ?: return null
+        val requestedRevision = paginationRevision
         return try {
             withTimeoutOrNull(webPageTimeoutMs) { provider(chapterIndex, pageIndex) }
+                ?.takeIf { paginationRevision == requestedRevision }
         } catch (error: CancellationException) {
             throw error
         } catch (_: Throwable) {
@@ -281,7 +316,8 @@ internal class OriginalLayoutEpubTtsPageSource(
             },
             next = next,
             startCharacterOffset = safeStart,
-            endCharacterOffset = text.length
+            endCharacterOffset = text.length,
+            isVisualPage = false
         )
     }
 
@@ -303,6 +339,7 @@ internal class OriginalLayoutEpubTtsPageSource(
         readerVisible = false
         prefetchJob?.cancel()
         webPageProvider = null
+        paginationSignatureProvider = null
     }
 
     override fun close() {

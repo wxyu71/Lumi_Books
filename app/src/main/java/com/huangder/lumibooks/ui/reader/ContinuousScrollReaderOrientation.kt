@@ -96,7 +96,8 @@ internal fun ContinuousScrollReader(
             // Each item is a whole chapter. Item-count prefetch eagerly measures
             // the next chapter on the first drag, even when it is screens away.
             cacheWindow = remember { LazyLayoutCacheWindow(aheadFraction = 0.35f, behindFraction = 0.25f) }
-        )
+        ),
+    ttsFollowPosition: TtsSentencePosition? = ttsCurrentSentence
 ) {
     val args = ContinuousScrollReaderOrientationArguments(
         chapterCount = chapterCount,
@@ -146,6 +147,7 @@ internal fun ContinuousScrollReader(
         annotationStyle = annotationStyle,
         chineseMode = chineseMode,
         ttsCurrentSentence = ttsCurrentSentence,
+        ttsFollowPosition = ttsFollowPosition,
         comicModeEnabled = comicModeEnabled,
         imageAdjustments = imageAdjustments,
         onSelectionCleared = onSelectionCleared,
@@ -224,6 +226,7 @@ private class ContinuousScrollReaderOrientationArguments(
     val annotationStyle: com.huangder.lumibooks.ui.reader.engine.ReaderAnnotationStyle,
     val chineseMode: String,
     val ttsCurrentSentence: TtsSentencePosition?,
+    val ttsFollowPosition: TtsSentencePosition?,
     val comicModeEnabled: Boolean,
     val imageAdjustments: ReaderImageAdjustments,
     val onSelectionCleared: () -> Unit,
@@ -320,6 +323,7 @@ private class ContinuousScrollReaderOrientationArguments(
             annotationStyle = annotationStyle,
             chineseMode = chineseMode,
             ttsCurrentSentence = ttsCurrentSentence,
+            ttsFollowPosition = ttsFollowPosition,
             comicModeEnabled = comicModeEnabled,
             imageAdjustments = imageAdjustments,
             onSelectionCleared = { events.dispatch("onSelectionCleared", false) { onSelectionCleared() } },
