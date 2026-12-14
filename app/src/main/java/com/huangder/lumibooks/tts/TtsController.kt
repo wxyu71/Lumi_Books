@@ -85,6 +85,10 @@ class TtsController(
 
     private val _currentPage = MutableStateFlow<TtsPageContent?>(null)
     val currentPage: StateFlow<TtsPageContent?> = _currentPage.asStateFlow()
+    /** Reader-facing page hint; never use this for synthesis, queues or persisted PCM identity. */
+    val readerPage: StateFlow<TtsPageContent?> = combine(currentPage, listeningFrame) { page, frame ->
+        frame.spokenPage?.takeIf { frame.page == page } ?: page
+    }.stateIn(scope, SharingStarted.Eagerly, null)
 
     private val _currentSentence = MutableStateFlow<TtsTextSegment?>(null)
     val currentSentence: StateFlow<TtsTextSegment?> = _currentSentence.asStateFlow()
@@ -127,6 +131,7 @@ class TtsController(
     val errors: SharedFlow<Throwable?> = _errors.asSharedFlow()
 
     private var pageSource: TtsPageSource? = null
+    private var playbackPaginationRevision = 0L
     private var segments: List<TtsTextSegment> = emptyList()
     private var sentenceIndex = 0
     private var clauses: List<TtsTextSegment> = emptyList()
@@ -156,9 +161,13 @@ class TtsController(
         val audible = _listeningFrame.value.takeIf { activeEngine.supportsQueuedPlayback }
         val page = audible?.page ?: _currentPage.value ?: return null
         val sentence = audible?.utterance ?: activeSentenceSegment ?: return null
-        val offset = if (crossPageMerge != null && sentence === activeSentenceSegment) sentence.startCharacterOffset
-            else _currentSentence.value?.startCharacterOffset ?: sentence.startCharacterOffset
-        return TtsListeningPosition(bookId, page.location.chapterIndex, page.location.pageIndex,
+        val frame = _listeningFrame.value.takeIf { it.page == page && it.utterance == sentence }
+        val offset = frame?.spokenOffset ?: if (crossPageMerge != null && sentence === activeSentenceSegment) {
+            sentence.startCharacterOffset
+        } else _currentSentence.value?.startCharacterOffset ?: sentence.startCharacterOffset
+        val visualPage = frame?.spokenPage ?: page
+        val location = pageSource?.cachedLocationAt(visualPage.location.chapterIndex, offset) ?: visualPage.location
+        return TtsListeningPosition(bookId, location.chapterIndex, location.pageIndex,
             offset.coerceAtLeast(0), System.currentTimeMillis())
     }
     private var sessionGeneration = 0L
@@ -194,14 +203,16 @@ class TtsController(
 
     private data class CrossPageMergeState(
         val landingLocation: TtsPageLocation,
-        val landingStartCharacterOffset: Int
+        val landingStartCharacterOffset: Int,
+        val pages: List<TtsPageContent>
     )
 
     private data class PendingPageTurn(
         val request: TtsPageTurnRequest,
         val sourceLocation: TtsPageLocation?,
         val resumeWhenAcknowledged: Boolean,
-        val retryCount: Int = 0
+        val retryCount: Int = 0,
+        val followsActiveAudio: Boolean = false
     )
 
     private data class AcknowledgedPageTurn(
@@ -240,7 +251,7 @@ class TtsController(
                             _currentUtterance.value = sentence
                             _currentSentence.value = sentence
                             publishUpcomingUtterance()
-                            _listeningFrame.value = TtsListeningFrame(_chapterSnapshot.value, _currentPage.value, sentence)
+                            _listeningFrame.value = TtsListeningFrame(_chapterSnapshot.value, _currentPage.value, sentence, utteranceId)
                         }
                     }
                     persistListeningPosition(force = true)
@@ -282,7 +293,8 @@ class TtsController(
             scope.launch {
                 commandMutex.withLock {
                     if (engine !== activeEngine) return@withLock
-                    updateExternalClauseProgress(utteranceId, pcmFrameOffset)
+                    updateExternalSpeechProgress(utteranceId, pcmFrameOffset)
+                    followSpokenPage()
                     if (utteranceId == activeUtteranceId) persistListeningPosition()
                     persistExternalProgress(utteranceId, cacheKey, pcmFrameOffset)
                 }
@@ -322,6 +334,7 @@ class TtsController(
                 commandMutex.withLock {
                     if (engine === activeEngine) {
                         updateAndroidUtteranceRange(utteranceId, start, end)
+                        followSpokenPage()
                         if (utteranceId == activeUtteranceId) persistListeningPosition()
                     }
                 }
@@ -653,6 +666,8 @@ class TtsController(
             }
             logTtsCommand(command, accepted = true)
             onListeningActivity(null)
+            val previousVisualPage = _listeningFrame.value.spokenPage?.location
+            if (pendingPageTurn?.followsActiveAudio == true) cancelReaderPageTurn()
             activeUtteranceId = null
             resetClausePlayback()
             clearQueuedSentence()
@@ -681,6 +696,14 @@ class TtsController(
                 crossPageMerge = null
                 if (sentenceIndex > 0) {
                     sentenceIndex--
+                    val page = _currentPage.value
+                    if (page != null && previousVisualPage != null && previousVisualPage != page.location) {
+                        val segment = segments[sentenceIndex]
+                        _listeningFrame.value = TtsListeningFrame(_chapterSnapshot.value, page, segment)
+                        _currentUtterance.value = segment
+                        _currentSentence.value = segment
+                        if (canTurnReaderPage) requestPlaybackPage(page, previousVisualPage, false)
+                    }
                     if (state == TtsPlaybackState.PLAYING) speakCurrentSegment()
                 } else {
                     moveToAdjacentPage(forward = false)
@@ -729,7 +752,7 @@ class TtsController(
                 fullscreenSession = if (visible) sessionId else null
                 pageSource?.setReaderVisible(visualReaderAttached)
                 if (visible) {
-                    fullscreenReaderLocation = _currentPage.value?.location
+                    fullscreenReaderLocation = readerPage.value?.location
                     cancelReaderPageTurn()
                 } else if (canTurnReaderPage) {
                     requestCurrentReaderPage(fullscreenReaderLocation)
@@ -740,13 +763,78 @@ class TtsController(
 
     private suspend fun requestCurrentReaderPage(sourceLocation: TtsPageLocation?) {
         val page = _currentPage.value ?: return
+        val frame = _listeningFrame.value.takeIf { it.page == page }
+        val target = frame?.spokenPage ?: page
+        val offset = frame?.spokenOffset
+        val location = offset?.let { pageSource?.cachedLocationAt(target.location.chapterIndex, it) }
+            ?: target.location
         val request = TtsPageTurnRequest(
             bookId = _activeBookId.value ?: return,
             sessionId = sessionGeneration, requestId = ++pageTurnSequence,
-            location = page.location
+            location = location, characterOffset = offset,
+            paginationRevision = pageSource?.paginationRevision ?: 0L
         )
-        pendingPageTurn = PendingPageTurn(request, sourceLocation, resumeWhenAcknowledged = false)
+        cancelPageTurnAckTimeout()
+        pendingPageTurn = PendingPageTurn(request, sourceLocation, resumeWhenAcknowledged = false,
+            followsActiveAudio = frame?.spokenOffset != null)
         _pageTurnRequests.emit(request)
+        if (frame?.spokenOffset != null) schedulePageTurnAckTimeout(request)
+    }
+
+    /** A visual turn must never change _currentPage, segments, queue or audio identity. */
+    private suspend fun followSpokenPage() {
+        if (!canTurnReaderPage || _playbackState.value != TtsPlaybackState.PLAYING) return
+        val frame = _listeningFrame.value
+        if (frame.utteranceId == null || frame.utteranceId != activeUtteranceId) return
+        val page = frame.spokenPage ?: return
+        val offset = frame.spokenOffset ?: return
+        val source = pageSource ?: return
+        val revision = source.paginationRevision
+        val location = source.cachedLocationAt(page.location.chapterIndex, offset)
+            ?: page.location.takeIf { page.isVisualPage && revision == playbackPaginationRevision }
+            ?: return
+        val previous = _pageTurnRequests.replayCache.lastOrNull()
+        if (location == frame.page?.location && revision == playbackPaginationRevision &&
+            (previous == null || previous.location == location)) return
+        requestVisualPage(location, offset, revision)
+    }
+
+    /** Renderer-only fallback: background chapter text or a changed WebView layout has no
+     * authoritative page hint until the visible renderer resolves the original character. */
+    fun needsRendererSpeechLocation(chapter: Int, offset: Int): Boolean {
+        val frame = _listeningFrame.value
+        val source = pageSource ?: return false
+        return canTurnReaderPage && pendingPageTurn == null &&
+            _playbackState.value == TtsPlaybackState.PLAYING &&
+            frame.utteranceId != null && frame.utteranceId == activeUtteranceId &&
+            frame.page?.location?.chapterIndex == chapter && frame.spokenOffset == offset &&
+            (source.paginationRevision != playbackPaginationRevision || frame.spokenPage?.isVisualPage == false) &&
+            source.cachedLocationAt(chapter, offset) == null
+    }
+
+    fun followRendererSpeechLocation(location: TtsPageLocation, start: Int, end: Int) {
+        scope.launch {
+            commandMutex.withLock {
+                val offset = _listeningFrame.value.spokenOffset ?: return@withLock
+                if (offset !in start until end || !needsRendererSpeechLocation(location.chapterIndex, offset)) return@withLock
+                requestVisualPage(location, offset, pageSource?.paginationRevision ?: 0L)
+            }
+        }
+    }
+
+    private suspend fun requestVisualPage(location: TtsPageLocation, offset: Int, revision: Long) {
+        if (pendingPageTurn != null) return // ACK will check the newest cursor, not queue old turns.
+        val previous = _pageTurnRequests.replayCache.lastOrNull()
+        if (previous?.location == location && previous.paginationRevision == revision) return
+        val request = TtsPageTurnRequest(
+            bookId = _activeBookId.value ?: return,
+            sessionId = sessionGeneration, requestId = ++pageTurnSequence,
+            location = location, characterOffset = offset, paginationRevision = revision
+        )
+        pendingPageTurn = PendingPageTurn(request, previous?.location ?: _listeningFrame.value.page?.location,
+            resumeWhenAcknowledged = false, followsActiveAudio = true)
+        _pageTurnRequests.emit(request)
+        schedulePageTurnAckTimeout(request)
     }
 
     suspend fun skipChapter(forward: Boolean): Boolean = withContext(Dispatchers.Main.immediate) {
@@ -883,7 +971,11 @@ class TtsController(
             // TTS_FOLLOW is visual feedback, not a seek command. Only the pending target above
             // may acknowledge it: a delayed animation callback can outlive its turn or session.
             if (origin == TtsPageChangeOrigin.TTS_FOLLOW) return@withLock
-            if (origin == TtsPageChangeOrigin.USER && location != _currentPage.value?.location) {
+            val frame = _listeningFrame.value
+            val expected = frame.spokenOffset?.let { offset ->
+                frame.page?.location?.chapterIndex?.let { chapter -> pageSource?.cachedLocationAt(chapter, offset) }
+            } ?: (frame.spokenPage ?: _currentPage.value)?.location
+            if (origin == TtsPageChangeOrigin.USER && location != expected) {
                 followReaderPageTurns = false
             }
             }
@@ -965,7 +1057,7 @@ class TtsController(
             request.sessionId == sessionGeneration &&
             request.requestId == pageTurnSequence &&
             canTurnReaderPage &&
-            request.location == _currentPage.value?.location &&
+            request == _pageTurnRequests.replayCache.lastOrNull() &&
             _playbackState.value != TtsPlaybackState.IDLE
 
     fun setAutoPageTurn(enabled: Boolean) {
@@ -1039,7 +1131,17 @@ class TtsController(
             _playbackState.value == TtsPlaybackState.PLAYING &&
             activeUtteranceId == null
         ) {
-            speakCurrentSegment()
+            // Completion may have arrived while the preceding visual turn was animating.
+            val page = _currentPage.value ?: return
+            if (page.location != pending.request.location && canTurnReaderPage) {
+                requestPlaybackPage(page, pending.request.location, waitForAcknowledgement = true)
+            } else speakCurrentSegment()
+        } else if (!pending.followsActiveAudio && pending.request.location != _currentPage.value?.location &&
+            canTurnReaderPage) {
+            // A queued engine is already playing the next page; catch up without pausing it.
+            _currentPage.value?.let { requestPlaybackPage(it, pending.request.location, false) }
+        } else {
+            followSpokenPage()
         }
     }
 
@@ -1054,8 +1156,16 @@ class TtsController(
             commandMutex.withLock {
                 val pending = pendingPageTurn ?: return@withLock
                 if (pending.request.requestId != request.requestId) return@withLock
-                val canRetry = pending.resumeWhenAcknowledged && canTurnReaderPage &&
-                    pending.retryCount < MAX_PAGE_TURN_RETRIES
+                val playbackPage = _currentPage.value
+                if (pending.request.characterOffset != null && !pending.followsActiveAudio &&
+                    playbackPage != null && playbackPage.location != pending.request.location &&
+                    canTurnReaderPage) {
+                    pendingPageTurn = null
+                    requestPlaybackPage(playbackPage, pending.request.location, pending.resumeWhenAcknowledged)
+                    return@withLock
+                }
+                val canRetry = (pending.resumeWhenAcknowledged || pending.followsActiveAudio) &&
+                    canTurnReaderPage && pending.retryCount < MAX_PAGE_TURN_RETRIES
                 if (canRetry) {
                     val retryRequest = pending.request.copy(requestId = ++pageTurnSequence)
                     val retry = pending.copy(request = retryRequest, retryCount = pending.retryCount + 1)
@@ -1077,7 +1187,11 @@ class TtsController(
                         location = pending.request.location,
                         requestId = request.requestId,
                         retryAttempt = pending.retryCount,
-                        result = if (mayContinueWithoutReader) "continue_without_reader" else "paused"
+                        result = when {
+                            mayContinueWithoutReader -> "continue_without_reader"
+                            pending.resumeWhenAcknowledged -> "paused"
+                            else -> "visual_follow_timeout"
+                        }
                     )
                     if (pending.resumeWhenAcknowledged &&
                         _playbackState.value == TtsPlaybackState.PLAYING &&
@@ -1090,6 +1204,8 @@ class TtsController(
                             _playbackState.value = TtsPlaybackState.PAUSED
                             logTtsEvent("state_changed", state = TtsPlaybackState.PAUSED)
                         }
+                    } else if (canTurnReaderPage) {
+                        followSpokenPage()
                     }
                 }
             }
@@ -1230,6 +1346,9 @@ class TtsController(
         if (utteranceId == null || utteranceId != activeUtteranceId) return
         if (engineRollback?.utterance == utteranceId) engineRollback = null
         if (_playbackState.value != TtsPlaybackState.PLAYING) return
+        val completedPage = _currentPage.value
+        val completedOffset = crossPageMerge?.landingStartCharacterOffset ?: activeSentenceSegment?.endCharacterOffset
+        val layoutChanged = pageSource?.paginationRevision != playbackPaginationRevision
         persistListeningPosition(force = true, completed = true)
         onListeningActivity(null)
         activeUtteranceId = null
@@ -1238,6 +1357,26 @@ class TtsController(
         activeSentenceSegment = null
         pendingResume = null
         resetClausePlayback()
+        if (layoutChanged && completedPage != null && completedOffset != null) {
+            // The audio consumed source characters, not old page numbers. Re-anchor only
+            // after it completes; never discard an audible buffer because of relayout.
+            crossPageMerge = null
+            prefetchedPage = null
+            val located = try {
+                pageSource?.locatePage(completedPage.location.chapterIndex, completedOffset)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                _errors.tryEmit(error)
+                null
+            }
+            if (located == null || !moveToPage(located.location, startAtEnd = false,
+                    publishLocation = true, startCharacterOffset = completedOffset, preservePreparedAudio = true)) {
+                pageContentError?.let(_errors::tryEmit)
+                stopInternal(clearExternalResume = true)
+            }
+            return
+        }
         if (sentenceIndex + 1 < segments.size) {
             sentenceIndex++
             speakCurrentSegment()
@@ -1247,13 +1386,16 @@ class TtsController(
         val merge = crossPageMerge
         if (merge != null) {
             crossPageMerge = null
-            moveToPage(
+            if (!moveToPage(
                 location = merge.landingLocation,
                 startAtEnd = false,
                 publishLocation = true,
                 startCharacterOffset = merge.landingStartCharacterOffset,
                 preservePreparedAudio = true
-            )
+            )) {
+                pageContentError?.let(_errors::tryEmit)
+                stopInternal(clearExternalResume = true)
+            }
             return
         }
 
@@ -1373,6 +1515,7 @@ class TtsController(
         speakWhenPlaying: Boolean = true
     ): Boolean {
         val source = pageSource ?: return false
+        val loadRevision = source.paginationRevision
         val token = ++pageLoadToken
         pageContentError = null
         onListeningActivity(null)
@@ -1384,9 +1527,20 @@ class TtsController(
             activeEngine.stop()
         }
         crossPageMerge = null
-        // Any new playback decision supersedes a turn we were still waiting for.
+        // Natural completion may hand off an already animating visual turn. Explicit seeks
+        // and other playback decisions invalidate its request immediately.
+        val ongoingFollow = pendingPageTurn?.takeIf { preservePreparedAudio && it.followsActiveAudio && it.request.paginationRevision == loadRevision }
+        val confirmedFollow = acknowledgedPageTurn?.targetLocation?.takeIf {
+            preservePreparedAudio && _pageTurnRequests.replayCache.lastOrNull()?.let { request ->
+                request.characterOffset != null && request.location == it && request.paginationRevision == loadRevision
+            } == true
+        }
         cancelPageTurnAckTimeout()
-        pendingPageTurn = null
+        pendingPageTurn = ongoingFollow
+        if (ongoingFollow == null) {
+            clearPageTurnReplay()
+            pageTurnSequence++
+        }
 
         var target = location
         var selectedPage: TtsPageContent? = null
@@ -1450,8 +1604,9 @@ class TtsController(
         val page = selectedPage ?: return false
         if (token != pageLoadToken) return true
         prefetchedPage = null
-        val sourceLocation = _currentPage.value?.location
+        val sourceLocation = confirmedFollow ?: _currentPage.value?.location
         _currentPage.value = page
+        playbackPaginationRevision = loadRevision
         segments = selectedSegments
         sentenceIndex = when {
             startAtEnd -> segments.lastIndex
@@ -1473,30 +1628,20 @@ class TtsController(
             _listeningFrame.value = TtsListeningFrame(_chapterSnapshot.value, page, _currentUtterance.value)
         }
         if (publishLocation && canTurnReaderPage) {
-            val request = TtsPageTurnRequest(
-                bookId = _activeBookId.value ?: return false,
-                sessionId = sessionGeneration,
-                requestId = ++pageTurnSequence,
-                location = page.location
-            )
-            logTtsEvent(
-                event = "page_turn_requested",
-                location = page.location,
-                requestId = request.requestId
-            )
             // Native successors have already been submitted to Android. A view animation must
             // not hold their adoption (and callbacks) behind a page-turn acknowledgement.
             val waitForAcknowledgement = sourceLocation != null && sourceLocation != page.location &&
                 !activeEngine.supportsQueuedPlayback
-            pendingPageTurn = if (sourceLocation != null && sourceLocation != page.location) {
-                PendingPageTurn(request, sourceLocation, resumeWhenAcknowledged = waitForAcknowledgement)
-            } else {
-                null
-            }
-            _pageTurnRequests.emit(request)
-            if (waitForAcknowledgement) {
-                schedulePageTurnAckTimeout(request)
-                return true
+            if (ongoingFollow != null) {
+                // Reuse the same request/ACK instead of aborting an in-flight page animation.
+                val wait = !activeEngine.supportsQueuedPlayback
+                pendingPageTurn = ongoingFollow.copy(resumeWhenAcknowledged = wait,
+                    followsActiveAudio = false)
+                schedulePageTurnAckTimeout(ongoingFollow.request)
+                if (wait) return true
+            } else if (confirmedFollow != page.location) {
+                requestPlaybackPage(page, sourceLocation, waitForAcknowledgement)
+                if (waitForAcknowledgement) return true
             }
         }
         if (speakWhenPlaying && _playbackState.value == TtsPlaybackState.PLAYING) speakCurrentSegment()
@@ -1504,28 +1649,48 @@ class TtsController(
     }
 
 
+    private suspend fun requestPlaybackPage(
+        page: TtsPageContent, sourceLocation: TtsPageLocation?, waitForAcknowledgement: Boolean
+    ) {
+        val request = TtsPageTurnRequest(
+            bookId = _activeBookId.value ?: return,
+            sessionId = sessionGeneration, requestId = ++pageTurnSequence, location = page.location,
+            paginationRevision = pageSource?.paginationRevision ?: 0L
+        )
+        logTtsEvent("page_turn_requested", location = page.location, requestId = request.requestId)
+        pendingPageTurn = if (sourceLocation != null && sourceLocation != page.location) {
+            PendingPageTurn(request, sourceLocation, resumeWhenAcknowledged = waitForAcknowledgement)
+        } else null
+        _pageTurnRequests.emit(request)
+        if (waitForAcknowledgement) schedulePageTurnAckTimeout(request)
+    }
+
     /**
      * Looks ahead across page boundaries to merge an incomplete trailing sentence
-     * with continuation text from subsequent pages. Returns a synthetic segment
-     * with merged text and first-page offsets, or null when no merge is possible.
+     * with continuation text from subsequent pages. The returned range covers all
+     * consumed source text, including text on continuation pages.
      * Sets [crossPageMerge] so utterance completion can advance to the correct
      * landing page while skipping already-consumed text.
      */
     private suspend fun mergeAcrossPages(
-        trailingText: String,
-        trailingStartOffset: Int,
-        trailingEndOffset: Int,
+        trailing: TtsTextSegment,
         generation: Long,
         initialPage: TtsPageContent? = _currentPage.value,
         recordLanding: Boolean = true
     ): TtsTextSegment? {
         val source = pageSource ?: return null
         val maxLength = TtsTextExtractor.MAX_SENTENCE_LENGTH
-        var mergedText = trailingText
+        var mergedText = trailing.text
+        val mergedRanges = trailing.text.indices.map(trailing::sourceRangeAt).toMutableList()
+        var lastPage = initialPage ?: return null
+        val mergedPages = mutableListOf(lastPage)
         // Segment normalization trims page-edge whitespace. Retain that boundary
         // when joining raw next-page text so English words do not run together.
-        initialPage?.text?.lastOrNull()?.takeIf { it.isWhitespace() }?.let { mergedText += it }
-        var lastPage = initialPage ?: return null
+        lastPage.text.lastOrNull()?.takeIf { it.isWhitespace() }?.let {
+            mergedText += it
+            val offset = lastPage.startCharacterOffset + lastPage.text.lastIndex
+            mergedRanges += offset..offset
+        }
         var landingLocation = lastPage.location
         var landingStartOffset = lastPage.startCharacterOffset
 
@@ -1550,6 +1715,11 @@ class TtsController(
             if (mergeResult.consumedSourceChars == 0 && mergeResult.mergedText == mergedText) break
 
             mergedText = mergeResult.mergedText
+            mergedRanges += mergeResult.continuationRanges.map {
+                (nextPage.startCharacterOffset + it.first)..(nextPage.startCharacterOffset + it.last)
+            }
+            while (mergedRanges.size > mergedText.length) mergedRanges.removeAt(mergedRanges.lastIndex)
+            mergedPages += nextPage
             landingLocation = nextPage.location
             landingStartOffset = nextPage.startCharacterOffset + mergeResult.consumedSourceChars
             lastPage = nextPage
@@ -1565,18 +1735,21 @@ class TtsController(
         val endedAtSentenceBoundary = mergedText.trimEnd().lastOrNull()?.let { last ->
             last in TtsTextExtractor.TERMINATORS || last in TtsTextExtractor.CLOSING_PUNCTUATION
         } == true
-        if (mergedText == trailingText || !endedAtSentenceBoundary) return null
+        if (mergedText == trailing.text || !endedAtSentenceBoundary ||
+            mergedRanges.size != mergedText.length) return null
         if (generation != sessionGeneration) return null
         if (recordLanding) {
             crossPageMerge = CrossPageMergeState(
                 landingLocation = landingLocation,
-                landingStartCharacterOffset = landingStartOffset
+                landingStartCharacterOffset = landingStartOffset,
+                pages = mergedPages.toList()
             )
         }
         return TtsTextSegment(
             text = mergedText,
-            startCharacterOffset = trailingStartOffset,
-            endCharacterOffset = trailingEndOffset
+            startCharacterOffset = trailing.startCharacterOffset,
+            endCharacterOffset = landingStartOffset.coerceAtLeast(trailing.endCharacterOffset),
+            sourceRanges = mergedRanges.nonIdentityRanges(trailing.startCharacterOffset)
         )
     }
     private suspend fun speakCurrentSegment(throwOnFailure: Boolean = false) {
@@ -1618,7 +1791,7 @@ class TtsController(
         if (!activeEngine.supportsQueuedPlayback) {
             _currentUtterance.value = segment
             publishUpcomingUtterance()
-            _listeningFrame.value = TtsListeningFrame(_chapterSnapshot.value, page, segment)
+            _listeningFrame.value = TtsListeningFrame(_chapterSnapshot.value, page, segment, utteranceId)
             _currentSentence.value = if (activeEngine.isExternal) clause else sentence
         }
         logTtsEvent(
@@ -1678,12 +1851,7 @@ class TtsController(
             sentence.canContinueAcrossPage &&
             textExtractor.isTrailing(sentence.text)
         ) {
-            val merged = mergeAcrossPages(
-                sentence.text,
-                sentence.startCharacterOffset,
-                sentence.endCharacterOffset,
-                generation
-            )
+            val merged = mergeAcrossPages(sentence, generation)
             if (merged != null) sentence = merged
         }
         if (generation != sessionGeneration || _currentPage.value?.location != page.location) return null
@@ -1723,8 +1891,7 @@ class TtsController(
                     val candidate = pageSegments[index]
                     val prepared = if (index == pageSegments.lastIndex && candidate.canContinueAcrossPage &&
                         textExtractor.isTrailing(candidate.text)) {
-                        mergeAcrossPages(candidate.text, candidate.startCharacterOffset,
-                            candidate.endCharacterOffset, generation, current, recordLanding = false) ?: candidate
+                        mergeAcrossPages(candidate, generation, current, recordLanding = false) ?: candidate
                     } else candidate
                     successors += current to prepared
                 }
@@ -1746,8 +1913,7 @@ class TtsController(
                     }
                     val candidate = segment ?: return@launch
                     val prepared = if (isLastSegment && candidate.canContinueAcrossPage && textExtractor.isTrailing(candidate.text)) {
-                        mergeAcrossPages(candidate.text, candidate.startCharacterOffset,
-                            candidate.endCharacterOffset, generation, page, recordLanding = false) ?: candidate
+                        mergeAcrossPages(candidate, generation, page, recordLanding = false) ?: candidate
                     } else candidate
                     successors += page to prepared
                 }
@@ -1826,12 +1992,8 @@ class TtsController(
         val safeStart = start.coerceIn(0, sentence.text.length)
         val safeEnd = end.coerceIn(safeStart, sentence.text.length)
         if (safeStart == safeEnd) return
-        _currentSentence.value = TtsTextSegment(
-            text = sentence.text.substring(safeStart, safeEnd),
-            startCharacterOffset = sentence.startCharacterOffset + safeStart,
-            endCharacterOffset = sentence.startCharacterOffset + safeEnd,
-            canContinueAcrossPage = false
-        )
+        val range = sentence.spokenSlice(safeStart, safeEnd)
+        if (publishSpokenOffset(utteranceId, range.startCharacterOffset)) _currentSentence.value = range
     }
     private suspend fun persistExternalProgress(
         utteranceId: String,
@@ -1990,6 +2152,7 @@ class TtsController(
         externalTtsEngine.stop()
         runCatching { pageSource?.close() }
         pageSource = null
+        playbackPaginationRevision = 0L
         crossPageMerge = null
         cancelPageTurnAckTimeout()
         pendingPageTurn = null
@@ -2030,18 +2193,34 @@ class TtsController(
         externalTtsEngine.shutdown()
     }
 
-    private fun updateExternalClauseProgress(utteranceId: String, pcmFrameOffset: Long) {
-        if (!activeEngine.isExternal || utteranceId != activeUtteranceId) return
+    private fun updateExternalSpeechProgress(utteranceId: String, pcmFrameOffset: Long) {
+        if (!activeEngine.isExternal || utteranceId != activeUtteranceId ||
+            _playbackState.value != TtsPlaybackState.PLAYING) return
         val sentence = activeSentenceSegment ?: return
         val totalFrames = activeEngine.currentPcmFrameCount()
-        if (totalFrames <= 0L || clauses.size <= 1) return
+        if (totalFrames <= 0L || sentence.text.isEmpty() || clauses.isEmpty()) return
         val ratio = (pcmFrameOffset.toDouble() / totalFrames.toDouble()).coerceIn(0.0, 0.999999)
-        val targetOffset = (ratio * sentence.text.length).toInt()
-        val targetClause = clauses.indexOfLast { it.startCharacterOffset - sentence.startCharacterOffset <= targetOffset }
-            .coerceIn(0, clauses.lastIndex)
-        if (targetClause == clauseIndex) return
-        clauseIndex = targetClause
-        _currentSentence.value = clauses[targetClause]
+        var speechIndex = (ratio * sentence.text.length).toInt().coerceIn(sentence.text.indices)
+        if (speechIndex > 0 && Character.isLowSurrogate(sentence.text[speechIndex]) &&
+            Character.isHighSurrogate(sentence.text[speechIndex - 1])) speechIndex--
+        val offset = sentence.sourceOffsetAt(speechIndex)
+        if (!publishSpokenOffset(utteranceId, offset)) return
+        val targetClause = clauses.indexOfLast { it.startCharacterOffset <= offset }.coerceIn(0, clauses.lastIndex)
+        if (targetClause != clauseIndex) {
+            clauseIndex = targetClause
+            _currentSentence.value = clauses[targetClause]
+        }
+    }
+
+    private fun publishSpokenOffset(utteranceId: String, offset: Int): Boolean {
+        val frame = _listeningFrame.value
+        if (frame.utteranceId != utteranceId ||
+            frame.spokenOffset?.let { offset < it } == true) return false
+        val page = crossPageMerge?.pages?.lastOrNull {
+            offset in it.startCharacterOffset until it.endCharacterOffset
+        } ?: frame.page
+        _listeningFrame.value = frame.copy(spokenOffset = offset, spokenPage = page)
+        return true
     }
 
     private companion object {

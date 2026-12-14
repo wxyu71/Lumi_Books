@@ -722,7 +722,7 @@ class PageSlotManager(
         return true
     }
 
-    private fun slotLocations(slot: SlotState): List<PageLocation> = buildList {
+    internal fun slotLocations(slot: SlotState): List<PageLocation> = buildList {
         if (!slot.primaryIsRight && slot.chapterIndex >= 0 && slot.pageIndex >= 0) {
             add(PageLocation(slot.chapterIndex, slot.pageIndex))
         }

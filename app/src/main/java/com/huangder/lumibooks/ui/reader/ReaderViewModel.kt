@@ -956,12 +956,25 @@ class ReaderViewModel @Inject constructor(
 
     val ttsPageTurnRequests = ttsController.pageTurnRequests
     /** Current page spoken by TTS; the reader UI uses this to offer a one-tap return. */
-    val ttsCurrentPage: StateFlow<TtsPageContent?> = ttsController.currentPage
+    val ttsCurrentPage: StateFlow<TtsPageContent?> = ttsController.readerPage
+    internal val ttsFollowPosition: StateFlow<TtsSentencePosition?> =
+        combine(ttsController.listeningFrame, ttsController.fullscreenVisible) { frame, fullscreen ->
+            frame.readerFollowPosition(fullscreen)
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val readerTtsPosition = dataStoreManager.readerTtsPosition
     val floatingSubtitlesEnabled = dataStoreManager.ttsFloatingWindow
     fun saveReaderTtsPosition(position: com.huangder.lumibooks.tts.ReaderTtsPosition) {
         viewModelScope.launch { dataStoreManager.saveReaderTtsPosition(position) }
+    }
+
+    internal fun needsRendererSpeechLocation(chapter: Int, offset: Int): Boolean =
+        ttsController.activeBookId.value == bookId && ttsController.needsRendererSpeechLocation(chapter, offset)
+
+    internal fun followRendererSpeechLocation(page: EpubPageText) {
+        if (ttsController.activeBookId.value != bookId) return
+        ttsController.followRendererSpeechLocation(TtsPageLocation(page.chapterIndex, page.pageIndex),
+            page.startCharacterOffset, page.endCharacterOffset)
     }
 
     fun isTtsPageTurnRequestActive(request: TtsPageTurnRequest): Boolean =
@@ -5326,12 +5339,14 @@ class ReaderViewModel @Inject constructor(
     internal fun startBookLayoutTts(
         webPageProvider: suspend (chapterIndex: Int, pageIndex: Int) -> EpubPageText?,
         restoreSavedPosition: Boolean = true,
-        startCharacterOffset: Int? = null
+        startCharacterOffset: Int? = null,
+        paginationSignatureProvider: (() -> String?)? = null
     ) {
         val state = _uiState.value
         val book = state.book ?: return
         if (!state.useNewEngine || state.isLoading) return
         val source = OriginalLayoutEpubTtsPageSource(
+            paginationSignatureProvider = paginationSignatureProvider,
             chapterCount = state.chapterCount,
             webPageProvider = webPageProvider,
             chapterTextProvider = { chapterIndex ->
