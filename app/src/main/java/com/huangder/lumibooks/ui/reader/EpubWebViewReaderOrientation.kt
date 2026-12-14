@@ -189,7 +189,8 @@ internal fun EpubWebViewReader(
     onAutoScrollEnd: () -> Unit = {},
     modifier: Modifier = Modifier
 ,
-    orientationSpreadEnabled: Boolean = twoPageSpread
+    orientationSpreadEnabled: Boolean = twoPageSpread,
+    ttsFollowPosition: TtsSentencePosition? = ttsCurrentSentence
 ) {
     val args = EpubWebViewReaderOrientationArguments(
         session = session,
@@ -241,6 +242,7 @@ internal fun EpubWebViewReader(
         ruleHighlightsRevision = ruleHighlightsRevision,
         loadRuleHighlights = loadRuleHighlights,
         ttsCurrentSentence = ttsCurrentSentence,
+        ttsFollowPosition = ttsFollowPosition,
         ttsFollowEnabled = ttsFollowEnabled,
         ttsManualResumeSentence = ttsManualResumeSentence,
         ttsViewportGeneration = ttsViewportGeneration,
@@ -345,6 +347,7 @@ private class EpubWebViewReaderOrientationArguments(
     val ruleHighlightsRevision: Long,
     val loadRuleHighlights: suspend (Int, List<HighlightRule>) -> List<Note>,
     val ttsCurrentSentence: TtsSentencePosition?,
+    val ttsFollowPosition: TtsSentencePosition?,
     val ttsFollowEnabled: Boolean,
     val ttsManualResumeSentence: TtsSentencePosition?,
     val ttsViewportGeneration: Long?,
@@ -456,6 +459,7 @@ private class EpubWebViewReaderOrientationArguments(
             ruleHighlightsRevision = ruleHighlightsRevision,
             loadRuleHighlights = loadRuleHighlights,
             ttsCurrentSentence = ttsCurrentSentence,
+            ttsFollowPosition = ttsFollowPosition,
             ttsFollowEnabled = active && ttsFollowEnabled,
             ttsManualResumeSentence = ttsManualResumeSentence,
             ttsViewportGeneration = ttsViewportGeneration,
