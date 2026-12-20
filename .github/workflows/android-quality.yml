@@ -1,8 +1,8 @@
-name: Weekly release/diagnostic Lint sweep (non-blocking)
+name: Monthly release/diagnostic Lint sweep (non-blocking)
 
 on:
   schedule:
-    - cron: '13 6 * * 6'
+    - cron: '13 6 1 * *'
   workflow_dispatch:
 
 permissions:
