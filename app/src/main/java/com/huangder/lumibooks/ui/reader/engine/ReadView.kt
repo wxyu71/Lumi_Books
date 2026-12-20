@@ -1451,6 +1451,23 @@ class ReadView(context: Context, externalLayoutEngine: PageLayoutEngine? = null)
         return current.chapterIndex to current.pageIndex
     }
 
+    /** Both leaves of a committed/prepared spread participate in TTS following. */
+    internal fun isTtsPageVisible(chapter: Int, page: Int): Boolean =
+        slotManager.getCurSlot().let { slot ->
+            slot.isLoaded && slotManager.slotLocations(slot).any { it.chapterIndex == chapter && it.pageIndex == page }
+        }
+
+    internal fun isTtsNextPage(chapter: Int, page: Int): Boolean =
+        getNextPageLocation() == (chapter to page) ||
+            slotManager.slotLocations(slotManager.getNextSlot()).any { it.chapterIndex == chapter && it.pageIndex == page }
+
+    internal fun isTtsPreviousPage(chapter: Int, page: Int): Boolean =
+        getPrevPageLocation() == (chapter to page) ||
+            slotManager.slotLocations(slotManager.getPrevSlot()).any { it.chapterIndex == chapter && it.pageIndex == page }
+
+    internal fun isTtsNavigationBusy(): Boolean = isJumpSettling || animationController.isRunning ||
+        animationController.isDragging || animationController.isCompletingTurn
+
     /** 查询下一页位置，不执行翻页。 */
     fun getNextPageLocation(): Pair<Int, Int> {
         return slotManager.getNextPageLocation()

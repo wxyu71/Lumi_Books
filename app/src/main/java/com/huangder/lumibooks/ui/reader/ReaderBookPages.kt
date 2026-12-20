@@ -103,3 +103,26 @@ internal fun readerReturnSide(
     return if (targetChapter < chapter || targetChapter == chapter && targetPosition < position)
         ReaderReturnSide.LEFT else ReaderReturnSide.RIGHT
 }
+
+/** Resolve a character against renderer-owned page boundaries, never by chapter percentage. */
+internal suspend fun resolveTtsRendererPage(
+    chapter: Int, hint: Int, offset: Int,
+    provider: suspend (Int, Int) -> EpubPageText?
+): EpubPageText? {
+    var page = provider(chapter, hint) ?: return null
+    var low = 0
+    var high = page.pageCount - 1
+    if (page.pageIndex !in low..high) return null
+    while (low <= high) {
+        if (page.chapterIndex != chapter) return null
+        when {
+            offset < page.startCharacterOffset -> high = page.pageIndex - 1
+            offset >= page.endCharacterOffset -> low = page.pageIndex + 1
+            else -> return page
+        }
+        if (low > high) return null
+        val mid = (low + high) / 2
+        page = provider(chapter, mid)?.takeIf { it.pageIndex == mid } ?: return null
+    }
+    return null
+}

@@ -1310,6 +1310,7 @@ private fun ReaderScreenContent(
     var ttsRevealKey by remember(bookId) { mutableIntStateOf(0) }
     val ttsCurrentPage by viewModel.ttsCurrentPage.collectAsState()
     val ttsCurrentSentence by viewModel.ttsSentencePosition.collectAsState()
+    val ttsFollowPosition by viewModel.ttsFollowPosition.collectAsState()
     val listeningResumePrompt by viewModel.listeningResumePrompt.collectAsState()
     val listeningResumeJumpRequest by viewModel.listeningResumeJumpRequest.collectAsState()
     val ttsStartPrompt by viewModel.ttsStartPrompt.collectAsState()
@@ -1996,7 +1997,7 @@ private fun ReaderScreenContent(
                     epubScrollBrowseAnchor?.takeIf { it.first == uiState.currentChapterIndex }?.second
                         ?: readerLocatorCharacter(uiState.epubLocatorJson)
                 } else null
-                viewModel.startBookLayoutTts(webProvider, restoreSavedPosition, characterOffset)
+                viewModel.startBookLayoutTts(webProvider, restoreSavedPosition, characterOffset) { originalPaginationSignature }
             }
         } else {
             viewModel.startTts(restoreSavedPosition)
@@ -2009,6 +2010,33 @@ private fun ReaderScreenContent(
         viewModel.requestTtsStart(startTtsWithPermission)
     }
 
+    var rendererVisibleCharacters by remember(rendererPageKey, uiState.currentChapterIndex,
+        uiState.currentPageIndex, originalSpreadState?.target) { mutableStateOf<List<ReaderVisibleCharacters>>(emptyList()) }
+    LaunchedEffect(rendererPageKey, epubPageTextProvider, uiState.currentChapterIndex,
+        uiState.currentPageIndex, uiState.rightChapterIndex, uiState.rightPageIndex, uiState.pageReady,
+        originalSpreadState) {
+        if ((!isBookLayout && !isMarkdownNative) || !uiState.pageReady) return@LaunchedEffect
+        val provider = epubPageTextProvider ?: return@LaunchedEffect
+        val visible = mutableListOf<ReaderVisibleCharacters>()
+        suspend fun add(chapter: Int, page: Int) {
+            provider(chapter, page)?.let {
+                visible += ReaderVisibleCharacters(chapter, it.startCharacterOffset, it.endCharacterOffset)
+            }
+        }
+        val spread = originalSpreadState.takeIf { bookLayoutSpreadEligible }
+        if (spread != null) {
+            add(spread.first.target.chapterIndex, spread.first.target.pageIndex)
+            spread.second?.let { add(it.target.chapterIndex, it.target.pageIndex) }
+        } else {
+            add(uiState.currentChapterIndex, uiState.currentPageIndex)
+            uiState.rightPageIndex?.let { add(uiState.rightChapterIndex ?: uiState.currentChapterIndex, it) }
+        }
+        rendererVisibleCharacters = visible
+    }
+
+    val latestTtsRendererVisible = rememberUpdatedState(rendererVisibleCharacters)
+    val latestTtsSpread = rememberUpdatedState(originalSpreadState.takeIf { bookLayoutSpreadEligible })
+    val latestTtsPageProvider = rememberUpdatedState(epubPageTextProvider)
     val latestTtsUiState = rememberUpdatedState(uiState)
     val latestTtsBookLayout = rememberUpdatedState(isBookLayout)
     val latestTtsBookLayoutScroll = rememberUpdatedState(isBookLayoutContinuousScroll)
@@ -2030,10 +2058,36 @@ private fun ReaderScreenContent(
             lastHandledTtsSessionId = request.sessionId
             lastHandledTtsPageRequestId = request.requestId
             if (latestTtsBookLayout.value) {
-                if (request.location.chapterIndex == currentUiState.currentChapterIndex &&
-                    (latestTtsBookLayoutScroll.value ||
-                        request.location.pageIndex == currentUiState.currentPageIndex)
-                ) {
+                val chapter = request.location.chapterIndex
+                val offset = request.characterOffset
+                val visible = latestTtsRendererVisible.value
+                val spread = latestTtsSpread.value
+                fun visiblePage(page: Int): Boolean =
+                    (chapter == currentUiState.currentChapterIndex && page == currentUiState.currentPageIndex) ||
+                        (chapter == (currentUiState.rightChapterIndex ?: currentUiState.currentChapterIndex) &&
+                            page == currentUiState.rightPageIndex) ||
+                        listOfNotNull(spread?.first, spread?.second).any {
+                            it.target.chapterIndex == chapter && it.target.pageIndex == page
+                        }
+                if ((latestTtsBookLayoutScroll.value && chapter == currentUiState.currentChapterIndex) ||
+                    (offset != null && visible.any { it.chapter == chapter && offset in it.start until it.end }) ||
+                    (offset == null && visiblePage(request.location.pageIndex))) {
+                    viewModel.acknowledgeTtsPageTurnRequest(request)
+                    return@collect
+                }
+                val resolved = if (offset != null) latestTtsPageProvider.value?.let { provider ->
+                    kotlinx.coroutines.withTimeoutOrNull(900L) {
+                        resolveTtsRendererPage(chapter, request.location.pageIndex, offset, provider)
+                    }
+                } else null
+                if (!viewModel.isTtsPageTurnRequestActive(request)) return@collect
+                val target = resolved?.pageIndex ?: request.location.pageIndex
+                if (epubNavigationRequest?.let { navigation ->
+                        navigation.origin == EpubNavigationOrigin.TTS &&
+                            navigation.targetChapterIndex == chapter &&
+                            navigation.destination == EpubNavigationDestination.Page(target)
+                    } == true) return@collect
+                if (visiblePage(target)) {
                     viewModel.acknowledgeTtsPageTurnRequest(request)
                     return@collect
                 }
@@ -2042,8 +2096,8 @@ private fun ReaderScreenContent(
                 epubPageRequest = null
                 latestNavigateEpub.value(
                     EpubNavigationOrigin.TTS,
-                    request.location.chapterIndex,
-                    EpubNavigationDestination.Page(request.location.pageIndex),
+                    chapter,
+                    EpubNavigationDestination.Page(target),
                     false
                 )
                 return@collect
@@ -2062,13 +2116,28 @@ private fun ReaderScreenContent(
             val activeReadView = readView ?: return@collect
             if (!viewModel.ttsReaderFollowEnabled.value ||
                 !viewModel.isTtsPageTurnRequestActive(request)) return@collect
-            val current = activeReadView.getCurrentLocation()
-            val target = request.location.chapterIndex to request.location.pageIndex
-            if (current == target) {
+            // Do not abort an in-flight turn merely because the spoken cursor moved again.
+            while (activeReadView.isTtsNavigationBusy() &&
+                viewModel.isTtsPageTurnRequestActive(request)) {
+                kotlinx.coroutines.delay(16L)
+            }
+            if (!viewModel.isTtsPageTurnRequestActive(request)) return@collect
+            val chapter = request.location.chapterIndex
+            val offset = request.characterOffset
+            val resolvedPage = offset?.let { character ->
+                viewModel.pageLayoutEngine.getChapterLayout(chapter)?.pages?.indexOfFirst {
+                    character in it.startCharOffset until it.endCharOffset
+                }?.takeIf { it >= 0 }
+            }
+            val target = chapter to (resolvedPage ?: request.location.pageIndex)
+            if (activeReadView.isTtsPageVisible(target.first, target.second)) {
                 viewModel.acknowledgeTtsPageTurnRequest(request)
                 return@collect
             }
-
+            if (offset != null && resolvedPage == null) {
+                activeReadView.jumpToCharacter(chapter, offset, TtsPageChangeOrigin.TTS_FOLLOW)
+                return@collect
+            }
             if (latestTtsEInkMode.value) {
                 activeReadView.jumpToChapter(
                     target.first,
@@ -2076,10 +2145,10 @@ private fun ReaderScreenContent(
                     TtsPageChangeOrigin.TTS_FOLLOW
                 )
             } else {
-                val movedWithAnimation = when (target) {
-                    activeReadView.getNextPageLocation() ->
+                val movedWithAnimation = when {
+                    activeReadView.isTtsNextPage(target.first, target.second) ->
                         activeReadView.turnToNextPage(TtsPageChangeOrigin.TTS_FOLLOW)
-                    activeReadView.getPrevPageLocation() ->
+                    activeReadView.isTtsPreviousPage(target.first, target.second) ->
                         activeReadView.turnToPreviousPage(TtsPageChangeOrigin.TTS_FOLLOW)
                     else -> false
                 }
@@ -2094,7 +2163,52 @@ private fun ReaderScreenContent(
         }
     }
 
-    // MainActivity 引用（用于注册 ActionMode 拦截回调）
+    // A background EPUB can expose a chapter-sized audio page. After relayout, or when
+    // reattaching that audio, let the current renderer resolve only an out-of-view cursor.
+    LaunchedEffect(ttsFollowPosition, rendererPageKey, rendererVisibleCharacters, uiState.pageReady,
+        ttsAutoFollowEnabled, isBookLayout, isBookLayoutContinuousScroll) {
+        if (!isBookLayout || isBookLayoutContinuousScroll || !ttsAutoFollowEnabled || !uiState.pageReady) return@LaunchedEffect
+        val anchor = ttsFollowPosition ?: return@LaunchedEffect
+        if (rendererVisibleCharacters.isEmpty() || rendererVisibleCharacters.any {
+            it.chapter == anchor.chapterIndex && anchor.startOffset in it.start until it.end
+        }) return@LaunchedEffect
+        if (!viewModel.needsRendererSpeechLocation(anchor.chapterIndex, anchor.startOffset)) return@LaunchedEffect
+        val provider = epubPageTextProvider ?: return@LaunchedEffect
+        val hint = ttsCurrentPage?.location?.takeIf { it.chapterIndex == anchor.chapterIndex }?.pageIndex ?: 0
+        val page = kotlinx.coroutines.withTimeoutOrNull(900L) {
+            resolveTtsRendererPage(anchor.chapterIndex, hint, anchor.startOffset, provider)
+        } ?: return@LaunchedEffect
+        viewModel.followRendererSpeechLocation(page)
+    }
+
+    // A spread commits its primary and secondary leaves separately; a remapped character
+    // can also land on a different page index. Acknowledge the actual visible destination.
+    LaunchedEffect(uiState.currentChapterIndex, uiState.currentPageIndex, uiState.rightChapterIndex,
+        uiState.rightPageIndex, uiState.pageReady, originalSpreadState, rendererVisibleCharacters) {
+        if (!uiState.pageReady || isContinuousScrollMode || isBookLayoutContinuousScroll) return@LaunchedEffect
+        val request = viewModel.ttsPageTurnRequests.replayCache.lastOrNull() ?: return@LaunchedEffect
+        if (!viewModel.isTtsPageTurnRequestActive(request)) return@LaunchedEffect
+        val chapter = request.location.chapterIndex
+        val page = request.location.pageIndex
+        val offset = request.characterOffset
+        val visible = if (isBookLayout) {
+            val spread = originalSpreadState.takeIf { bookLayoutSpreadEligible }
+            (offset != null && rendererVisibleCharacters.any {
+                it.chapter == chapter && offset in it.start until it.end
+            }) || (offset == null && (listOfNotNull(spread?.first, spread?.second).any {
+                it.target.chapterIndex == chapter && it.target.pageIndex == page
+            } || (uiState.currentChapterIndex == chapter && uiState.currentPageIndex == page)))
+        } else {
+            val readView = readViewRef.value ?: return@LaunchedEffect
+            if (offset == null) readView.isTtsPageVisible(chapter, page) else
+                viewModel.pageLayoutEngine.getChapterLayout(chapter)?.pages?.indexOfFirst {
+                    offset in it.startCharOffset until it.endCharOffset
+                }?.takeIf { it >= 0 }?.let { readView.isTtsPageVisible(chapter, it) } == true
+        }
+        if (visible) viewModel.acknowledgeTtsPageTurnRequest(request)
+    }
+
+    // MainActivity 引用（用于注册 ActionMode 回调）
     val activity = context as? MainActivity
 
     // TOC 跳转标记（区分用户点击 TOC 和正常翻页带来的章节变化）
@@ -2150,29 +2264,6 @@ private fun ReaderScreenContent(
         viewModel.clearTtsError()
     }
 
-    var rendererVisibleCharacters by remember(rendererPageKey, uiState.currentChapterIndex,
-        uiState.currentPageIndex, originalSpreadState?.target) { mutableStateOf<List<ReaderVisibleCharacters>>(emptyList()) }
-    LaunchedEffect(rendererPageKey, epubPageTextProvider, uiState.currentChapterIndex,
-        uiState.currentPageIndex, uiState.rightChapterIndex, uiState.rightPageIndex, uiState.pageReady,
-        originalSpreadState) {
-        if ((!isBookLayout && !isMarkdownNative) || !uiState.pageReady) return@LaunchedEffect
-        val provider = epubPageTextProvider ?: return@LaunchedEffect
-        val visible = mutableListOf<ReaderVisibleCharacters>()
-        suspend fun add(chapter: Int, page: Int) {
-            provider(chapter, page)?.let {
-                visible += ReaderVisibleCharacters(chapter, it.startCharacterOffset, it.endCharacterOffset)
-            }
-        }
-        val spread = originalSpreadState.takeIf { bookLayoutSpreadEligible }
-        if (spread != null) {
-            add(spread.first.target.chapterIndex, spread.first.target.pageIndex)
-            spread.second?.let { add(it.target.chapterIndex, it.target.pageIndex) }
-        } else {
-            add(uiState.currentChapterIndex, uiState.currentPageIndex)
-            uiState.rightPageIndex?.let { add(uiState.rightChapterIndex ?: uiState.currentChapterIndex, it) }
-        }
-        rendererVisibleCharacters = visible
-    }
     val nativeContinuousViewport = isContinuousScrollMode && !isBookLayout && !isMarkdownNative
     val listeningVisibleCharacters = if (nativeContinuousViewport) emptyList() else rendererVisibleCharacters
     val listeningViewportReady = when {
@@ -2384,7 +2475,7 @@ private fun ReaderScreenContent(
     val isAnySheetOpen = excerptRequest != null || localDictionaryQuery != null || annotationTagState.editingTarget != null || showNotesList || showNoteInput || pendingBookmarkRemarkId != null || showToc || showThemeSheet || showHighlightRules || showReplacementRules ||
         showAdvancedSheet || showSearch || showWebSearch || showTxtEncodingDialog || showTxtTocDialog || showReplaceInput
     val canShowListeningBrowsePrompt = readerActive && !isAnySheetOpen && !uiState.isMenuVisible
-    val spokenTextVisible = if (manualListeningBrowse != null) ttsCurrentSentence?.let { sentence ->
+    val spokenTextVisible = if (manualListeningBrowse != null) ttsFollowPosition?.let { sentence ->
         when {
             isBookLayoutContinuousScroll -> epubTtsVisibility?.takeIf { it.first == sentence }?.second
             isContinuousScrollMode -> continuousVisibleCharacters.value.containsSpeech(sentence)
@@ -2405,9 +2496,9 @@ private fun ReaderScreenContent(
         }
     } else null
     LaunchedEffect(manualListeningBrowse?.generation, manualListeningBrowse?.settled, spokenTextVisible,
-        canShowListeningBrowsePrompt, readerActive, ttsCurrentSentence, ttsState.activeBookId, ttsState.playbackState) {
+        canShowListeningBrowsePrompt, readerActive, ttsFollowPosition, ttsState.activeBookId, ttsState.playbackState) {
         val browse = manualListeningBrowse ?: return@LaunchedEffect
-        if (viewModel.ttsSentencePosition.value != ttsCurrentSentence) return@LaunchedEffect
+        if (viewModel.ttsFollowPosition.value != ttsFollowPosition) return@LaunchedEffect
         viewModel.updateManualListeningBrowse(browse.generation, spokenTextVisible.takeIf { readerActive },
             canShowListeningBrowsePrompt, promptWhileBrowsing = isContinuousScrollMode || isBookLayoutContinuousScroll)
     }
@@ -2701,7 +2792,7 @@ private fun ReaderScreenContent(
         }
         Unit
     }
-    val returnToTtsProgress = {
+    val returnToTtsProgress: () -> Unit = {
         val target = ttsCurrentPage?.location
         val source = target?.let { captureReaderLocation() }
         viewModel.enableListeningReaderFollow()
@@ -2714,13 +2805,24 @@ private fun ReaderScreenContent(
                         target.chapterIndex,
                         viewModel.ttsPageFractionForContinuousScroll(target.chapterIndex, target.pageIndex) ?: 0f,
                         origin = TtsPageChangeOrigin.LAYOUT,
-                        characterOffset = ttsCurrentSentence?.takeIf {
+                        characterOffset = ttsFollowPosition?.takeIf {
                             it.chapterIndex == target.chapterIndex
                         }?.startOffset
                     )
                 }
                 isBookLayout -> {
-                    navigateEpub(
+                    val anchor = ttsFollowPosition?.takeIf { it.chapterIndex == target.chapterIndex }
+                    val provider = epubPageTextProvider
+                    if (anchor != null && provider != null && !isBookLayoutContinuousScroll) {
+                        scope.launch {
+                            val resolved = kotlinx.coroutines.withTimeoutOrNull(900L) {
+                                resolveTtsRendererPage(target.chapterIndex, target.pageIndex, anchor.startOffset, provider)
+                            }
+                            if (viewModel.ttsReaderFollowEnabled.value) latestNavigateEpub.value(
+                                EpubNavigationOrigin.RETURN_TO_SOURCE, target.chapterIndex,
+                                EpubNavigationDestination.Page(resolved?.pageIndex ?: target.pageIndex), true)
+                        }
+                    } else navigateEpub(
                         EpubNavigationOrigin.RETURN_TO_SOURCE,
                         target.chapterIndex,
                         EpubNavigationDestination.Page(target.pageIndex),
@@ -2728,8 +2830,13 @@ private fun ReaderScreenContent(
                     )
                 }
                 else -> {
-                    readViewRef.value?.jumpToChapter(target.chapterIndex, target.pageIndex, TtsPageChangeOrigin.LAYOUT)
-                        ?: viewModel.setChapter(target.chapterIndex)
+                    val anchor = ttsFollowPosition?.takeIf { it.chapterIndex == target.chapterIndex }
+                    val readView = readViewRef.value
+                    if (readView != null && anchor != null) {
+                        readView.jumpToCharacter(target.chapterIndex, anchor.startOffset, TtsPageChangeOrigin.LAYOUT)
+                    } else if (readView != null) {
+                        readView.jumpToChapter(target.chapterIndex, target.pageIndex, TtsPageChangeOrigin.LAYOUT)
+                    } else viewModel.setChapter(target.chapterIndex)
                 }
             }
         }
@@ -3265,6 +3372,7 @@ private fun ReaderScreenContent(
                     onManualScrollSettled = { viewModel.onListeningReaderBrowseSettled() },
                     onVisibleCharacters = { continuousVisibleCharacters.value = it },
                     ttsFollowEnabled = ttsAutoFollowEnabled && ttsCurrentSentence != ttsManualResumeSentence,
+                    ttsFollowPosition = ttsFollowPosition,
                     onSelection = { selection ->
                         val overlapping = findOverlappingNotes(readerNotes, 0, selection.startPosition, selection.endPosition, "highlight")
                         selectionState = SelectionState(
@@ -3392,6 +3500,7 @@ private fun ReaderScreenContent(
                     ruleHighlightsRevision = uiState.contentRevision,
                     loadRuleHighlights = viewModel::highlightRulePreviewNotes,
                     ttsCurrentSentence = ttsCurrentSentence,
+                    ttsFollowPosition = if (isBookLayoutContinuousScroll) ttsFollowPosition else ttsCurrentSentence,
                     ttsHighlightColor = TtsSentenceHighlightSpan.computeHighlightColor(
                         readerBackgroundColorInt
                     ),
@@ -3870,6 +3979,7 @@ private fun ReaderScreenContent(
                         ttsState.playbackState != TtsPlaybackState.IDLE,
                     chineseMode = uiState.chineseMode,
                     ttsCurrentSentence = ttsCurrentSentence,
+                    ttsFollowPosition = ttsFollowPosition,
                     longPressSelectionRange = uiState.longPressSelectionRange,
                     annotationStyle = uiState.annotationStyle,
                     comicModeEnabled = uiState.comicModeEnabled,
@@ -8269,6 +8379,7 @@ internal fun ContinuousScrollReaderContent(
         com.huangder.lumibooks.ui.reader.engine.ReaderAnnotationStyle.DEFAULT,
     chineseMode: String = "original",
     ttsCurrentSentence: TtsSentencePosition? = null,
+    ttsFollowPosition: TtsSentencePosition? = ttsCurrentSentence,
     comicModeEnabled: Boolean = false,
     imageAdjustments: ReaderImageAdjustments = ReaderImageAdjustments(),
     onSelectionCleared: () -> Unit = {},
@@ -8934,15 +9045,15 @@ internal fun ContinuousScrollReaderContent(
         }
     }
 
-    val ttsChapterTextComplete = ttsCurrentSentence?.let { chapterTextComplete[it.chapterIndex] }
-    LaunchedEffect(ttsCurrentSentence, ttsFollowEnabled, manualScrollBlocksTts, chapterLayoutKey, viewportHeightPx,
+    val ttsChapterTextComplete = ttsFollowPosition?.let { chapterTextComplete[it.chapterIndex] }
+    LaunchedEffect(ttsCurrentSentence, ttsFollowPosition, ttsFollowEnabled, manualScrollBlocksTts, chapterLayoutKey, viewportHeightPx,
         initialRestoreCompleted, ttsChapterTextComplete, requestedPosition, isRestoringPosition, ttsManualResumeSentence) {
         val scrollGeneration = userScrollGeneration
         fun canFollow() = latestTtsFollowEnabled && !manualScrollBlocksTts &&
             !userDragging && userScrollGeneration == scrollGeneration
         if (!canFollow() || requestedPosition != null || isRestoringPosition) return@LaunchedEffect
-        val sentence = ttsCurrentSentence ?: return@LaunchedEffect
-        if (sentence == ttsManualResumeSentence) return@LaunchedEffect
+        val sentence = ttsFollowPosition ?: return@LaunchedEffect
+        if (ttsCurrentSentence == ttsManualResumeSentence) return@LaunchedEffect
         if (!initialRestoreCompleted || viewportHeightPx <= 0 ||
             sentence.chapterIndex !in 0 until chapterCount
         ) return@LaunchedEffect

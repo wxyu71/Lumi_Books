@@ -5,6 +5,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ListeningTextTest {
+    @Test fun borrowedPageLyricsAdvanceWithoutAChapterSnapshot() {
+        val page = TtsPageContent(TtsPageLocation(0, 0), "第一小句，", null, TtsPageLocation(0, 1))
+        val merged = TtsTextSegment("第一小句，第二小句。", 0, 10)
+        val frame = TtsListeningFrame(page = page, utterance = merged, utteranceId = "audio", spokenOffset = 7)
+        val text = listeningText(null, page, merged)
+        assertEquals(listOf("第一小句，", "第二小句。"), text.sentences.map { it.segment.text })
+        val progressed = text.withRangeProgress(frame, null)
+        assertEquals(1, progressed.focus)
+        assertEquals(.7f, progressed.progress, .0001f)
+        assertSame(text.sentences, progressed.sentences)
+    }
+
     @Test fun subtitlesHaveClauseRowsAndWordProgressMovesFocusWithinOneUtterance() {
         val chapter = TtsChapterSnapshot(0, 1, "第一小句，第二小句，句子结束。")
         val page = TtsPageContent(TtsPageLocation(0, 0), chapter.text, null, null)

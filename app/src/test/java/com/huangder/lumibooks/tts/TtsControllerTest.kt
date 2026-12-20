@@ -2657,6 +2657,133 @@ class TtsControllerTest {
         } finally { controller.shutdown(); runCurrent(); Dispatchers.resetMain() }
     }
 
+    @Test fun externalAudioFollowsThreePagesInsideOneClauseWithoutRestarting() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val engine = FakePlaybackEngine(isExternal = true, canResumeWithoutRestart = true)
+            .apply { totalPcmFrames = 1000L }
+        val controller = controller(FakePlaybackEngine(), engine, FakeSettingsStore(TtsProviderSelection.AiModel))
+        try {
+            val firstPage = TtsPageLocation(0, 0)
+            val secondPage = TtsPageLocation(0, 1)
+            val thirdPage = TtsPageLocation(0, 2)
+            controller.start("book", FakePageSource(
+                page(0, "Alpha", next = secondPage),
+                page(1, "Beta", previous = firstPage, next = thirdPage, startCharacterOffset = 5),
+                page(2, "Gamma. Tail.", previous = secondPage, startCharacterOffset = 9)
+            ), 0, 0)
+            runCurrent()
+            val id = engine.lastUtteranceId
+            val stops = engine.stopCalls
+            assertEquals(listOf("AlphaBetaGamma."), engine.spokenTexts)
+            assertEquals(15, controller.listeningFrame.value.utterance?.endCharacterOffset)
+            engine.progress(id, 400)
+            runCurrent()
+            val first = controller.pageTurnRequests.replayCache.single()
+            assertEquals(secondPage, first.location)
+            assertEquals(6, first.characterOffset)
+            assertTrue(controller.isPageTurnRequestActive(first))
+            assertEquals(firstPage, controller.currentPage.value?.location)
+            assertEquals(6, controller.listeningFrame.value.spokenOffset)
+            assertEquals(1, controller.liveListeningPosition("book", controller.currentSessionId)?.pageIndex)
+            assertEquals(id, engine.lastUtteranceId)
+            assertEquals(stops, engine.stopCalls)
+            engine.progress(id, 800)
+            runCurrent()
+            assertEquals(first, controller.pageTurnRequests.replayCache.single())
+            assertEquals(12, controller.listeningFrame.value.spokenOffset)
+            controller.acknowledgePageTurnRequest(first)
+            runCurrent()
+            val second = controller.pageTurnRequests.replayCache.single()
+            assertEquals(thirdPage, second.location)
+            assertTrue(second.requestId > first.requestId)
+            assertEquals(stops, engine.stopCalls)
+            assertEquals(listOf("AlphaBetaGamma."), engine.spokenTexts)
+            engine.complete(id)
+            runCurrent()
+            assertEquals(second, controller.pageTurnRequests.replayCache.single())
+            assertEquals(listOf("AlphaBetaGamma."), engine.spokenTexts)
+            controller.acknowledgePageTurnRequest(second)
+            runCurrent()
+            assertEquals(listOf("AlphaBetaGamma.", "Tail."), engine.spokenTexts)
+            engine.progress(id, 999)
+            runCurrent()
+            assertEquals("Tail.", controller.listeningFrame.value.utterance?.text)
+            assertFalse(controller.isPageTurnRequestActive(first))
+        } finally {
+            controller.shutdown()
+            runCurrent()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test fun disablingPageFollowDoesNotFreezeTheSpokenCursor() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val engine = FakePlaybackEngine(isExternal = true, canResumeWithoutRestart = true)
+            .apply { totalPcmFrames = 1000L }
+        val controller = controller(FakePlaybackEngine(), engine, FakeSettingsStore(TtsProviderSelection.AiModel))
+        try {
+            controller.start("book", FakePageSource(
+                page(0, "Alpha", next = TtsPageLocation(0, 1)),
+                page(1, "Beta. Tail.", previous = TtsPageLocation(0, 0), startCharacterOffset = 5)
+            ), 0, 0)
+            runCurrent()
+            val id = engine.lastUtteranceId
+            val stops = engine.stopCalls
+            controller.setAutoPageTurn(false)
+            runCurrent()
+            engine.progress(id, 700)
+            runCurrent()
+            assertEquals(7, controller.listeningFrame.value.spokenOffset)
+            assertTrue(controller.pageTurnRequests.replayCache.isEmpty())
+            assertEquals(id, engine.lastUtteranceId)
+            assertEquals(stops, engine.stopCalls)
+        } finally {
+            controller.shutdown()
+            runCurrent()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test fun relayoutReanchorsTheNextUtteranceAtTheConsumedSourceOffset() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val engine = FakePlaybackEngine(isExternal = true, canResumeWithoutRestart = true)
+            .apply { totalPcmFrames = 1000L }
+        val controller = controller(FakePlaybackEngine(), engine, FakeSettingsStore(TtsProviderSelection.AiModel))
+        val source = FakePageSource(
+            page(0, "Alpha", next = TtsPageLocation(0, 1)),
+            page(1, "Beta. Tail.", previous = TtsPageLocation(0, 0), startCharacterOffset = 5))
+        try {
+            controller.start("book", source, 0, 0)
+            runCurrent()
+            val id = engine.lastUtteranceId
+            val stops = engine.stopCalls
+            source.replacePages(
+                page(0, "Al", next = TtsPageLocation(0, 1)),
+                page(1, "phaBeta. ", previous = TtsPageLocation(0, 0), next = TtsPageLocation(0, 2), startCharacterOffset = 2),
+                page(2, "Tail.", previous = TtsPageLocation(0, 1), startCharacterOffset = 11))
+            engine.progress(id, 700)
+            runCurrent()
+            val turn = controller.pageTurnRequests.replayCache.single()
+            assertEquals(TtsPageLocation(0, 1), turn.location)
+            assertEquals(1L, turn.paginationRevision)
+            assertEquals(stops, engine.stopCalls)
+            assertEquals(id, engine.lastUtteranceId)
+            controller.acknowledgePageTurnRequest(turn)
+            runCurrent()
+            engine.complete(id)
+            runCurrent()
+            val next = controller.pageTurnRequests.replayCache.single()
+            assertEquals(TtsPageLocation(0, 2), next.location)
+            controller.acknowledgePageTurnRequest(next)
+            runCurrent()
+            assertEquals(listOf("AlphaBeta.", "Tail."), engine.spokenTexts)
+        } finally {
+            controller.shutdown()
+            runCurrent()
+            Dispatchers.resetMain()
+        }
+    }
+
     private fun controller(
         systemEngine: FakePlaybackEngine,
         externalEngine: FakePlaybackEngine = FakePlaybackEngine(isExternal = true),
@@ -2684,7 +2811,20 @@ class TtsControllerTest {
     )
 
     private class FakePageSource(vararg pages: TtsPageContent) : TtsPageSource {
-        private val pages = pages.associateBy { it.location }
+        private var pages = pages.associateBy { it.location }
+        override var paginationRevision = 0L
+            private set
+
+        fun replacePages(vararg pages: TtsPageContent) {
+            this.pages = pages.associateBy { it.location }
+            paginationRevision++
+        }
+
+        override fun cachedLocationAt(chapterIndex: Int, characterOffset: Int): TtsPageLocation? =
+            if (paginationRevision == 0L) null else pages.values.firstOrNull {
+                it.location.chapterIndex == chapterIndex &&
+                    characterOffset in it.startCharacterOffset until it.endCharacterOffset
+            }?.location
         val requests = mutableListOf<TtsPageLocation>()
         var closed = false
         var detached = false
@@ -2730,6 +2870,9 @@ class TtsControllerTest {
         val submittedTexts = mutableListOf<String>()
         val queuedRequests = mutableListOf<Pair<String, String>>()
         private val queued = ArrayDeque<Pair<String, String>>()
+        var totalPcmFrames = 0L
+        override fun currentPcmFrameCount(): Long = totalPcmFrames
+        fun progress(utteranceId: String, frames: Long) = listener.onProgress(utteranceId, "test-audio", frames)
         var stopCalls = 0
         var failNextQueue = false
 

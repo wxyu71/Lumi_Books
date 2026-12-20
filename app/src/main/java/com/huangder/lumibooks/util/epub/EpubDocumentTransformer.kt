@@ -922,7 +922,7 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
     autoScrollSpeed: 0, autoScrollFrame: 0, autoScrollLastTime: 0,
     edgeTapLeft: -1, edgeTapRight: 1, canTurnPrevious: true, canTurnNext: true,
     bionicReading: false, chineseMode: 'original', chineseMap: null, pendingPreparedPage: null, prepareSerial: 0,
-    highlightItems: [], ttsHighlight: null, ttsFollowSuspended: false, searchHighlight: null, dictionarySelection: null,
+    highlightItems: [], ttsHighlight: null, ttsFollowRange: null, ttsFollowSuspended: false, searchHighlight: null, dictionarySelection: null,
     insets: { top: 0, right: 0, bottom: 0, left: 0 },
     scrollViewportInsets: { top: 0, bottom: 0 }, scrollViewportBackgroundColor: '#ffffff'
   };
@@ -4394,7 +4394,7 @@ private const val READER_SCRIPT_PART_3 = """
   function followTtsHighlight() {
     if (state.flow !== 'scrolled' || state.fixed || !state.ttsHighlight ||
         state.ttsFollowSuspended || ttsManualScrollPending) return;
-    var tts = state.ttsHighlight;
+    var tts = state.ttsFollowRange || state.ttsHighlight;
     var range = rangeAtOffsets(textIndex(), tts.start, tts.end);
     if (!range) return;
     var rects = Array.prototype.filter.call(range.getClientRects(), function (rect) {
@@ -4442,8 +4442,11 @@ private const val READER_SCRIPT_PART_3 = """
     }, 100);
   }
 
-  function setTtsHighlight(start, end, color, follow) {
-    if (start == null && end == null && !state.ttsHighlight) return true;
+  function setTtsHighlight(start, end, color, follow, followStart, followEnd) {
+    if (start == null && end == null && !state.ttsHighlight) {
+      state.ttsFollowRange = null;
+      return true;
+    }
     var previousKey = JSON.stringify(state.ttsHighlight);
     var index = textIndex();
     var normalizedStart = Number(start);
@@ -4461,6 +4464,10 @@ private const val READER_SCRIPT_PART_3 = """
         color: normalizedColor
       };
     }
+    state.ttsFollowRange = state.ttsHighlight && typeof followStart === 'number' &&
+      typeof followEnd === 'number' && followStart >= normalizedStart &&
+      followEnd > followStart && followEnd <= normalizedEnd
+      ? {start: Math.floor(followStart), end: Math.floor(followEnd)} : null;
     if (previousKey === JSON.stringify(state.ttsHighlight)) {
       if (follow) followTtsHighlight();
       return true;
@@ -5600,7 +5607,7 @@ private const val READER_SCRIPT_PART_3B = """
     if (state.fixed || state.scrollGuard) return;
     if (state.flow === 'scrolled') {
       if (ttsManualScrollPending && state.ttsHighlight) {
-        var spoken = state.ttsHighlight;
+        var spoken = state.ttsFollowRange || state.ttsHighlight;
         var visible = isTtsRangeVisible(spoken.start, spoken.end);
         if (visible !== null) post('ttsVisibility', { start: spoken.start, end: spoken.end, visible: visible });
       }

@@ -14,7 +14,9 @@ data class TtsPageContent(
     val next: TtsPageLocation?,
     /** Offsets in the text source used to build the current layout. */
     val startCharacterOffset: Int = 0,
-    val endCharacterOffset: Int = startCharacterOffset + text.length
+    val endCharacterOffset: Int = startCharacterOffset + text.length,
+    /** A chapter-sized background fallback is playable but is not a renderer page. */
+    val isVisualPage: Boolean = true
 ) {
     val resumeFingerprint: String
         get() = buildTtsPageFingerprint(
@@ -40,14 +42,37 @@ data class TtsTextSegment(
     val text: String,
     val startCharacterOffset: Int,
     val endCharacterOffset: Int,
-    val canContinueAcrossPage: Boolean = true
-)
+    val canContinueAcrossPage: Boolean = true,
+    /** UTF-16 source spans, present only when speech text is not an identity slice. */
+    internal val sourceRanges: List<IntRange>? = null
+) {
+    internal fun sourceRangeAt(index: Int): IntRange =
+        sourceRanges?.get(index) ?: (startCharacterOffset + index)..(startCharacterOffset + index)
+
+    internal fun sourceOffsetAt(index: Int): Int = sourceRangeAt(index).first
+
+    internal fun spokenSlice(start: Int, end: Int): TtsTextSegment = TtsTextSegment(
+        text = text.substring(start, end),
+        startCharacterOffset = sourceOffsetAt(start),
+        endCharacterOffset = sourceRangeAt(end - 1).last + 1,
+        canContinueAcrossPage = false,
+        sourceRanges = sourceRanges?.subList(start, end)
+    )
+}
+
+internal fun List<IntRange>.nonIdentityRanges(start: Int): List<IntRange>? =
+    takeUnless { ranges -> ranges.withIndex().all { (index, range) ->
+        range.first == start + index && range.last == range.first
+    } }
 
 data class TtsPageTurnRequest(
     val bookId: String,
     val sessionId: Long,
     val requestId: Long,
-    val location: TtsPageLocation
+    val location: TtsPageLocation,
+    /** Current original-text anchor for in-utterance visual following. */
+    val characterOffset: Int? = null,
+    val paginationRevision: Long = 0L
 )
 
 enum class TtsPageChangeOrigin {

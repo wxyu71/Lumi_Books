@@ -8,6 +8,19 @@ import org.junit.Test
 class TtsTextExtractorTest {
     private val extractor = TtsTextExtractor()
 
+    @Test fun normalizedSpeechRetainsUtf16SourceSpans() {
+        val segment = extractor.splitIntoSegments("  A\t \u00a0B\r\n C\uFFFC D.", 100).single()
+        assertEquals("A B\nC D.", segment.text)
+        assertEquals(listOf(102..102, 103..105, 106..106, 107..108, 110..110,
+            111..112, 113..113, 114..114), segment.text.indices.map(segment::sourceRangeAt))
+    }
+
+    @Test fun borrowedPrefixMapsSkippedPlaceholdersAndCrLf() {
+        val result = extractor.mergeTrailingSentence("A", "\u200B  B\r\nC.")
+        assertEquals("A  B\nC.", result.mergedText)
+        assertEquals(listOf(1..1, 2..2, 3..3, 4..5, 6..6, 7..7), result.continuationRanges)
+    }
+
     @Test
     fun splitIntoSentences_keepsChinesePunctuationAndClosingQuote() {
         val result = extractor.splitIntoSentences("他说：“你好！”然后离开。下一句？")

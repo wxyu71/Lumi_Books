@@ -58,6 +58,7 @@ internal fun MarkdownNativeReaderContent(
     onManualScrollSettled: () -> Unit = {},
     onVisibleCharacters: (List<ReaderVisibleCharacters>) -> Unit = {},
     ttsFollowEnabled: Boolean = false,
+    ttsFollowPosition: TtsSentencePosition? = ttsSentence,
     onSelection: (EpubSelectionInfo) -> Unit,
     onLink: (String) -> Unit,
     onNoteMarker: (noteText: String, anchorWindowX: Float, anchorWindowY: Float) -> Unit = { _, _, _ -> },
@@ -118,7 +119,7 @@ internal fun MarkdownNativeReaderContent(
         view.configure(state, typeface, color, dark, continuous)
         view.annotationStyle = state.annotationStyle
         view.setNotes(notes)
-        view.setTts(ttsSentence, ttsFollowEnabled)
+        view.setTts(ttsSentence, ttsFollowEnabled, ttsFollowPosition)
         view.clearSelection(selectionClearToken)
         view.navigate(navigation)
     }, onRelease = { view -> view.release(); onTurnReady(null); onTextReady(null) })
@@ -279,6 +280,7 @@ internal class MarkdownNativeSurface(context: Context, private val source: Markd
         }
     private var tts: TtsSentencePosition? = null
     private var followTts = false
+    private var ttsFollowPosition: TtsSentencePosition? = null
     private var manualScrollPending = false
     private var searchRange: IntRange? = null
     private val history = ArrayDeque<Int>()
@@ -1541,20 +1543,21 @@ internal class MarkdownNativeSurface(context: Context, private val source: Markd
         }
     }
 
-    fun setTts(value: TtsSentencePosition?, follow: Boolean = false) {
-        if (tts == value && followTts == follow) return
+    fun setTts(value: TtsSentencePosition?, follow: Boolean = false, position: TtsSentencePosition? = value) {
+        if (tts == value && followTts == follow && ttsFollowPosition == position) return
         if (tts != value) {
             tts = value
             applySelection()
         }
         followTts = follow
-        if (value == null || config?.continuous != true) return
+        ttsFollowPosition = position
+        if (position == null || config?.continuous != true) return
         postOnAnimation {
-            if (tts != value || !scope.isActive || scrolling || manualScrollPending || restoringContinuous) return@postOnAnimation
+            if (tts != value || ttsFollowPosition != position || !scope.isActive || scrolling || manualScrollPending || restoringContinuous) return@postOnAnimation
             val visible = visibleTtsCharacters()
             visibleCharactersChanged(visible)
-            if (followTts && pendingRequest == null && visible.containsSpeech(value) == false) {
-                restoreContinuous(value.startOffset)
+            if (followTts && pendingRequest == null && visible.containsSpeech(position) == false) {
+                restoreContinuous(position.startOffset)
             }
         }
     }

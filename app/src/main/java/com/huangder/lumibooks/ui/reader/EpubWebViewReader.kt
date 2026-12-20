@@ -616,6 +616,7 @@ internal fun EpubWebViewReaderContent(
     ruleHighlightsRevision: Long = 0L,
     loadRuleHighlights: suspend (Int, List<HighlightRule>) -> List<Note> = { _, _ -> emptyList() },
     ttsCurrentSentence: TtsSentencePosition? = null,
+    ttsFollowPosition: TtsSentencePosition? = ttsCurrentSentence,
     ttsFollowEnabled: Boolean = true,
     ttsManualResumeSentence: TtsSentencePosition? = null,
     ttsViewportGeneration: Long? = null,
@@ -913,6 +914,7 @@ internal fun EpubWebViewReaderContent(
     fun notesForChapter(chapter: Int) = epubNotesWithRules(latestNotes.value, latestRuleHighlights.value, chapter)
     fun fontsForHighlights() = latestRuleFonts.value + latestRuleHighlights.value?.fontsByType.orEmpty()
     val latestTtsCurrentSentence = rememberUpdatedState(ttsCurrentSentence)
+    val latestTtsFollowPosition = rememberUpdatedState(ttsFollowPosition)
     val latestTtsFollowEnabled = rememberUpdatedState(ttsFollowEnabled)
     val latestTtsManualResumeSentence = rememberUpdatedState(ttsManualResumeSentence)
     val latestTtsVisibility = rememberUpdatedState(onTtsVisibility)
@@ -1112,6 +1114,7 @@ internal fun EpubWebViewReaderContent(
                         viewChapter = viewChapter,
                         sentence = latestTtsCurrentSentence.value,
                         color = latestTtsHighlightColor.value,
+                        followPosition = latestTtsFollowPosition.value,
                         follow = latestTtsFollowEnabled.value && latestContinuousScroll.value &&
                             latestTtsCurrentSentence.value != latestTtsManualResumeSentence.value &&
                             pageTurnHost.activeWebView === view
@@ -2437,7 +2440,7 @@ internal fun EpubWebViewReaderContent(
                         "manualScroll" -> latestManualScrollStarted.value()
                         "ttsVisibility" -> {
                             val generation = latestTtsViewportGeneration.value
-                            val sentence = latestTtsCurrentSentence.value
+                            val sentence = latestTtsFollowPosition.value
                             if (generation != null && sentence != null && pageTurnHost.activeWebView === view &&
                                 sentence.chapterIndex == messageChapterIndex &&
                                 sentence.startOffset == payload.optInt("start", -1) &&
@@ -3627,7 +3630,8 @@ internal fun EpubWebViewReaderContent(
                         }
                         applyTtsHighlight(view, viewChapter, ttsCurrentSentence, ttsHighlightColor,
                             follow = ttsFollowEnabled && continuousScroll && ttsCurrentSentence != ttsManualResumeSentence &&
-                                pageTurnHost.activeWebView === view)
+                                pageTurnHost.activeWebView === view,
+                            followPosition = latestTtsFollowPosition.value)
                         view.postInvalidateOnAnimation()
                     }
                 }
@@ -3698,6 +3702,7 @@ internal fun EpubWebViewReaderContent(
 
     LaunchedEffect(
         ttsCurrentSentence,
+        ttsFollowPosition,
         ttsFollowEnabled,
         ttsManualResumeSentence,
         ttsHighlightColor,
@@ -3712,16 +3717,16 @@ internal fun EpubWebViewReaderContent(
             ) ?: return@forEach
             applyTtsHighlight(view, viewChapter, ttsCurrentSentence, ttsHighlightColor,
                 follow = ttsFollowEnabled && continuousScroll && ttsCurrentSentence != ttsManualResumeSentence &&
-                    host.activeWebView === view)
+                    host.activeWebView === view, followPosition = ttsFollowPosition)
             view.postInvalidateOnAnimation()
         }
     }
 
-    LaunchedEffect(ttsViewportGeneration, continuousScroll, ttsCurrentSentence, chapterIndex,
+    LaunchedEffect(ttsViewportGeneration, continuousScroll, ttsFollowPosition, chapterIndex,
         loadedChapter.value, readyChapter.value, pageTurnHostState.value) {
         if (!continuousScroll) return@LaunchedEffect
         val generation = ttsViewportGeneration ?: return@LaunchedEffect
-        val sentence = ttsCurrentSentence ?: return@LaunchedEffect
+        val sentence = ttsFollowPosition ?: return@LaunchedEffect
         val host = pageTurnHostState.value ?: return@LaunchedEffect
         val view = host.activeWebView ?: return@LaunchedEffect
         val url = view.url.orEmpty().substringBefore('#')
@@ -4321,12 +4326,14 @@ internal fun applyTtsHighlight(
     viewChapter: Int,
     sentence: TtsSentencePosition?,
     color: Int,
-    follow: Boolean = false
+    follow: Boolean = false,
+    followPosition: TtsSentencePosition? = sentence
 ) {
     val command = if (sentence != null && sentence.chapterIndex == viewChapter) {
+        val anchor = followPosition?.takeIf { it.chapterIndex == viewChapter } ?: sentence
         "window.LumiReader&&window.LumiReader.setTtsHighlight(" +
             "${sentence.startOffset},${sentence.endOffset}," +
-            JSONObject.quote(color.toCssColor()) + ",${follow});"
+            JSONObject.quote(color.toCssColor()) + ",${follow},${anchor.startOffset},${anchor.endOffset});"
     } else {
         "window.LumiReader&&window.LumiReader.setTtsHighlight(null,null,null);"
     }

@@ -11,6 +11,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ReaderTtsHighlightTest {
+    @Test fun followCursorDoesNotShrinkTheFullSentenceHighlight() {
+        val frame = frame(TtsTextSegment("完整的跨页长句。", 120, 128)).copy(spokenOffset = 125)
+        assertEquals(TtsSentencePosition(3, 120, 128), frame.readerHighlightPosition(false))
+        assertEquals(TtsSentencePosition(3, 125, 126), frame.readerFollowPosition(false))
+        assertNull(frame.readerFollowPosition(true))
+    }
+
     @Test fun longSpokenSentenceKeepsEverySubtitleClauseInTheReaderHighlight() {
         val text = "这是会在正文中换行的一段长句，".repeat(6) + "到这里才结束。"
         val sentence = TtsTextSegment(text, 120, 120 + text.length)
