@@ -7,6 +7,7 @@ on:
   # Validate PRs against any target branch, including stacked PRs.
   # Keep push limited to main to avoid duplicate feature-branch CI runs.
   pull_request:
+    types: [opened, synchronize, reopened]
   workflow_dispatch:
     inputs:
       publish:
@@ -20,7 +21,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: android-beta-${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: android-beta-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
   cancel-in-progress: true
 
 jobs:

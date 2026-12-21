@@ -1,9 +1,6 @@
 name: Prune merged Community branches
 
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
 
 permissions:
