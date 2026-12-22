@@ -45,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
@@ -140,6 +141,9 @@ internal fun rememberRuleExporter(mime: String): (fileName: String, bytes: ByteA
 @Composable
 private fun rememberRuleImporter(onBytes: suspend (ByteArray) -> Unit): () -> Unit {
     val context = LocalContext.current
+    val locale = LocalConfiguration.current.locales[0] ?: java.util.Locale.ROOT
+    val failedFormat = stringResource(R.string.rules_import_failed)
+    val fallbackError = stringResource(R.string.error)
     val scope = rememberCoroutineScope()
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
@@ -147,8 +151,8 @@ private fun rememberRuleImporter(onBytes: suspend (ByteArray) -> Unit): () -> Un
             runCatching { withContext(Dispatchers.IO) { readLimited(context, uri) } }
                 .onSuccess { onBytes(it) }
                 .onFailure { error ->
-                    Toast.makeText(context, context.getString(R.string.rules_import_failed,
-                        error.message ?: context.getString(R.string.error)), Toast.LENGTH_LONG).show()
+                    Toast.makeText(context, String.format(locale, failedFormat,
+                        error.message ?: fallbackError), Toast.LENGTH_LONG).show()
                 }
         }
     }
@@ -557,14 +561,18 @@ internal suspend fun saveRuleChange(context: Context, change: suspend () -> Unit
 @Composable
 internal fun ReplacementRulesManagementDetail(viewModel: SettingsViewModel, onBack: () -> Unit) {
     val context = LocalContext.current
+    val locale = LocalConfiguration.current.locales[0] ?: java.util.Locale.ROOT
+    val importResultFormat = stringResource(R.string.rules_replacement_import_result)
+    val importFailedFormat = stringResource(R.string.rules_import_failed)
+    val unknownFormat = stringResource(R.string.txt_toc_import_unknown_format)
     val rules by viewModel.replacementLibrary.collectAsState(initial = emptyList())
     var editingRule by remember { mutableStateOf<ReplacementRule?>(null) }
     val export = rememberRuleExporter("application/json")
     val import = rememberRuleImporter { bytes ->
         viewModel.importReplacementRules(bytes.toString(Charsets.UTF_8)) { result ->
             val message = result.fold(
-                { context.getString(R.string.rules_replacement_import_result, it.added, it.skipped) },
-                { context.getString(R.string.rules_import_failed, context.getString(R.string.txt_toc_import_unknown_format)) }
+                { String.format(locale, importResultFormat, it.added, it.skipped) },
+                { String.format(locale, importFailedFormat, unknownFormat) }
             )
             Toast.makeText(context, message, Toast.LENGTH_LONG).show()
         }
@@ -613,14 +621,18 @@ internal fun TxtTocRulesManagementPage(viewModel: SettingsViewModel, onBack: () 
     var editingRule by remember { mutableStateOf<TxtTocRule?>(null) }
     val export = rememberRuleExporter("application/json")
     val scriptBadge = stringResource(R.string.txt_toc_compat_badge_script)
+    val locale = LocalConfiguration.current.locales[0] ?: java.util.Locale.ROOT
+    val importResultFormat = stringResource(R.string.txt_toc_import_result)
+    val presetResultFormat = stringResource(R.string.txt_toc_compat_preset_result)
+    val unknownFormat = stringResource(R.string.txt_toc_import_unknown_format)
     val import = rememberRuleImporter { bytes ->
         viewModel.importTxtTocRules(bytes.toString(Charsets.UTF_8)) { result ->
             val message = result.fold(
                 { imported ->
-                    context.getString(R.string.txt_toc_import_result, imported.lumiRules.size,
+                    String.format(locale, importResultFormat, imported.lumiRules.size,
                         imported.thirdPartyRules.size, imported.skipped, imported.scriptIgnored)
                 },
-                { error -> error.message ?: context.getString(R.string.txt_toc_import_unknown_format) }
+                { error -> error.message ?: unknownFormat }
             )
             Toast.makeText(context, message, Toast.LENGTH_LONG).show()
             if (!noticeAcknowledged && result.getOrNull()?.thirdPartyRules?.isNotEmpty() == true) {
@@ -657,9 +669,9 @@ internal fun TxtTocRulesManagementPage(viewModel: SettingsViewModel, onBack: () 
                     val message = result.fold(
                         { count ->
                             if (count > 0 && !noticeAcknowledged) compatNoticeVisible = true
-                            context.getString(R.string.txt_toc_compat_preset_result, count)
+                            String.format(locale, presetResultFormat, count)
                         },
-                        { error -> error.message ?: context.getString(R.string.txt_toc_import_unknown_format) }
+                        { error -> error.message ?: unknownFormat }
                     )
                     Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                 }
@@ -694,6 +706,7 @@ private val TxtTocRule.managementId: String get() = "${dialect.name}:$id"
 internal fun HighlightRulesManagementPage(viewModel: SettingsViewModel, onBack: () -> Unit) {
     val context = LocalContext.current
     val importFailedFormat = stringResource(R.string.highlight_rules_import_failed)
+    val importResultFormat = stringResource(R.string.highlight_rules_import_result)
     val importErrorFallback = stringResource(R.string.error)
     val importErrorLocale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0] ?: java.util.Locale.ROOT
     val scope = rememberCoroutineScope()
@@ -721,7 +734,7 @@ internal fun HighlightRulesManagementPage(viewModel: SettingsViewModel, onBack: 
         scope.launch {
             runCatching { viewModel.importHighlightRules(bytes, replace) }
                 .onSuccess { result ->
-                    Toast.makeText(context, context.getString(R.string.highlight_rules_import_result,
+                    Toast.makeText(context, String.format(importErrorLocale, importResultFormat,
                         result.imported, result.skipped, result.renamedConflicts), Toast.LENGTH_LONG).show()
                 }
                 .onFailure { error ->

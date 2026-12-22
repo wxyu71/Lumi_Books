@@ -1,7 +1,7 @@
 package com.huangder.lumibooks.ui.space.wall
 
 import androidx.compose.runtime.*
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import com.huangder.lumibooks.R
@@ -24,12 +24,13 @@ private val LocalSpaceFonts = staticCompositionLocalOf<List<SpaceFontOption>> { 
 /** Resolve the reader's imported files once for the sheet, the wall and the export preview. */
 @Composable
 internal fun ProvideSpaceFonts(presets: List<CustomFontPreset>, content: @Composable () -> Unit) {
-    val context = LocalContext.current
-    val extras by produceState(emptyList<SpaceFontOption>(), presets, context, context.resources.configuration.locales) {
+    val locale = LocalConfiguration.current.locales[0] ?: java.util.Locale.ROOT
+    val fontNameFormat = stringResource(R.string.custom_font_numbered_name)
+    val extras by produceState(emptyList<SpaceFontOption>(), presets, locale, fontNameFormat) {
         value = withContext(Dispatchers.IO) {
             presets.mapIndexedNotNull { index, preset ->
                 val face = readerFileFont(File(preset.path)).resolve(400)?.typeface ?: return@mapIndexedNotNull null
-                val name = preset.displayName(context.getString(R.string.custom_font_numbered_name, index + 1))
+                val name = preset.displayName(String.format(locale, fontNameFormat, index + 1))
                 SpaceFontOption(preset.fontTypeKey, name, FontFamily(face))
             }
         }

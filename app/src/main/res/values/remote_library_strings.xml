@@ -4,7 +4,6 @@
     <string name="import_opds" translatable="false">OPDS</string>
     <string name="remote_library_url_hint_webdav" translatable="false">https://example.com/dav/books/</string>
     <string name="remote_library_url_hint_opds" translatable="false">https://example.com/opds</string>
-    <string name="import_dialog_remote_description">3. WebDAV / OPDS：浏览你的网络书库，查看书籍详情后再下载导入。</string>
 
     <string name="remote_library_webdav_title">WebDAV 书库</string>
     <string name="remote_library_opds_title">OPDS 书库</string>
@@ -18,14 +17,11 @@
     <string name="remote_library_legal_confirm">我已阅读并确认</string>
     <string name="remote_library_feedback">问题反馈与举报</string>
     <string name="remote_library_feedback_hint">可通过右下角反馈或举报。</string>
-    <string name="remote_library_settings_opds_summary">浏览和管理 OPDS 远程书库</string>
-    <string name="remote_library_settings_webdav_summary">浏览和管理 WebDAV 远程书库</string>
     <string name="remote_library_add">添加书库</string>
     <string name="remote_library_edit">编辑书库</string>
     <string name="remote_library_delete">删除书库</string>
     <string name="remote_library_delete_confirm">删除“%1$s”？已导入的书籍不会受影响。</string>
     <string name="remote_library_name_label">名称</string>
-    <string name="remote_library_name_hint">例如：家里的 NAS</string>
     <string name="remote_library_url_label">地址</string>
     <string name="remote_library_username_label">用户名（可选）</string>
     <string name="remote_library_password_label">密码（可选）</string>

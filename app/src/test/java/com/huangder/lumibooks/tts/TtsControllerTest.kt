@@ -2511,16 +2511,21 @@ class TtsControllerTest {
         try {
             controller.start("book", FakePageSource(
                 page(0, "这是", next = TtsPageLocation(0, 1)),
-                page(1, "跨页", next = TtsPageLocation(0, 2), previous = TtsPageLocation(0, 0)),
-                page(2, "长句。", previous = TtsPageLocation(0, 1))), 0, 0)
+                page(1, "跨页", next = TtsPageLocation(0, 2), previous = TtsPageLocation(0, 0), startCharacterOffset = 2),
+                page(2, "长句。", previous = TtsPageLocation(0, 1), startCharacterOffset = 4)), 0, 0)
             runCurrent()
             val id = engine.lastUtteranceId
-            assertEquals("这是跨页长句。", engine.spokenTexts.last())
+            val stops = engine.stopCalls
+            assertEquals(listOf("这是跨页长句。"), engine.spokenTexts)
             for (index in 0..2) {
                 engine.range(id, index * 2, index * 2 + 1)
                 runCurrent()
                 assertEquals(index, controller.readerFrame.value?.page?.location?.pageIndex)
+                assertEquals(index * 2, controller.listeningFrame.value.spokenOffset)
+                assertEquals(0, controller.currentPage.value?.location?.pageIndex)
                 assertEquals(id, engine.lastUtteranceId)
+                assertEquals(stops, engine.stopCalls)
+                assertEquals(listOf("这是跨页长句。"), engine.spokenTexts)
             }
         } finally {
             controller.shutdown()

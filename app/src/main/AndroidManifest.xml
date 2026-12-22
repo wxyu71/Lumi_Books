@@ -180,7 +180,7 @@
             android:name=".ui.splash.Lumi2AutoSplashLauncherActivity"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher_lumi2_auto"
+            android:icon="@mipmap/ic_launcher_lumi2_auto_adaptive"
             android:label="@string/community_app_name"
             android:targetActivity=".ui.splash.SplashLaunchActivity"
             android:theme="@style/Theme.EBookReader.Launch">
@@ -194,7 +194,7 @@
             android:name=".ui.splash.Lumi2AutoDirectLauncherActivity"
             android:enabled="false"
             android:exported="true"
-            android:icon="@mipmap/ic_launcher_lumi2_auto"
+            android:icon="@mipmap/ic_launcher_lumi2_auto_adaptive"
             android:label="@string/community_app_name"
             android:targetActivity=".ui.splash.DirectLaunchActivity"
             android:theme="@style/Theme.EBookReader">

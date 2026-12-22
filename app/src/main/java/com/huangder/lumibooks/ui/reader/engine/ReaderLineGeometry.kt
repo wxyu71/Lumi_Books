@@ -2,6 +2,7 @@ package com.huangder.lumibooks.ui.reader.engine
 
 import android.os.Build
 import android.text.Layout
+import android.graphics.text.LineBreaker
 import android.text.Spanned
 import com.huangder.lumibooks.ui.reader.usesReaderEnglishHyphenation
 import android.text.style.LeadingMarginSpan
@@ -775,7 +776,7 @@ internal class ReaderLineGeometry(
         if (lastLeft == null || layout.getParagraphDirection(line) != Layout.DIR_LEFT_TO_RIGHT ||
             layout.isRtlCharAt(lastOffset)) return null
         // Framework-justified bounds can already include expansion while the carets do not.
-        if (Build.VERSION.SDK_INT >= 35 && layout.getJustificationMode() != Layout.JUSTIFICATION_MODE_NONE) return null
+        if (Build.VERSION.SDK_INT >= 35 && layout.getJustificationMode() != LineBreaker.JUSTIFICATION_MODE_NONE) return null
         return safeLineRight(line, Float.NaN).takeIf { it > lastLeft }
     }
 

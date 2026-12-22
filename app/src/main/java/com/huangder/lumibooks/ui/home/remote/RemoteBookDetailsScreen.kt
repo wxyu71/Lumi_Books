@@ -87,7 +87,7 @@ internal fun RemoteBookDetailsScreen(
     val source = state.source
     val metadata = state.localMetadata
     val format = state.selectedFormat
-    val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+    val locale = LocalConfiguration.current.locales[0] ?: Locale.ROOT
     val formattedSize = state.sizeOf(format).takeIf { it > 0L }?.let {
         FileUtils.formatFileSize(it, decimalPlaces = 2, locale = locale)
     }

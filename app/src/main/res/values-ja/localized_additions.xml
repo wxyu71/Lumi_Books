@@ -62,8 +62,6 @@
     <string name="remote_library_legal_confirm">確認しました</string>
     <string name="remote_library_feedback">問題・違反を報告</string>
     <string name="remote_library_feedback_hint">問題や違法な書庫を見つけた場合は右下のボタンから報告してください。</string>
-    <string name="remote_library_settings_opds_summary">OPDS リモート書庫を閲覧・管理</string>
-    <string name="remote_library_settings_webdav_summary">WebDAV リモート書庫を閲覧・管理</string>
     <string name="selection_menu_settings_description">選択したテキストに表示するボタンと順番を設定します</string>
     <string name="selection_menu_drag">長押ししてドラッグし、「%1$s」の位置を変更</string>
     <string name="selection_menu_txt_only">TXT のみ</string>

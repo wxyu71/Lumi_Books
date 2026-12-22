@@ -188,9 +188,9 @@ internal fun Modifier.pagePushToolbarItem(): Modifier = composed {
             if (capture.mode != PagePushToolbarCapture.Mode.CAPTURING) return@collectLatest
             val image = try {
                 val cookie = System.identityHashCode(item)
-                Trace.beginAsyncSection("Lumi.PagePush.toolbarCopy", cookie)
+                if (Build.VERSION.SDK_INT >= 29) Trace.beginAsyncSection("Lumi.PagePush.toolbarCopy", cookie)
                 try { recorder.toImageBitmap() } finally {
-                    Trace.endAsyncSection("Lumi.PagePush.toolbarCopy", cookie)
+                    if (Build.VERSION.SDK_INT >= 29) Trace.endAsyncSection("Lumi.PagePush.toolbarCopy", cookie)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled

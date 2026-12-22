@@ -356,7 +356,7 @@ class ReaderThemeSuiteCodecTest {
     }
 
     @Test
-    fun uneditedCustomDarkModeFollowsLightTypographyThroughPersistenceAndExport() {
+    fun customDarkAppearanceAndSharedTypographyRoundTripAndStayIndependent() {
         for (layout in ReaderLayoutTarget.entries) {
             val light = ReaderThemeSettings(
                 backgroundSelection = ReaderThemeSuites.SEPIA_ID,
@@ -382,9 +382,14 @@ class ReaderThemeSuiteCodecTest {
                 val editedLight = light.copy(paragraphSpacing = 18f)
                 assertEquals(expectedDark.copy(paragraphSpacing = 18f),
                     decoded.withModeSettings(layout, false, editedLight).settingsFor(layout, true))
-                val editedDark = expectedDark.copy(fontSize = 19f)
-                assertEquals(editedDark, decoded.withModeSettings(layout, true, editedDark)
-                    .withModeSettings(layout, false, editedLight).settingsFor(layout, true))
+                val editedDark = expectedDark.copy(fontSize = 19f, paragraphSpacing = 12f,
+                    textColor = 0xFFEEEEEE.toInt())
+                val darkEdited = decoded.withModeSettings(layout, true, editedDark)
+                assertEquals(editedDark, darkEdited.settingsFor(layout, true))
+                assertEquals(light.copy(fontSize = 19f, paragraphSpacing = 12f), darkEdited.settingsFor(layout, false))
+                val lightEdited = darkEdited.withModeSettings(layout, false, editedLight)
+                assertEquals(editedDark.copy(fontSize = 24f, paragraphSpacing = 18f), lightEdited.settingsFor(layout, true))
+                assertEquals(editedLight, lightEdited.settingsFor(layout, false))
             }
         }
     }

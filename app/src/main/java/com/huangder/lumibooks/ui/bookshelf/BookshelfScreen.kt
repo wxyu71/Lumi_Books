@@ -302,6 +302,8 @@ fun BookshelfScreen(
     val folderTransitionOffset = remember { Animatable(0f) }
     val context = LocalContext.current
     val folderMoveSuccessFormat = stringResource(R.string.folder_move_success)
+    val spacePinnedMessage = stringResource(R.string.space_pinned_to_wall)
+    val spaceAlreadyPinnedMessage = stringResource(R.string.space_book_on_wall)
     val libraryRootTitle = stringResource(R.string.library_root)
     val virtualFolderTitle = stringResource(R.string.folder_storage_virtual)
     val authorizedFolderFormat = stringResource(R.string.folder_storage_authorized)
@@ -1439,7 +1441,7 @@ fun BookshelfScreen(
                 spaceViewModel.pinBookToWall(book.id) { added ->
                     android.widget.Toast.makeText(
                         context,
-                        context.getString(if (added) R.string.space_pinned_to_wall else R.string.space_book_on_wall),
+                        if (added) spacePinnedMessage else spaceAlreadyPinnedMessage,
                         android.widget.Toast.LENGTH_SHORT
                     ).show()
                 }

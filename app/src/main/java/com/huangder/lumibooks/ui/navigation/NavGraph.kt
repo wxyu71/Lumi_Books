@@ -614,18 +614,20 @@ fun MainNavGraph(
     var pendingCloudBook by remember { mutableStateOf<Book?>(null) }
     var pendingBackupBook by remember { mutableStateOf<Book?>(null) }
     var pickingBackupBookId by rememberSaveable { mutableStateOf<String?>(null) }
+    val backupFileAttachedMessage = stringResource(R.string.backup_file_attached)
+    val backupFileFailedMessage = stringResource(R.string.backup_file_failed)
     val backupFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val target = pickingBackupBookId
         pickingBackupBookId = null
         if (uri != null && target != null) readerNavigationScope.launch {
             try {
                 if (homeViewModel.attachBackupFile(target, uri)) {
-                    transientMessage = context.getString(R.string.backup_file_attached)
-                } else transientMessage = context.getString(R.string.backup_file_failed)
+                    transientMessage = backupFileAttachedMessage
+                } else transientMessage = backupFileFailedMessage
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                transientMessage = context.getString(R.string.backup_file_failed)
+                transientMessage = backupFileFailedMessage
             }
         }
     }
@@ -2227,7 +2229,7 @@ fun MainNavGraph(
                     backupFilePicker.launch(arrayOf("*/*"))
                 } catch (_: android.content.ActivityNotFoundException) {
                     pickingBackupBookId = null
-                    transientMessage = context.getString(R.string.backup_file_failed)
+                    transientMessage = backupFileFailedMessage
                 }
             })
         }
