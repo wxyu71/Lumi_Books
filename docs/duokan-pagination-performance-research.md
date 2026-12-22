@@ -16,7 +16,7 @@ APK：`E:/download/base.apk`，SHA-256 为 `daa8c4044dc8533c120d95b18b0db4fbdce9
 
 新增 DEX 大小 4,815,020 bytes，SHA-256 为 `92b62f7fa500b9c0e4d54e1fbf842a90167df4373db870562f609083e352973e`。新增反编译目录是 `.local/duokan-research/apk/performance-ui/`；其余 Java 证据位于同级 `decompiled/`。这些目录均留在忽略的研究区。
 
-本机 [证据索引](../.local/duokan-research/apk/performance-evidence.json) 记录每条证据的路径、起始行、方法定位标记和源码 SHA-256，编号 `DK01–DK20`、`LU01–LU08` 对应下文。可用本机脚本 `performance_evidence.py` 重新定位。公开报告记录行为和方法名，没有把反编译实现或原生库放入应用源码。
+本机证据索引（`.local/duokan-research/apk/performance-evidence.json`，位于未纳入 Git 的研究区）记录每条证据的路径、起始行、方法定位标记和源码 SHA-256，编号 `DK01–DK20`、`LU01–LU08` 对应下文。可用本机脚本 `performance_evidence.py` 重新定位。公开报告记录行为和方法名，没有把反编译实现或原生库放入应用源码。
 
 本轮检查的 Lumi 公开/Premium 仓库均为 `codex/integration-current`，HEAD 分别为 `3e48dfea93740fdc19cc9faffe837f0fd121fd97`、`7e2150cda89ee356d42aecd69b3fd166ef0203e2`；两边原有未提交改动均保留。对照分析包含当前工作区实际源码，不能仅按 HEAD 复现，需要同时核对索引中的文件哈希。
 
