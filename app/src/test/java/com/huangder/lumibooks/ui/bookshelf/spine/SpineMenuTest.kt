@@ -138,7 +138,7 @@ class SpineMenuTest {
                         enabled = true,
                         sceneKey = sceneKey,
                         actions = CoverFlowBookActions(
-                            open = { _, _ -> }, details = {}, favorite = {}, editInfo = {}, customCover = {},
+                            open = { _, _ -> }, details = {}, favorite = {}, customCover = {},
                             removeCustomCover = {}, tags = {}, notes = {}, move = {}, delete = {}
                         ),
                         onFolderClick = {},

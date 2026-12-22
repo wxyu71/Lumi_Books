@@ -163,98 +163,48 @@ class UpdateCheckerTest {
     }
 
     @Test
-    fun `stable channel ignores a newer beta`() {
-        val result = UpdateChecker.evaluate(channelConfig(stableCode = 18, betaCode = 19), "2.3.11", 18, 0, 0)
-        assertFalse(result.hasAppUpdate)
-        assertFalse(result.isBeta)
+    fun `legacy channel values cannot switch the Community release stream`() {
+        for (stored in listOf(null, "stable", "beta", "nightly")) {
+            assertEquals(UpdateChecker.Channel.BETA, UpdateChecker.Channel.fromStorage(stored))
+        }
+        val published = UpdateChecker.selectLatestPublishedBeta(
+            JSONArray().put(betaRelease("v2.3.12-beta.8"))
+        )!!
+        val config = UpdateChecker.UpdateConfig(
+            latestVersion = published.version,
+            latestVersionCode = 0,
+            releaseUrl = published.releaseUrl,
+            updateTitle = "", updateMessage = "", changelog = published.notes,
+            forceUpdateBelowVersionCode = 0, termsVersion = 0, privacyVersion = 0, notice = null
+        )
+        for (channel in UpdateChecker.Channel.entries) {
+            val available = UpdateChecker.evaluate(config, "2.3.12-beta.7", 25, 0, 0, channel)
+            assertTrue(available.hasAppUpdate)
+            assertTrue(available.isBeta)
+            assertEquals("2.3.12-beta.8", available.appVersion)
+            assertEquals(published.releaseUrl, available.releaseUrl)
+            assertFalse(UpdateChecker.evaluate(config, "2.3.12-beta.8", 26, 0, 0, channel).hasAppUpdate)
+            assertFalse(UpdateChecker.evaluate(config, "2.3.12-beta.9", 27, 0, 0, channel).hasAppUpdate)
+        }
     }
 
     @Test
-    fun `beta channel offers a beta newer than stable`() {
-        val result = UpdateChecker.evaluate(
-            channelConfig(stableCode = 18, betaCode = 19), "2.3.11", 18, 0, 0, UpdateChecker.Channel.BETA
-        )
-        assertTrue(result.hasAppUpdate)
-        assertTrue(result.isBeta)
-        assertEquals(19L, result.latestVersionCode)
-        assertEquals("2.4.0-beta1", result.appVersion)
-        assertEquals(BETA_RELEASE, result.releaseUrl)
-    }
-
-    @Test
-    fun `beta channel falls back to stable once stable catches up`() {
-        val result = UpdateChecker.evaluate(
-            channelConfig(stableCode = 20, betaCode = 19), "2.4.0-beta1", 19, 0, 0, UpdateChecker.Channel.BETA
-        )
-        assertTrue(result.hasAppUpdate)
-        assertFalse(result.isBeta)
-        assertEquals(20L, result.latestVersionCode)
-        assertTrue(
-            UpdateChecker.evaluate(
-                channelConfig(stableCode = 19, betaCode = 19), "2.3.11", 18, 0, 0, UpdateChecker.Channel.BETA
-            ).let { it.hasAppUpdate && !it.isBeta }
-        )
-    }
-
-    @Test
-    fun `beta channel reports nothing when already on the latest beta`() {
-        val result = UpdateChecker.evaluate(
-            channelConfig(stableCode = 18, betaCode = 19), "2.4.0-beta1", 19, 0, 0, UpdateChecker.Channel.BETA
-        )
-        assertFalse(result.hasAppUpdate)
-    }
-
-    @Test
-    fun `beta block requires version code, name and link and honours enabled`() {
-        val full = betaJson()
-        val parsed = UpdateChecker.parseBeta(full)!!
-        assertEquals(19L, parsed.versionCode)
-        assertEquals("https://github.com/huangder/Lumi_Books/releases/download/Glow-beta1/app-universal-release.apk", parsed.releaseUrl)
-        assertNull(UpdateChecker.parseBeta(null))
-        assertNull(UpdateChecker.parseBeta(betaJson().put("enabled", false)))
-        assertNull(UpdateChecker.parseBeta(betaJson().apply { remove("latest_version_code") }))
-        assertNull(UpdateChecker.parseBeta(betaJson().apply { remove("latest_version_name") }))
-        assertNull(
-            UpdateChecker.parseBeta(betaJson().apply { remove("download_url"); remove("github_apk_url") })
-        )
-    }
-
-    @Test
-    fun `unknown channel storage value defaults to stable`() {
-        assertEquals(UpdateChecker.Channel.STABLE, UpdateChecker.Channel.fromStorage(null))
-        assertEquals(UpdateChecker.Channel.STABLE, UpdateChecker.Channel.fromStorage("nightly"))
-        assertEquals(UpdateChecker.Channel.BETA, UpdateChecker.Channel.fromStorage("beta"))
-    }
-
-    private fun betaJson() = JSONObject()
-        .put("latest_version_code", 19)
-        .put("latest_version_name", "2.4.0-beta1")
-        .put("download_url", "https://github.com/huangder/Lumi_Books/releases/tag/Glow-beta1")
-        .put("github_apk_url", "https://github.com/huangder/Lumi_Books/releases/download/Glow-beta1/app-universal-release.apk")
-
-    private fun channelConfig(stableCode: Long, betaCode: Long) = UpdateChecker.UpdateConfig(
-        latestVersion = "2.3.11",
-        latestVersionCode = stableCode,
-        releaseUrl = "https://github.com/huangder/Lumi_Books/releases/tag/Filmy",
-        updateTitle = "",
-        updateMessage = "",
-        changelog = "",
-        forceUpdateBelowVersionCode = 0L,
-        termsVersion = 0,
-        privacyVersion = 0,
-        notice = null,
-        beta = UpdateChecker.BetaRelease(
-            versionName = "2.4.0-beta1",
-            versionCode = betaCode,
-            releaseUrl = BETA_RELEASE,
-            title = "",
-            message = "",
-            changelog = ""
-        )
-    )
-
-    private companion object {
-        const val BETA_RELEASE = "https://github.com/huangder/Lumi_Books/releases/tag/Glow-beta1"
+    fun `official manifest or incomplete release cannot advertise a Community download`() {
+        val validTag = "v2.3.12-beta.8"
+        val officialAsset = JSONObject().put("name", "app-universal-release.apk")
+            .put("state", "uploaded").put("size", 1000)
+        val incorrect = betaRelease(validTag, withApk = false)
+        incorrect.getJSONArray("assets").put(officialAsset)
+        assertNull(UpdateChecker.selectLatestPublishedBeta(JSONArray().put(incorrect)))
+        val valid = betaRelease(validTag)
+        val asset = valid.getJSONArray("assets").getJSONObject(0)
+        asset.put("state", "new")
+        assertNull(UpdateChecker.selectLatestPublishedBeta(JSONArray().put(valid)))
+        asset.put("state", "uploaded").put("size", 0)
+        assertNull(UpdateChecker.selectLatestPublishedBeta(JSONArray().put(valid)))
+        assertNull(UpdateChecker.selectLatestPublishedBeta(JSONArray().put(betaRelease("Glow-beta1"))))
+        assertNull(UpdateChecker.selectLatestPublishedBeta(JSONArray().put(betaRelease(validTag, draft = true))))
+        assertNull(UpdateChecker.selectLatestPublishedBeta(JSONArray().put(betaRelease(validTag, prerelease = false))))
     }
 
     @Test

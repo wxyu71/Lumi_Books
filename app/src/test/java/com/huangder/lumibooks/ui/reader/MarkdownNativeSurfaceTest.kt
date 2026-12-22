@@ -40,7 +40,7 @@ class MarkdownNativeSurfaceTest {
         compose.setContent {
             root = LocalView.current
             MarkdownNativeReader(source, ReaderUiState(), Typeface.DEFAULT, android.graphics.Color.BLACK,
-                android.graphics.Color.WHITE, false, true, null, notes.value, null, 0,
+                android.graphics.Color.WHITE, false, true, null, notes.value, null, selectionClearToken = 0,
                 onPage = { _, _, _ -> }, onSelection = { selection = it }, onLink = {}, onMenu = {},
                 onNavigation = {}, onTurnReady = {}, onTextReady = {}, onPaginationReady = {},
                 onError = { throw AssertionError(it) }, modifier = Modifier.fillMaxSize())
@@ -90,7 +90,7 @@ class MarkdownNativeSurfaceTest {
             CompositionLocalProvider(LocalAppTheme provides if (glass.value) "liquid_glass" else "lumi",
                 LocalMotionEnabled provides false) {
                 MarkdownNativeReader(source, ReaderUiState(), Typeface.DEFAULT, android.graphics.Color.BLACK,
-                    android.graphics.Color.WHITE, false, scroll.value, null, emptyList(), null, 0,
+                    android.graphics.Color.WHITE, false, scroll.value, null, emptyList(), null, selectionClearToken = 0,
                     onPage = { _, _, value -> locator = value }, onSelection = {}, onLink = {}, onMenu = {},
                     onNavigation = {}, onTurnReady = {}, onTextReady = {}, onPaginationReady = {},
                     onError = { errors.add(it) }, modifier = Modifier.fillMaxSize())

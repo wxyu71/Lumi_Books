@@ -51,8 +51,10 @@ class ReadingInsightsScreenTest {
 
     @Test
     fun statisticsCanPrepareContentBeforeThePageIsComposed() {
-        val context = RuntimeEnvironment.getApplication()
-        model = StatisticsViewModel(ReadingInsightsFixtures.repository, ReadingInsightsFixtures.library, DataStoreManager(context))
+        model = StatisticsViewModel.forTesting(
+            ReadingInsightsFixtures.repository, ReadingInsightsFixtures.library,
+            flowOf(30), flowOf(ReadingInsightsFixtures.today)
+        )
 
         compose.runOnIdle { model.prepare() }
 

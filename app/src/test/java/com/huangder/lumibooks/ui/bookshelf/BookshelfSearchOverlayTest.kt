@@ -51,7 +51,7 @@ class BookshelfSearchOverlayTest {
                         expandedBookId = null, deletingBookIds = emptySet(), syncedBookIds = emptySet(),
                         downloadStates = emptyMap(), launcherBounds = Rect.Zero,
                         onQueryChange = {}, onDismiss = {}, onExpandedBookChange = {}, onBookClick = {},
-                        onEditInfo = {}, onBookDetails = {}, onMoveToFolder = {}, onDelete = {},
+                        onBookDetails = {}, onMoveToFolder = {}, onDelete = {},
                         onFavorite = {}, onCustomCover = {}, onRemoveCustomCover = {}, onTags = {},
                         onBookmarksNotes = {}, onExportBook = {}, onToggleReadStatus = {}
                     )

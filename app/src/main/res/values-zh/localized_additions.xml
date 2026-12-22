@@ -235,7 +235,6 @@
     <string name="reader_settings_page_image">页面与图片</string>
     <string name="reader_settings_page_image_summary">漫画模式、页面裁切和图片调整</string>
     <string name="reader_settings_text_layout">文字排版</string>
-    <string name="reader_settings_text_layout_summary">对齐方式和文字布局</string>
     <string name="reader_settings_text_spacing">文字间距</string>
     <string name="reader_settings_text_spacing_summary">行距、字距、段落间距和缩进</string>
     <string name="reader_settings_page_layout">页面边距</string>

@@ -2923,7 +2923,7 @@ class TtsControllerTest {
     @Test fun externalAudioFollowsThreePagesInsideOneClauseWithoutRestarting() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val engine = FakePlaybackEngine(isExternal = true, canResumeWithoutRestart = true)
-            .apply { totalPcmFrames = 1000L }
+            .apply { pcmFrameCount = 1000L }
         val controller = controller(FakePlaybackEngine(), engine, FakeSettingsStore(TtsProviderSelection.AiModel))
         try {
             val firstPage = TtsPageLocation(0, 0)
@@ -2982,7 +2982,7 @@ class TtsControllerTest {
     @Test fun disablingPageFollowDoesNotFreezeTheSpokenCursor() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val engine = FakePlaybackEngine(isExternal = true, canResumeWithoutRestart = true)
-            .apply { totalPcmFrames = 1000L }
+            .apply { pcmFrameCount = 1000L }
         val controller = controller(FakePlaybackEngine(), engine, FakeSettingsStore(TtsProviderSelection.AiModel))
         try {
             controller.start("book", FakePageSource(
@@ -3010,7 +3010,7 @@ class TtsControllerTest {
     @Test fun relayoutReanchorsTheNextUtteranceAtTheConsumedSourceOffset() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val engine = FakePlaybackEngine(isExternal = true, canResumeWithoutRestart = true)
-            .apply { totalPcmFrames = 1000L }
+            .apply { pcmFrameCount = 1000L }
         val controller = controller(FakePlaybackEngine(), engine, FakeSettingsStore(TtsProviderSelection.AiModel))
         val source = FakePageSource(
             page(0, "Alpha", next = TtsPageLocation(0, 1)),
@@ -3136,9 +3136,6 @@ class TtsControllerTest {
         val submittedTexts = mutableListOf<String>()
         val queuedRequests = mutableListOf<Pair<String, String>>()
         private val queued = ArrayDeque<Pair<String, String>>()
-        var totalPcmFrames = 0L
-        override fun currentPcmFrameCount(): Long = totalPcmFrames
-        fun progress(utteranceId: String, frames: Long) = listener.onProgress(utteranceId, "test-audio", frames)
         var stopCalls = 0
         var failNextQueue = false
 
