@@ -7,8 +7,6 @@ import com.huangder.lumibooks.data.local.entity.AnnotationTagEntity
 import com.huangder.lumibooks.data.local.entity.TagGroupEntity
 import com.huangder.lumibooks.data.sync.SyncIdentityStore
 import com.huangder.lumibooks.domain.model.TagTypes
-import com.huangder.lumibooks.edition.PremiumAccess
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -25,18 +23,11 @@ import org.robolectric.annotation.Config
 class TagBatchPersistenceTest {
     private lateinit var db: AppDatabase
     private lateinit var repository: TagManagementRepository
-    private val access = object : PremiumAccess {
-        override val unlocked = MutableStateFlow(true)
-        override fun isUnlocked() = unlocked.value
-        override fun canAddRemoteSource(count: Int) = true
-        override fun start() = Unit
-    }
-
     @Before fun setUp() {
         db = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), AppDatabase::class.java).build()
         val sync = SyncIdentityStore(db.syncStateDao())
         val reading = ReadingRepositoryImpl(db.readingRecordDao(), db.bookmarkDao(), db.noteDao(), db.syncStateDao(), sync, db)
-        repository = TagManagementRepository(db, access, reading, TagRepositoryImpl(db.tagDao(), db.syncStateDao(), sync))
+        repository = TagManagementRepository(db, reading, TagRepositoryImpl(db.tagDao(), db.syncStateDao(), sync))
     }
 
     @After fun tearDown() = db.close()
@@ -78,10 +69,9 @@ class TagBatchPersistenceTest {
         assertTrue(db.tagDao().getAllTagsSnapshot().isEmpty())
     }
 
-    @Test fun lockedAccessRejectsBatch() = runBlocking {
-        access.unlocked.value = false
-        assertEquals("premium_required", repository.createTags(TagTypes.BOOK, listOf("One", "Two")).message)
-        assertTrue(db.tagDao().getAllTagsSnapshot().isEmpty())
+    @Test fun communityBatchWorksWithoutAnEntitlement() = runBlocking {
+        assertTrue(repository.createTags(TagTypes.BOOK, listOf("One", "Two")).success)
+        assertEquals(setOf("One", "Two"), db.tagDao().getAllTagsSnapshot().map { it.name }.toSet())
     }
 
     private suspend fun addGroup(type: String, id: String) {

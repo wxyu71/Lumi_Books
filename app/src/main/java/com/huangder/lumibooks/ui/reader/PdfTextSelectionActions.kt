@@ -135,7 +135,7 @@ internal fun PdfSelectionActionSheets(
         hasSearched = searched,
         onQueryChange = actions::updateQuery,
         onSearch = actions::submitSearch,
-        onResultClick = ::openResult,
+        onResultClick = { result -> openResult(actions.searchResults.matches.indexOf(result)) },
         onDismiss = {
             if (actions.searchResults.selectedIndex >= 0) actions.searchVisible = false else actions.closeSearch()
         }

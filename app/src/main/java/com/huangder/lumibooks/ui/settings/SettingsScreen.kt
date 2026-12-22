@@ -69,7 +69,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import com.huangder.lumibooks.ui.components.DisclosureChevron
-import com.huangder.lumibooks.ui.components.GroupedCard
 import com.huangder.lumibooks.ui.theme.cardOutline
 import com.huangder.lumibooks.ui.components.GroupedRowDivider
 import com.huangder.lumibooks.ui.components.SettingsIconTile
@@ -462,32 +461,6 @@ internal fun CategoryItem(
         }
         DisclosureChevron()
     }
-}
-
-@Composable
-private fun SettingsCategoryGroup(content: @Composable () -> Unit) {
-    when {
-        LocalUseMaterial3Theme.current -> {
-            val shape = MaterialTheme.shapes.extraLarge
-            Column(Modifier.fillMaxWidth().padding(horizontal = AppSpace.page).cardOutline(shape).clip(shape)) {
-                content()
-            }
-        }
-        usesFlatLumiChrome() -> {
-            val shape = AppRoundedCornerShape(AppRadius.lg)
-            Column(
-                Modifier.fillMaxWidth().padding(horizontal = AppSpace.page)
-                    .clip(shape).lumiCardSurface(shape = shape, fallbackOutline = AppColors.Divider)
-            ) { content() }
-        }
-        else -> GroupedCard { content() }
-    }
-}
-
-@Composable
-private fun SettingsGroupDivider() {
-    if (LocalUseMaterial3Theme.current) Spacer(Modifier.height(2.dp))
-    else GroupedRowDivider(startInset = 54.dp)
 }
 
 /** Divider of tiled rows, aligned with the label after the tile. */

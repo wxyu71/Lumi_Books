@@ -94,7 +94,7 @@ class TagManagementRepository @Inject constructor(
     }
 
     internal suspend fun createTags(type: String, names: List<String>, groupId: String? = null): TagOperationResult =
-        operation(type, premiumOnly = true) {
+        operation(type) {
             val cleaned = names.map(TagNameValidator::clean)
             if (cleaned.isEmpty() || cleaned.any { !validTagName(type, it) }) return@operation failure("invalid_name")
             if (!validGroup(type, groupId)) return@operation failure("invalid_group")

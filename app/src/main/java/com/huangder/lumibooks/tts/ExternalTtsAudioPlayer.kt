@@ -89,7 +89,7 @@ class ExternalTtsAudioPlayer(
         abandonFocus()
         if (!allow && track != null && !paused && !requestFocus()) {
             pause()
-            onFocusLost?.invoke()
+            onFocusChanged?.invoke(AudioManager.AUDIOFOCUS_LOSS)
         }
     }
 

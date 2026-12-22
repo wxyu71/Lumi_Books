@@ -1186,7 +1186,8 @@ class MainActivity : ComponentActivity() {
 
                         if (showSplash) {
                             SplashScreen(
-                                breathing = true,
+                                isDark = isDark,
+                                iconStyle = appUiIconStyle,
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .pointerInput(Unit) {

@@ -64,6 +64,7 @@ class SettingsSearchTest {
     @Test fun catalogOrdersExactResultsAndOmitsUnavailableControls() {
         val index = catalog().map { IndexedSetting(context, it) }
         assertEquals(index.size, index.map(IndexedSetting::id).distinct().size)
+        assertTrue(index.none { it.entry.title == R.string.category_sponsor || it.entry.title == R.string.category_feedback })
         assertEquals(R.string.category_webdav, findSettings(index, "  WEBdav ").first().entry.title)
         assertTrue(findSettings(index, "ziti").any { it.entry.title == R.string.label_app_font_size })
         assertTrue(findSettings(index, "zt").any { it.entry.title == R.string.label_app_font_size })

@@ -497,6 +497,7 @@ private fun ListeningMoreSettings(
     val engineTitle = stringResource(R.string.tts_full_engine)
     val pitchTitle = stringResource(R.string.tts_pitch_label)
     val pageSettings = stringResource(R.string.tts_page_settings_title)
+    val pauseMenu = ttsPauseDurationMenu(state.pauseDuration, actions.pauseDuration)
     ListeningPressControl(pageSettings, enabled, animated, foreground,
         modifier = Modifier.liquidGlassMenuAnchor(id), onClick = {
             onTouch()
@@ -511,7 +512,7 @@ private fun ListeningMoreSettings(
                 actions.engine(TtsProviderSelection.AiModel)
             }) else emptyList()
             val items = buildList {
-                add(ttsPauseDurationMenu(state.pauseDuration, actions.pauseDuration))
+                add(pauseMenu)
                 add(LiquidGlassMenuItem(engineTitle, subtitle = engineLabel, enabled = !state.engineBusy,
                     submenuItems = engineOptions))
                 if (state.androidEngine) {
