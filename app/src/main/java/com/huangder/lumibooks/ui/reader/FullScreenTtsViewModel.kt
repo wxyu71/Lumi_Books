@@ -10,6 +10,7 @@ import com.huangder.lumibooks.tts.*
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 data class ListeningSentence(val chapter: Int, val segment: TtsTextSegment) {
@@ -54,6 +55,22 @@ internal fun ListeningText.withRangeProgress(frame: TtsListeningFrame, range: Tt
     return copy(focus = focus, progress = if (length > 0) (offset.toFloat() / length).coerceIn(0f, 1f) else progress)
 }
 
+internal fun ListeningText.withSpokenClause(clause: TtsTextSegment, length: Int): ListeningText {
+    val offset = clause.startCharacterOffset
+    val index = sentences.indexOfLast { it.segment.startCharacterOffset <= offset }
+    val row = sentences.getOrNull(index)
+    // A seek or a sentence carried over a page boundary can start inside a chapter row.
+    val rows = if (row != null && offset < row.segment.endCharacterOffset) {
+        if (row.segment.text == clause.text) sentences
+        else sentences.toMutableList().apply { this[index] = ListeningSentence(chapter, clause) }
+    } else {
+        sentences.toMutableList().apply { add(index + 1, ListeningSentence(chapter, clause)) }
+    }
+    val focusIndex = if (row == null || offset >= row.segment.endCharacterOffset) index + 1 else index
+    return copy(sentences = rows, focus = focusIndex,
+        progress = if (length > 0) (offset.toFloat() / length).coerceIn(0f, 1f) else progress)
+}
+
 @HiltViewModel
 class FullScreenTtsViewModel @Inject constructor(
     private val savedState: SavedStateHandle,
@@ -89,7 +106,7 @@ class FullScreenTtsViewModel @Inject constructor(
             }
             emit(rows.withRangeProgress(frame, frame.utterance))
         }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, ListeningText())
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Eagerly, ListeningText())
 
     init {
         if (isCurrentSession()) controller.setFullscreenVisible(sessionId, true)

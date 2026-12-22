@@ -1,5 +1,7 @@
 package com.huangder.lumibooks.ui.settings
 
+import com.huangder.lumibooks.ui.NewFeature
+
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -22,7 +24,8 @@ fun ListeningPreferencesDetail(viewModel: SettingsViewModel) {
         uiState,
         viewModel::saveTtsStartChoice,
         viewModel::saveTtsReaderResumeChoice,
-        viewModel::saveTtsContinueOnReaderExit
+        viewModel::saveTtsContinueOnReaderExit,
+        viewModel::saveTtsAllowConcurrentPlayback
     )
 }
 
@@ -31,7 +34,8 @@ internal fun ListeningPreferencesContent(
     uiState: SettingsUiState,
     onStartChoice: (TtsStartChoice?) -> Unit,
     onResumeChoice: (TtsReaderResumeChoice?) -> Unit,
-    onContinueOnExit: (Boolean?) -> Unit
+    onContinueOnExit: (Boolean?) -> Unit,
+    onAllowConcurrentPlayback: (Boolean) -> Unit = {}
 ) {
     var showStartDialog by remember { mutableStateOf(false) }
     var showResumeDialog by remember { mutableStateOf(false) }
@@ -60,18 +64,29 @@ internal fun ListeningPreferencesContent(
         sectionKey = "listening_behavior"
     )
     DetailCard {
+        SettingsSwitchRow(
+            label = stringResource(R.string.tts_allow_concurrent_playback),
+            searchLabel = R.string.tts_allow_concurrent_playback,
+            newFeature = NewFeature.LISTENING_CONCURRENT,
+            checked = uiState.ttsAllowConcurrentPlayback,
+            onCheckedChange = onAllowConcurrentPlayback
+        )
+        SettingsDivider()
         SettingsNavigationRow(
             label = stringResource(R.string.tts_start_setting),
+            searchLabel = R.string.tts_start_setting,
             value = startOptions.first { it.first == uiState.ttsStartChoice }.second
         ) { showStartDialog = true }
         SettingsDivider()
         SettingsNavigationRow(
             label = stringResource(R.string.tts_listening_resume_setting),
+            searchLabel = R.string.tts_listening_resume_setting,
             value = resumeOptions.first { it.first == uiState.ttsReaderResumeChoice }.second
         ) { showResumeDialog = true }
         SettingsDivider()
         SettingsNavigationRow(
             label = stringResource(R.string.tts_exit_setting),
+            searchLabel = R.string.tts_exit_setting,
             value = exitOptions.first { it.first == uiState.ttsContinueOnReaderExit }.second
         ) { showExitDialog = true }
     }

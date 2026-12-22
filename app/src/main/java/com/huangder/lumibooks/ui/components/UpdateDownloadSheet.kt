@@ -31,7 +31,8 @@ import com.huangder.lumibooks.ui.theme.AppType
 internal fun UpdateDownloadSheet(
     githubUrl: String,
     onDismiss: () -> Unit,
-    onOpenChannel: (String) -> Unit
+    onOpenChannel: (String) -> Unit,
+    @Suppress("UNUSED_PARAMETER") isBeta: Boolean = true
 ) {
     val githubBackground = if (AppColors.CardBg.luminance() < 0.5f) Color.White else Color.Black
     val githubForeground = if (githubBackground == Color.Black) Color.White else Color.Black

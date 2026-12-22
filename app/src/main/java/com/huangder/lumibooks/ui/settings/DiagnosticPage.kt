@@ -1,5 +1,6 @@
 package com.huangder.lumibooks.ui.settings
 
+import com.huangder.lumibooks.ui.components.GlassActionRow
 import com.huangder.lumibooks.ui.icons.ControlIcon
 
 import com.huangder.lumibooks.ui.components.AppDialogAction
@@ -498,7 +499,7 @@ private fun DiagnosticComposer(
         }
         if (isGenerating) Text(stringResource(R.string.diagnostic_generating), color = AppColors.TextSecondary)
         if (hasGeneratedFile) {
-            Row(
+            GlassActionRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(AppSpace.sm)
             ) {

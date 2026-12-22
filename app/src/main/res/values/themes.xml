@@ -37,7 +37,9 @@
         <item name="android:activityCloseExitAnimation">@null</item>
     </style>
 
-    <style name="Theme.EBookReader.Page" parent="Theme.EBookReader">
+    <style name="Theme.EBookReader.Page" parent="Theme.EBookReader" />
+
+    <style name="Theme.EBookReader.Page.Push" parent="Theme.EBookReader.Page">
         <item name="lumiPagePush">true</item>
     </style>
 

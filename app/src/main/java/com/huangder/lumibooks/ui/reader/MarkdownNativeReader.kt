@@ -1,4 +1,7 @@
 package com.huangder.lumibooks.ui.reader
+
+import com.huangder.lumibooks.domain.model.ReaderPunctuationWidth
+import com.huangder.lumibooks.util.readerLetterSpacingEm
 import com.huangder.lumibooks.domain.model.LongPressSelectionRange
 import com.huangder.lumibooks.domain.model.selectionRangeAt
 
@@ -6,6 +9,9 @@ import android.content.Context
 import android.graphics.Typeface
 import android.text.SpannableStringBuilder
 import android.text.Spanned
+import com.huangder.lumibooks.ui.reader.engine.TtsSentenceHighlightSpan
+import com.huangder.lumibooks.ui.reader.engine.TtsHighlightAppearance
+import com.huangder.lumibooks.tts.TtsHighlightStyle
 import android.text.style.BackgroundColorSpan
 import android.text.style.URLSpan
 import android.util.TypedValue
@@ -19,12 +25,16 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.huangder.lumibooks.domain.model.Note
 import com.huangder.lumibooks.domain.model.ReaderTextAlignment
+import com.huangder.lumibooks.ui.reader.engine.ReaderLineGeometry
 import com.huangder.lumibooks.ui.reader.engine.ReaderSelectionMagnifier
+import com.huangder.lumibooks.ui.reader.engine.lensTextCenter
 import com.huangder.lumibooks.ui.reader.engine.ReaderMagnifierSink
 import com.huangder.lumibooks.ui.reader.engine.ReaderNoteMarker
 import com.huangder.lumibooks.ui.reader.engine.ReaderNoteMarkerSpan
 import com.huangder.lumibooks.ui.reader.engine.ReaderNoteMarkers
 import com.huangder.lumibooks.ui.reader.engine.hasReaderNoteMarker
+import com.huangder.lumibooks.ui.reader.engine.addListeningGuideBounds
+import com.huangder.lumibooks.ui.reader.engine.drawReaderGuideBand
 import com.huangder.lumibooks.util.markdown.MarkdownLocatorMigration
 import com.huangder.lumibooks.util.markdown.native.*
 import kotlinx.coroutines.*
@@ -59,6 +69,7 @@ internal fun MarkdownNativeReaderContent(
     onVisibleCharacters: (List<ReaderVisibleCharacters>) -> Unit = {},
     ttsFollowEnabled: Boolean = false,
     ttsFollowPosition: TtsSentencePosition? = ttsSentence,
+    ttsHighlightStyle: TtsHighlightStyle = TtsHighlightStyle.TEXT,
     onSelection: (EpubSelectionInfo) -> Unit,
     onLink: (String) -> Unit,
     onNoteMarker: (noteText: String, anchorWindowX: Float, anchorWindowY: Float) -> Unit = { _, _, _ -> },
@@ -119,7 +130,7 @@ internal fun MarkdownNativeReaderContent(
         view.configure(state, typeface, color, dark, continuous)
         view.annotationStyle = state.annotationStyle
         view.setNotes(notes)
-        view.setTts(ttsSentence, ttsFollowEnabled, ttsFollowPosition)
+        view.setTts(ttsSentence, ttsFollowEnabled, TtsHighlightAppearance.onPaper(paperColor, ttsHighlightStyle), ttsFollowPosition)
         view.clearSelection(selectionClearToken)
         view.navigate(navigation)
     }, onRelease = { view -> view.release(); onTurnReady(null); onTextReady(null) })
@@ -130,7 +141,8 @@ private data class SurfaceConfig(val fontSize: Float, val typeface: Typeface, va
     val lineHeight: Float, val spacing: Float, val paragraph: Float,
     val left: Float, val top: Float, val right: Float, val bottom: Float, val continuous: Boolean,
     val indent: Float, val alignment: com.huangder.lumibooks.domain.model.ReaderTextAlignment,
-    val edgeTapMode: com.huangder.lumibooks.domain.model.ReaderEdgeTapMode, val eInk: Boolean)
+    val edgeTapMode: com.huangder.lumibooks.domain.model.ReaderEdgeTapMode, val eInk: Boolean,
+    val punctuationWidth: ReaderPunctuationWidth)
 
 /** Ignore padding and line-end whitespace: TextView's offset API clamps both to text. */
 internal fun markdownAnnotationAt(view: TextView, offset: Int, notes: List<Note>, x: Float, y: Float): Note? {
@@ -218,6 +230,11 @@ internal fun markdownWordRange(text: CharSequence, offset: Int): IntRange? {
 internal class MarkdownNativeSurface(context: Context, private val source: MarkdownBlockSource) : FrameLayout(context) {
     var selectionAccent: Int = android.graphics.Color.BLACK
     var paperColor: Int = android.graphics.Color.WHITE
+        set(value) {
+            if (field == value) return
+            field = value
+            if (tts != null) applySelection()
+        }
     var motionEnabled = true
     var transition = "slide"
     var transitionDuration = 260
@@ -279,8 +296,9 @@ internal class MarkdownNativeSurface(context: Context, private val source: Markd
             textOwners.keys.forEach { (it as? MarkdownAnnotationTextView)?.annotationStyle = value }
         }
     private var tts: TtsSentencePosition? = null
-    private var followTts = false
     private var ttsFollowPosition: TtsSentencePosition? = null
+    private var ttsHighlight = TtsHighlightAppearance.onPaper(android.graphics.Color.WHITE)
+    private var followTts = false
     private var manualScrollPending = false
     private var searchRange: IntRange? = null
     private val history = ArrayDeque<Int>()
@@ -321,7 +339,7 @@ internal class MarkdownNativeSurface(context: Context, private val source: Markd
     private class SelectedRangeSpan(color: Int) : BackgroundColorSpan(color)
     private class ReadingRangeSpan(color: Int) : BackgroundColorSpan(color)
 
-    private data class SelectionAnchor(val point: android.graphics.PointF, val lineHeight: Float)
+    private data class SelectionAnchor(val point: android.graphics.PointF, val lineHeight: Float, val centerY: Float)
     private fun selectionAnchor(offset: Int, trailing: Boolean = false): SelectionAnchor? {
         val location = IntArray(2); getLocationOnScreen(location)
         for ((view, start) in textOwners) {
@@ -340,7 +358,8 @@ internal class MarkdownNativeSurface(context: Context, private val source: Markd
             } else layout.getPrimaryHorizontal(local)
             val point = android.graphics.PointF(screen[0] - location[0] + view.totalPaddingLeft - view.scrollX + x,
                 screen[1] - location[1] + view.totalPaddingTop - view.scrollY + layout.getLineBottom(line).toFloat())
-            if (point.y in paddingTop.toFloat()..(height - paddingBottom).toFloat()) return SelectionAnchor(point, lineHeight)
+            if (point.y in paddingTop.toFloat()..(height - paddingBottom).toFloat()) return SelectionAnchor(
+                point, lineHeight, point.y - layout.getLineBottom(line) + lensTextCenter(layout, line))
         }
         return null
     }
@@ -348,7 +367,7 @@ internal class MarkdownNativeSurface(context: Context, private val source: Markd
     internal fun setMagnifierSinkForTest(sink: ReaderMagnifierSink) { selectionMagnifier.sinkOverride = sink }
     private fun showHandleMagnifier() {
         val anchor = selectionAnchor(if (draggingHandle == 1) selectionStartGlobal else selectionEndGlobal, draggingHandle == 2) ?: return
-        selectionMagnifier.showAt(anchor.point.x, anchor.point.y - anchor.lineHeight / 2f, anchor.lineHeight)
+        selectionMagnifier.showAt(anchor.point.x, anchor.centerY, anchor.lineHeight)
     }
     private fun finishHandleDrag() {
         if (draggingHandle == 0) return
@@ -358,6 +377,7 @@ internal class MarkdownNativeSurface(context: Context, private val source: Markd
         selectionDragging(false)
     }
     private fun applySelection() {
+        val spoken = tts?.takeIf { it.chapterIndex == 0 && !ttsHighlight.style.lineBand }
         for ((view, start) in textOwners) {
             // Compose's AndroidViewsHandler can have an empty global visible rect
             // while it draws this AndroidView normally. Refresh attached buffers,
@@ -367,7 +387,14 @@ internal class MarkdownNativeSurface(context: Context, private val source: Markd
             applyMarkdownAnnotationSpans(text, start, notes, source.document.text)
             text.getSpans(0, text.length, SelectedRangeSpan::class.java).forEach(text::removeSpan)
             text.getSpans(0, text.length, ReadingRangeSpan::class.java).forEach(text::removeSpan)
-            listOfNotNull(tts?.let { it.startOffset until it.endOffset }, searchRange).forEach { range ->
+            text.getSpans(0, text.length, TtsSentenceHighlightSpan::class.java).forEach(text::removeSpan)
+            if (spoken != null) {
+                val a = maxOf(start, spoken.startOffset)
+                val b = minOf(start + text.length, spoken.endOffset)
+                if (a < b) text.setSpan(TtsSentenceHighlightSpan(ttsHighlight),
+                    a - start, b - start, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            searchRange?.let { range ->
                 val a = maxOf(start, range.first); val b = minOf(start + text.length, range.last + 1)
                 if (a < b) text.setSpan(ReadingRangeSpan(0x557fbb77), a - start, b - start, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
@@ -462,16 +489,50 @@ internal class MarkdownNativeSurface(context: Context, private val source: Markd
 
     override fun dispatchDraw(canvas: android.graphics.Canvas) {
         super.dispatchDraw(canvas)
+        drawListeningGuideFrame(canvas)
         noteMarkers = collectNoteMarkers()
         val markerColor = provider?.style?.render?.color ?: android.graphics.Color.BLACK
         noteMarkers.forEach { ReaderNoteMarkers.draw(canvas, it.rect, markerColor) }
-        if (selectionStartGlobal < 0) return
+        if (selectionStartGlobal < 0 || selectionMagnifier.isShowing) return
         handlePaint.color = selectionAccent
         val radius = 7f * resources.displayMetrics.density
         listOf(selectionPoint(selectionStartGlobal), selectionPoint(selectionEndGlobal, true)).forEach { point ->
             if (point != null) canvas.drawCircle(point.x, point.y + radius, radius, handlePaint)
         }
     }
+
+    private fun drawListeningGuideFrame(canvas: android.graphics.Canvas) {
+        val spoken = tts?.takeIf { it.chapterIndex == 0 } ?: return
+        if ((!ttsHighlight.style.focus && !ttsHighlight.style.lineBand) || transitionView != null) return
+        val density = resources.displayMetrics.density
+        val clip = canvas.clipBounds
+        val top = maxOf(clip.top, paddingTop)
+        val bottom = minOf(clip.bottom, height - paddingBottom)
+        if (top >= bottom) return
+        val origin = IntArray(2).also(::getLocationOnScreen)
+        val location = IntArray(2)
+        val bounds = android.graphics.RectF()
+        for ((view, start) in textOwners) {
+            if (!view.isAttachedToWindow || !view.isShown) continue
+            val layout = view.layout ?: continue
+            val localStart = maxOf(0, spoken.startOffset - start)
+            val localEnd = minOf(view.text.length, spoken.endOffset - start)
+            if (localStart >= localEnd) continue
+            view.getLocationOnScreen(location)
+            val offsetX = (location[0] - origin[0] + view.totalPaddingLeft - view.scrollX).toFloat()
+            val offsetY = (location[1] - origin[1] + view.totalPaddingTop - view.scrollY).toFloat()
+            val geometry = (view as? MarkdownAnnotationTextView)?.geometryFor(layout)
+                ?: ReaderLineGeometry(layout, view.text)
+            addListeningGuideBounds(bounds, layout, geometry, localStart until localEnd, density, offsetX, offsetY)
+        }
+        if (bounds.isEmpty) return
+        val save = canvas.save()
+        canvas.clipRect(0, top, width, bottom)
+        if (ttsHighlight.style.focus) com.huangder.lumibooks.ui.reader.engine.drawListeningFocus(canvas, bounds, ttsHighlight.shade)
+        if (ttsHighlight.style.lineBand) drawReaderGuideBand(canvas, bounds, density, ttsHighlight.color)
+        canvas.restoreToCount(save)
+    }
+
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (handleNoteMarkerTouch(event)) return true
         touchSession.record(event, scrolling || (recycler?.scrollState ?: RecyclerView.SCROLL_STATE_IDLE) != RecyclerView.SCROLL_STATE_IDLE)
@@ -598,7 +659,8 @@ internal class MarkdownNativeSurface(context: Context, private val source: Markd
                     if (config?.continuous != true && abs(dx) > 60 * density && abs(dx) > abs(dy)) turn(if (dx < 0) 1 else -1)
                     else if (config?.continuous != true && abs(dy) > 60 * density && abs(dy) > abs(dx)) turn(if (dy < 0) 1 else -1)
                     else if (abs(dx) < 12 * density && abs(dy) < 12 * density) {
-                        if (config?.continuous == true || event.x in width * .25f..width * .75f) {
+                        if (touchSession.menuAllowed && ReaderTapZoneHook.dispatch(event.x, event.y, width, height)) Unit
+                        else if (config?.continuous == true || event.x in width * .25f..width * .75f) {
                             if (touchSession.menuAllowed) menu()
                         }
                         else {
@@ -695,7 +757,7 @@ internal class MarkdownNativeSurface(context: Context, private val source: Markd
             readerPaginationFontKey(context, state.fontType, state.customFontPath, state.bodyFontWeight)
         val value = SurfaceConfig(state.fontSize, typeface, color, dark, state.lineHeight,
             state.letterSpacing, state.paragraphSpacing, state.marginLeftDp, state.marginTopDp,
-            state.marginRightDp, state.marginBottomDp, continuous, state.firstLineIndent, state.textAlignment, state.readerEdgeTapMode, state.eInkModeEnabled)
+            state.marginRightDp, state.marginBottomDp, continuous, state.firstLineIndent, state.textAlignment, state.readerEdgeTapMode, state.eInkModeEnabled, state.punctuationWidth)
         if (initialRestore) { savedRestore = state.epubLocatorJson; savedFraction = state.pendingPageFraction }
         if (value == config && previousIdentity == paginationIdentity) return
         val colorOnly = previousIdentity == paginationIdentity && config?.copy(color = value.color,
@@ -728,14 +790,14 @@ internal class MarkdownNativeSurface(context: Context, private val source: Markd
         val scaled = resources.displayMetrics.scaledDensity
         setPadding((c.left * density).toInt(), (c.top * density).toInt(), (c.right * density).toInt(), (c.bottom * density).toInt())
         val style = MarkdownRenderStyle((width - paddingLeft - paddingRight).coerceAtLeast(1),
-            (height - paddingTop - paddingBottom).coerceAtLeast(1), c.fontSize * scaled, c.color, c.dark, (c.paragraph * density).toInt(), c.indent)
+            (height - paddingTop - paddingBottom).coerceAtLeast(1), c.fontSize * scaled, c.color, c.dark, (c.paragraph * density).toInt(), c.indent, c.punctuationWidth)
         val alignment = when (c.alignment) {
             com.huangder.lumibooks.domain.model.ReaderTextAlignment.CENTER -> android.text.Layout.Alignment.ALIGN_CENTER
             com.huangder.lumibooks.domain.model.ReaderTextAlignment.RIGHT -> android.text.Layout.Alignment.ALIGN_OPPOSITE
             else -> android.text.Layout.Alignment.ALIGN_NORMAL
         }
         provider = MarkdownPageProvider(source, MarkdownPageStyle(style, c.typeface, c.lineHeight,
-            c.spacing * density / style.fontSize, alignment))
+            readerLetterSpacingEm(c.spacing * density, style.fontSize), alignment))
         if (initialRestore) {
             current = locatorOffset(savedRestore) ?: (savedFraction * source.document.text.length).toInt()
             initialRestore = false
@@ -902,7 +964,8 @@ internal class MarkdownNativeSurface(context: Context, private val source: Markd
                 }
             }
             override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
-                if (noteMarkers.isNotEmpty() || notes.any { it.hasReaderNoteMarker() }) invalidate()
+                if ((tts != null && (ttsHighlight.style.focus || ttsHighlight.style.lineBand)) ||
+                    noteMarkers.isNotEmpty() || notes.any { it.hasReaderNoteMarker() }) invalidate()
                 if (manualScrollPending) visibleCharactersChanged(visibleTtsCharacters())
                 val index = manager.findFirstVisibleItemPosition()
                 if (index < 0) return
@@ -1076,6 +1139,7 @@ internal class MarkdownNativeSurface(context: Context, private val source: Markd
         val canvas = android.graphics.Canvas(it)
         canvas.drawColor(paperColor)
         super.dispatchDraw(canvas)
+        drawListeningGuideFrame(canvas)
     }
     private fun stopTransition() { interactiveJob?.cancel(); interactiveJob = null; interactiveDown?.recycle(); interactiveDown = null; interactiveLatest?.recycle(); interactiveLatest = null; transitionView?.let { it.release(); removeView(it) }; transitionView = null; turnPending = false }
     private inner class BlockHolder(val frame: FrameLayout) : RecyclerView.ViewHolder(frame) {
@@ -1419,6 +1483,7 @@ internal class MarkdownNativeSurface(context: Context, private val source: Markd
                             val at = getOffsetForPosition(event.x, event.y).coerceIn(0, text.length)
                             val url = text.getSpans(at, at, URLSpan::class.java).firstOrNull()?.url
                             if (url != null) link(url)
+                            else if (!tableCell && ReaderTapZoneHook.dispatch(event.x, event.y, width, height)) Unit
                             else if (tableCell || c.continuous || event.x in width * 0.25f..width * 0.75f) menu()
                             else {
                                 val action = if (event.x > width / 2) c.edgeTapMode.rightAction else c.edgeTapMode.leftAction
@@ -1543,14 +1608,22 @@ internal class MarkdownNativeSurface(context: Context, private val source: Markd
         }
     }
 
-    fun setTts(value: TtsSentencePosition?, follow: Boolean = false, position: TtsSentencePosition? = value) {
-        if (tts == value && followTts == follow && ttsFollowPosition == position) return
-        if (tts != value) {
+    fun setTts(value: TtsSentencePosition?, follow: Boolean = false,
+        appearance: TtsHighlightAppearance = TtsHighlightAppearance.onPaper(paperColor), position: TtsSentencePosition? = value) {
+        val positionChanged = tts != value
+        if (positionChanged || ttsHighlight != appearance) {
+            val hadTextHighlight = tts != null && !ttsHighlight.style.lineBand
             tts = value
-            applySelection()
+            ttsHighlight = appearance
+            if (hadTextHighlight || (value != null && !appearance.style.lineBand)) {
+                applySelection()
+            } else {
+                invalidate()
+            }
         }
-        followTts = follow
+        if (!positionChanged && followTts == follow && ttsFollowPosition == position) return
         ttsFollowPosition = position
+        followTts = follow
         if (position == null || config?.continuous != true) return
         postOnAnimation {
             if (tts != value || ttsFollowPosition != position || !scope.isActive || scrolling || manualScrollPending || restoringContinuous) return@postOnAnimation

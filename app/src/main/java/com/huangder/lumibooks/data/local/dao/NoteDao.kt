@@ -8,6 +8,7 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
 import com.huangder.lumibooks.data.local.entity.NoteEntity
+import com.huangder.lumibooks.data.local.model.BookLatestExcerpt
 import com.huangder.lumibooks.data.local.model.QuoteWidgetData
 import kotlinx.coroutines.flow.Flow
 
@@ -21,6 +22,9 @@ interface NoteDao {
 
     @Query("SELECT * FROM notes")
     suspend fun getAllNotes(): List<NoteEntity>
+
+    @Query("SELECT photoIds FROM notes WHERE photoIds != ''")
+    fun observePhotoReferences(): Flow<List<String>>
 
     /** Highlights, underlines and notes of every visible book; ink strokes share this table and are skipped. */
     @Query(
@@ -61,6 +65,15 @@ interface NoteDao {
             "ORDER BY notes.id"
     )
     fun observeWidgetQuotes(): Flow<List<QuoteWidgetData>>
+
+    /** Newest hand-made excerpt of every book, for the back of bookshelf tiles. */
+    @Query(
+        "SELECT n.bookId AS bookId, n.selectedText AS selectedText, n.note AS noteText FROM notes n " +
+            "WHERE n.id = (SELECT n2.id FROM notes n2 WHERE n2.bookId = n.bookId " +
+            "AND TRIM(n2.selectedText) <> '' AND n2.origin <> 'highlight_rule' " +
+            "ORDER BY n2.createdAt DESC, n2.id DESC LIMIT 1)"
+    )
+    fun observeLatestBookExcerpts(): Flow<List<BookLatestExcerpt>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertNote(note: NoteEntity)

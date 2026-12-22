@@ -7,6 +7,7 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.ImageSpan
 import android.text.style.LeadingMarginSpan
+import android.text.style.URLSpan
 import android.view.View
 import androidx.test.core.app.ApplicationProvider
 import com.huangder.lumibooks.ui.reader.engine.PageContentView
@@ -44,6 +45,126 @@ class EpubParagraphFormattingTest {
             formatted.getSpans(0, formatted.length, LeadingMarginSpan.Standard::class.java)
                 .isEmpty()
         )
+    }
+
+    @Test
+    fun changingIndentNormalizesAnchoredBodyAndKeepsLinkTargets() = withBook(
+        """<html><body><h1>第一章</h1>
+            <p id="first">　　<a id="nested"></a>&nbsp;第一段正文</p>
+            <p>　　<a id="second"></a>第二段正文</p>
+            <p><a href="#second">跳到第二段</a></p></body></html>"""
+    ) { parser ->
+        parser.paragraphSpacingDp = 4f
+        for (indent in listOf(2f, 0f, 1.5f)) {
+            parser.firstLineIndentChars = indent
+            parser.clearHtmlCache()
+            val preview = parser.getChapterContentPreview(0, 400, 0, 1000, 24f)
+            val full = parser.getChapterContent(0, 400, 0, 24f)
+            val pagination = parser.getChapterContentForPagination(0, 400, 200, 24f)
+            assertTrue(preview.isComplete)
+            for (text in listOf(preview.text, full, pagination)) {
+                assertEquals("第一章\n\n第一段正文\n\n第二段正文\n\n跳到第二段\n", text.toString())
+                val spanned = text as Spanned
+                for (paragraph in listOf("第一段正文", "第二段正文")) {
+                    val start = text.indexOf(paragraph)
+                    val span = spanned.getSpans(start, start + 1, LeadingMarginSpan::class.java)
+                        .singleOrNull()
+                    assertEquals((indent * 24f).roundToInt(), span?.getLeadingMargin(true) ?: 0)
+                }
+            }
+            assertEquals(full.indexOf("第一段正文"), parser.resolveLink(0, "#first")?.characterOffset)
+            assertEquals(full.indexOf("第一段正文"), parser.resolveLink(0, "#nested")?.characterOffset)
+            assertEquals(full.indexOf("第二段正文"), parser.resolveLink(0, "#second")?.characterOffset)
+        }
+    }
+
+    @Test
+    fun manualSpacingReplacesBlankPublisherParagraphsAndResetRestoresThem() = withBook(
+        """<html><body><p>&nbsp;</p><p>第一段</p><p>&nbsp;　</p>
+            <div>&#x200b;<br/></div><p id="next">　　<a href="#next">第二段</a></p>
+            <p><img src="illustration.svg"/></p></body></html>"""
+    ) { parser ->
+        parser.paragraphSpacingDp = 2f
+        val original = parser.getChapterContent(0, 410, 720, 24f)
+        assertTrue(original.contains('\u00a0'))
+        for (spacing in listOf(0f, 9f, 2f, 0f)) {
+            parser.paragraphSpacingDp = spacing
+            parser.paragraphSpacingEdited = true
+            val expected = listOf("第一段", "第二段", "\uFFFC")
+                .joinToString(if (spacing == 0f) "\n" else "\n\n", postfix = "\n")
+            val full = parser.getChapterContent(0, 410, 720, 24f, spacing)
+            val preview = parser.getChapterContentPreview(0, 410, 0, 1000, 24f, spacing).text
+            val counted = parser.getChapterContentForPagination(0, 410, 710, 24f, spacing)
+            for (text in listOf(full, preview, counted)) {
+                assertEquals(expected, text.toString())
+                val styled = text as Spanned
+                assertEquals(1, styled.getSpans(0, styled.length, ImageSpan::class.java).size)
+                val link = styled.getSpans(0, styled.length, URLSpan::class.java).single()
+                assertEquals(expected.indexOf("第二段"), styled.getSpanStart(link))
+                val gaps = styled.getSpans(0, styled.length, EpubParser.ParagraphLineHeightSpan::class.java)
+                assertEquals(if (spacing == 0f) 0 else 2, gaps.size)
+                gaps.forEach { assertEquals((spacing * context.resources.displayMetrics.density).toInt(), it.extraHeightPx) }
+            }
+            assertEquals(expected.indexOf("第二段"), parser.resolveLink(0, "#next")?.characterOffset)
+        }
+        parser.paragraphSpacingDp = 2f
+        parser.paragraphSpacingEdited = false
+        assertEquals(original.toString(), parser.getChapterContent(0, 410, 720, 24f).toString())
+        assertEquals(original.indexOf("第二段"), parser.resolveLink(0, "#next")?.characterOffset)
+    }
+
+    @Test
+    fun noAdditionalLineBetweenParagraphsAtZeroSpacingEvenAtBatchBoundary() {
+        val parser = EpubParser(context).apply { paragraphSpacingDp = 0f }
+        val long = "晴".repeat(8200)
+        val text = parser.formatParagraphFormattingForTest("$long\n\n　\u00a0\n\u200b\n　下段\n\n正文")
+        assertEquals("$long\n下段\n正文", text.toString())
+        val sample = parser.formatParagraphFormattingForTest("雨过\n　\n\u00a0\n天晴\n花开")
+        val layout = android.text.StaticLayout.Builder.obtain(sample, 0, sample.length,
+            android.text.TextPaint().apply { textSize = 24f }, 400)
+            .setLineSpacing(6f, 1.5f).setIncludePad(false).build()
+        assertEquals(3, layout.lineCount)
+        assertEquals(layout.getLineBaseline(2) - layout.getLineBaseline(1),
+            layout.getLineBaseline(1) - layout.getLineBaseline(0))
+    }
+
+    @Test
+    fun longChapterBatchesKeepIndentationSpacingAndAnchors() {
+        val rows = (0..640).map { "第$it 段，山谷里的树木有许多颜色，细雨过后脚边的苔藓也亮了起来。" }
+        val html = rows.joinToString("") { row ->
+            val anchor = row.substringAfter("第").substringBefore(" ")
+            """<p id="a$anchor">　　$row</p>"""
+        }
+        withBook("<html><body>$html</body></html>") { parser ->
+            parser.firstLineIndentChars = 2f
+            for (gap in listOf(4f, 0f)) {
+                parser.paragraphSpacingDp = gap
+                parser.clearHtmlCache()
+                val full = parser.getChapterContent(0, 410, 720, 20f) as Spanned
+                val expected = rows.joinToString(if (gap > 0) "\n\n" else "\n", postfix = "\n")
+                assertEquals(expected, full.toString())
+                assertEquals(rows.size, full.getSpans(0, full.length, LeadingMarginSpan::class.java).size)
+                assertEquals(if (gap > 0) rows.lastIndex else 0,
+                    full.getSpans(0, full.length, EpubParser.ParagraphLineHeightSpan::class.java).size)
+                for (i in listOf(0, 237, 390, 610, 640)) {
+                    assertEquals(expected.indexOf(rows[i]), parser.resolveLink(0, "#a$i")?.characterOffset)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aLinkAcrossParagraphsIsNeverSplitByFormattingBatches() {
+        val parser = EpubParser(context).apply { paragraphSpacingDp = 3f; firstLineIndentChars = 2f }
+        val source = SpannableStringBuilder("鸣".repeat(8150) + "\n\n" + "路".repeat(100) +
+            "\n\n" + "树".repeat(160) + "\n\n" + "池".repeat(9000))
+        val link = URLSpan("#trail")
+        source.setSpan(link, 8152, 8414, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        val result = parser.formatParagraphFormattingForTest(source) as Spanned
+        assertEquals(source.toString(), result.toString())
+        assertSame(link, result.getSpans(0, result.length, URLSpan::class.java).single())
+        assertEquals(8152, result.getSpanStart(link))
+        assertEquals(8414, result.getSpanEnd(link))
     }
 
     @Test
@@ -149,6 +270,30 @@ class EpubParagraphFormattingTest {
                     LeadingMarginSpan::class.java).isEmpty())
             }
         }
+    }
+
+    @Test
+    fun weReadFootnotesStayInlineAndResolveAlongsideLinkedFootnotes() = withBook(
+        """<html><body><p>正文<span class="reader_footer_note js_readerFooterNote"
+            data-wr-footernote="中文 &amp; &lt;cite&gt;English&lt;/cite&gt;"></span>后文<a epub:type="noteref" href="#fn">[1]</a></p>
+            <p>${"正文内容".repeat(100)}</p>
+            <p>下一段<span class="reader_footer_note" data-wr-footernote="第二条注释"></span>末尾</p>
+            <aside epub:type="footnote" id="fn">链接注释</aside></body></html>"""
+    ) { parser ->
+        val text = parser.getChapterContent(0) as Spanned
+        assertTrue(text.contains("正文注后文"))
+        assertTrue(text.contains("下一段注末尾"))
+        assertTrue(!text.contains("链接注释"))
+        val links = text.getSpans(0, text.length, URLSpan::class.java).sortedBy(text::getSpanStart)
+        assertEquals(3, links.size)
+        assertTrue(!parser.getChapterContentPreview(0, 320, 0, 70).isComplete)
+        assertEquals(
+            listOf("中文 & <cite>English</cite>", "链接注释", "第二条注释"),
+            links.map { link ->
+                assertTrue(parser.isFootnoteHref(0, link.url))
+                parser.resolveFootnoteText(0, link.url)
+            }
+        )
     }
 
     @Test

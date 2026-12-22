@@ -8,6 +8,7 @@ import com.huangder.lumibooks.domain.model.ReaderTextAlignment
 import com.huangder.lumibooks.ui.reader.engine.ResolvedReaderTypeface
 import com.huangder.lumibooks.ui.reader.engine.ReaderImageHit
 import com.huangder.lumibooks.tts.TtsPageChangeOrigin
+import com.huangder.lumibooks.tts.TtsHighlightStyle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -42,6 +43,7 @@ internal fun ContinuousScrollReader(
     marginTop: Float,
     marginBottom: Float,
     paragraphSpacing: Float,
+    paragraphSpacingOverridden: Boolean = false,
     firstLineIndent: Float,
     bionicReadingEnabled: Boolean,
     lineGuideEnabled: Boolean = false,
@@ -74,12 +76,18 @@ internal fun ContinuousScrollReader(
         com.huangder.lumibooks.domain.model.LongPressSelectionRange.DEFAULT,
     annotationStyle: com.huangder.lumibooks.ui.reader.engine.ReaderAnnotationStyle =
         com.huangder.lumibooks.ui.reader.engine.ReaderAnnotationStyle.DEFAULT,
+    /** Foreign-language mode: gloss band and text; the band is part of the line spacing. */
+    glossStyle: com.huangder.lumibooks.ui.reader.engine.ReaderGlossStyle = com.huangder.lumibooks.ui.reader.engine.ReaderGlossStyle.NONE,
+    glossIndex: com.huangder.lumibooks.vocabulary.GlossIndex = com.huangder.lumibooks.vocabulary.GlossIndex.EMPTY,
+    glossSpacingAnimating: Boolean = false,
     chineseMode: String = "original",
     ttsCurrentSentence: TtsSentencePosition? = null,
+    ttsFollowPosition: TtsSentencePosition? = ttsCurrentSentence,
+    ttsHighlightStyle: TtsHighlightStyle = TtsHighlightStyle.TEXT,
     comicModeEnabled: Boolean = false,
     imageAdjustments: ReaderImageAdjustments = ReaderImageAdjustments(),
     onSelectionCleared: () -> Unit = {},
-    onViewportAnchor: (ContinuousViewportAnchor?) -> Unit = {},
+    onViewportAnchor: (ContinuousViewportAnchor?, ReaderPositionLocator?) -> Unit = { _, _ -> },
     onVisibleCharacters: (List<ReaderVisibleCharacters>) -> Unit = {},
     bodyFontWeight: Float = 400f,
     autoScrollRunning: Boolean = false,
@@ -96,8 +104,7 @@ internal fun ContinuousScrollReader(
             // Each item is a whole chapter. Item-count prefetch eagerly measures
             // the next chapter on the first drag, even when it is screens away.
             cacheWindow = remember { LazyLayoutCacheWindow(aheadFraction = 0.35f, behindFraction = 0.25f) }
-        ),
-    ttsFollowPosition: TtsSentencePosition? = ttsCurrentSentence
+        )
 ) {
     val args = ContinuousScrollReaderOrientationArguments(
         chapterCount = chapterCount,
@@ -119,6 +126,7 @@ internal fun ContinuousScrollReader(
         marginTop = marginTop,
         marginBottom = marginBottom,
         paragraphSpacing = paragraphSpacing,
+        paragraphSpacingOverridden = paragraphSpacingOverridden,
         firstLineIndent = firstLineIndent,
         bionicReadingEnabled = bionicReadingEnabled,
         lineGuideEnabled = lineGuideEnabled,
@@ -145,9 +153,13 @@ internal fun ContinuousScrollReader(
         ttsSentenceJumpEnabled = ttsSentenceJumpEnabled,
         longPressSelectionRange = longPressSelectionRange,
         annotationStyle = annotationStyle,
+        glossStyle = glossStyle,
+        glossIndex = glossIndex,
+        glossSpacingAnimating = glossSpacingAnimating,
         chineseMode = chineseMode,
         ttsCurrentSentence = ttsCurrentSentence,
         ttsFollowPosition = ttsFollowPosition,
+        ttsHighlightStyle = ttsHighlightStyle,
         comicModeEnabled = comicModeEnabled,
         imageAdjustments = imageAdjustments,
         onSelectionCleared = onSelectionCleared,
@@ -194,6 +206,7 @@ private class ContinuousScrollReaderOrientationArguments(
     val marginTop: Float,
     val marginBottom: Float,
     val paragraphSpacing: Float,
+    val paragraphSpacingOverridden: Boolean,
     val firstLineIndent: Float,
     val bionicReadingEnabled: Boolean,
     val lineGuideEnabled: Boolean,
@@ -224,13 +237,17 @@ private class ContinuousScrollReaderOrientationArguments(
     val ttsSentenceJumpEnabled: Boolean,
     val longPressSelectionRange: com.huangder.lumibooks.domain.model.LongPressSelectionRange,
     val annotationStyle: com.huangder.lumibooks.ui.reader.engine.ReaderAnnotationStyle,
+    val glossStyle: com.huangder.lumibooks.ui.reader.engine.ReaderGlossStyle,
+    val glossIndex: com.huangder.lumibooks.vocabulary.GlossIndex,
+    val glossSpacingAnimating: Boolean,
     val chineseMode: String,
     val ttsCurrentSentence: TtsSentencePosition?,
     val ttsFollowPosition: TtsSentencePosition?,
+    val ttsHighlightStyle: TtsHighlightStyle,
     val comicModeEnabled: Boolean,
     val imageAdjustments: ReaderImageAdjustments,
     val onSelectionCleared: () -> Unit,
-    val onViewportAnchor: (ContinuousViewportAnchor?) -> Unit,
+    val onViewportAnchor: (ContinuousViewportAnchor?, ReaderPositionLocator?) -> Unit,
     val onVisibleCharacters: (List<ReaderVisibleCharacters>) -> Unit,
     val bodyFontWeight: Float,
     val autoScrollRunning: Boolean,
@@ -295,6 +312,7 @@ private class ContinuousScrollReaderOrientationArguments(
             marginTop = marginTop,
             marginBottom = marginBottom,
             paragraphSpacing = paragraphSpacing,
+            paragraphSpacingOverridden = paragraphSpacingOverridden,
             firstLineIndent = firstLineIndent,
             bionicReadingEnabled = bionicReadingEnabled,
             lineGuideEnabled = lineGuideEnabled,
@@ -321,13 +339,23 @@ private class ContinuousScrollReaderOrientationArguments(
             ttsSentenceJumpEnabled = ttsSentenceJumpEnabled,
             longPressSelectionRange = longPressSelectionRange,
             annotationStyle = annotationStyle,
+            glossStyle = glossStyle,
+            glossIndex = glossIndex,
+            glossSpacingAnimating = glossSpacingAnimating,
             chineseMode = chineseMode,
             ttsCurrentSentence = ttsCurrentSentence,
             ttsFollowPosition = ttsFollowPosition,
+            ttsHighlightStyle = ttsHighlightStyle,
             comicModeEnabled = comicModeEnabled,
             imageAdjustments = imageAdjustments,
             onSelectionCleared = { events.dispatch("onSelectionCleared", false) { onSelectionCleared() } },
-            onViewportAnchor = { anchor -> events.dispatch("onViewportAnchor", true) { session.anchorLandscape = viewport.landscape; session.anchor = anchor; onViewportAnchor(anchor) } },
+            onViewportAnchor = { anchor, position ->
+                events.dispatch("onViewportAnchor", true) {
+                    session.anchorLandscape = viewport.landscape
+                    session.anchor = anchor
+                    onViewportAnchor(anchor, position)
+                }
+            },
             onVisibleCharacters = { p0 -> events.dispatch("onVisibleCharacters", true) { onVisibleCharacters(p0) } },
             bodyFontWeight = bodyFontWeight,
             autoScrollRunning = active && autoScrollRunning,

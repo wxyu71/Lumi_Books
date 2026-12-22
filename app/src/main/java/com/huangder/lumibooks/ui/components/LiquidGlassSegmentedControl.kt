@@ -1,5 +1,8 @@
 package com.huangder.lumibooks.ui.components
 
+import com.huangder.lumibooks.ui.theme.AppThemeControl
+import com.huangder.lumibooks.ui.theme.themedControls
+
 import com.huangder.lumibooks.ui.theme.LocalReduceTransparency
 import androidx.compose.animation.core.AnimationSpec
 import com.huangder.lumibooks.ui.animation.VisualMotion.spring
@@ -49,6 +52,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.huangder.lumibooks.ui.theme.AppColors
+import com.huangder.lumibooks.ui.theme.LocalAppTheme
 import com.huangder.lumibooks.ui.theme.LocalIsDarkTheme
 import com.huangder.lumibooks.ui.theme.LocalLiquidGlassTransparency
 import com.huangder.lumibooks.ui.theme.LocalMotionEnabled
@@ -223,6 +228,7 @@ fun LiquidGlassSegmentedControl(
     trackHeight: Dp = 40.dp,
     trackPadding: Dp = 2.dp,
     backdrop: Backdrop? = LocalLiquidGlassBackdrop.current,
+    controlEdge: Boolean = false,
     content: @Composable BoxScope.(index: Int, selected: Boolean) -> Unit
 ) {
     if (itemCount <= 0) {
@@ -260,7 +266,7 @@ fun LiquidGlassSegmentedControl(
                 visibilityThreshold = 0.001f
             )
         } else {
-            tween(durationMillis = 100)
+            androidx.compose.animation.core.snap()
         }
     }
     var trackWidthPx by remember { mutableIntStateOf(0) }
@@ -313,12 +319,23 @@ fun LiquidGlassSegmentedControl(
     } else {
         safeSelectedIndex
     }
-    val indicatorStartPx = liquidGlassSegmentStartPx(geometry, visualValue, isLtr)
-    val indicatorWidthPx = segmentMetricAtValue(geometry.widthsPx, visualValue)
+    // During a tap the leading edge arrives first. Dragging keeps the original hit geometry.
+    val baseStart = liquidGlassSegmentStartPx(geometry, visualValue, isLtr)
+    val baseWidth = segmentMetricAtValue(geometry.widthsPx, visualValue)
+    val delta = animationTarget - animationOrigin
+    val travel = if (motionEnabled && !motionState.isInteracting && abs(delta) > .001f)
+        ((visualValue - animationOrigin) / delta).coerceIn(0f, 1f) else 0f
+    val extension = baseWidth * .15f * 4f * travel * (1f - travel)
+    val indicatorStartPx = baseStart - minOf(extension / 2f, baseStart.coerceAtLeast(0f))
+    val indicatorWidthPx = baseWidth + minOf(extension / 2f, baseStart.coerceAtLeast(0f)) +
+        minOf(extension / 2f, (geometry.totalWidthPx - baseStart - baseWidth).coerceAtLeast(0f))
     val indicatorHeight = (trackHeight - trackPadding * 2).coerceAtLeast(1.dp)
     val controlHeight = maxOf(trackHeight, SegmentMinimumTouchHeight)
     val trackShape = AppRoundedCornerShape(trackHeight / 2)
     val indicatorShape = AppRoundedCornerShape(indicatorHeight / 2)
+    val customization = themedControls()
+    val customTrack = customization?.controlDecoration(AppThemeControl.TagTrack, trackShape)
+    val customIndicator = customization?.controlDecoration(AppThemeControl.TagSelection, indicatorShape)
     // Export the already-composited track surface for the moving segment. The
     // indicator must sample this container surface instead of the page backdrop;
     // otherwise the page shows through the selected label and softens its edge.
@@ -334,26 +351,46 @@ fun LiquidGlassSegmentedControl(
     } else {
         Color.White.copy(alpha = 0.48f - transparency * 0.20f)
     }
+    val appTheme = LocalAppTheme.current
+    val edgeEnabled = customTrack?.outline ?: controlEdge
+    val useControlEdge = edgeEnabled && appTheme == "liquid_glass" && LocalLiquidGlassControlEdgeEnabled.current
+    val softTrack = appTheme == "liquid_glass" && !reduceTransparency &&
+        !LocalLiquidGlassContrastEnabled.current && customTrack == null
+    val profile = FloatingGlass.Filter
+    val wash = remember(softTrack, transparency, isDark) {
+        if (softTrack) profile.wash(transparency, isDark) else null
+    }
+    val trackEdge = when {
+        useControlEdge -> Modifier.liquidGlassControlEdge(trackShape, AppColors.CardBg, isDark, soft = softTrack)
+        edgeEnabled && appTheme != "liquid_glass" -> Modifier.border(LiquidGlassOutlineWidth, AppColors.Divider, trackShape)
+        else -> Modifier
+    }
     val trackVisual = if (backdrop != null) {
         Modifier.drawBackdrop(
             backdrop = backdrop,
             shape = { trackShape },
             effects = {
                 vibrancy()
-                if (transparency < 1f) blur((6.dp * (1f - transparency)).toPx())
-                if (!reduceTransparency) {
-                    lens(10.dp.toPx(), 18.dp.toPx())
+                if (softTrack) {
+                    blur(profile.blurRadius(transparency).toPx())
+                    lens(profile.lensHeight.toPx(), profile.lensAmount.toPx())
+                } else {
+                    if (transparency < 1f) blur((6.dp * (1f - transparency)).toPx())
+                    if (!reduceTransparency) lens(10.dp.toPx(), 18.dp.toPx())
                 }
             },
-            highlight = { liquidGlassHighlight() },
+            highlight = if (useControlEdge) null else ({ liquidGlassHighlight() }),
+            shadow = { if (softTrack) profile.shadow else com.kyant.backdrop.shadow.Shadow.Default },
             exportedBackdrop = trackSurfaceBackdrop,
-            onDrawSurface = { drawRect(trackScrim) }
-        )
+            onDrawSurface = { if (wash != null) drawRect(wash) else drawRect(trackScrim) }
+        ).then(trackEdge)
     } else {
         Modifier
             .clip(trackShape)
             .background(trackScrim)
-            .border(LiquidGlassOutlineWidth, liquidGlassFallbackOutlineBrush(), trackShape)
+            .then(if (trackEdge == Modifier && customTrack?.outline != false) {
+                Modifier.border(LiquidGlassOutlineWidth, liquidGlassFallbackOutlineBrush(), trackShape)
+            } else trackEdge)
     }
     val indicatorVisual = if (indicatorBackdrop != null) {
         Modifier.drawBackdrop(
@@ -492,6 +529,7 @@ fun LiquidGlassSegmentedControl(
                 .onSizeChanged { trackWidthPx = it.width }
                 .then(trackVisual)
         ) {
+            if (customTrack != null) Box(Modifier.matchParentSize().then(customTrack.surface).then(trackEdge))
             if (trackWidthPx > 0 && indicatorWidthPx > 0f) {
                 Box(
                     modifier = Modifier
@@ -505,6 +543,7 @@ fun LiquidGlassSegmentedControl(
                         .height(indicatorHeight)
                         .align(Alignment.CenterStart)
                         .then(indicatorVisual)
+                        .then(customIndicator?.surface ?: Modifier)
                 )
             }
         }

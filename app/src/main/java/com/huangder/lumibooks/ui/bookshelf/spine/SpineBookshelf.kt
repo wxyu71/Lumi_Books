@@ -1,7 +1,12 @@
 package com.huangder.lumibooks.ui.bookshelf.spine
 
-import android.view.HapticFeedbackConstants
+import com.huangder.lumibooks.ui.FeatureMark
+import com.huangder.lumibooks.ui.NewFeature
+import com.huangder.lumibooks.ui.discovery
+
+import android.animation.ValueAnimator
 import android.os.Build
+import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.runtime.mutableIntStateOf
@@ -19,6 +24,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -47,18 +53,23 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.FloatState
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -91,9 +102,11 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -102,36 +115,42 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import com.huangder.lumibooks.R
 import com.huangder.lumibooks.domain.model.Book
 import com.huangder.lumibooks.domain.model.LibraryFolder
+import com.huangder.lumibooks.ui.animation.LocalMainTabItemMotion
+import com.huangder.lumibooks.ui.animation.VisualMotion
 import com.huangder.lumibooks.ui.bookshelf.CoverFlowBookActions
+import com.huangder.lumibooks.ui.components.LocalLiquidGlassDialogHost
 import com.huangder.lumibooks.ui.icons.AppIcons
 import com.huangder.lumibooks.ui.theme.AppColors
 import com.huangder.lumibooks.ui.theme.LocalEInkMode
 import com.huangder.lumibooks.ui.theme.LocalMotionEnabled
+import com.huangder.lumibooks.ui.theme.LocalPageVisible
 import com.huangder.lumibooks.util.FileUtils
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlin.math.PI
 import kotlin.math.min
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 @Immutable
 internal data class SpineShelfParams(
     val books: List<Book>,
     val folders: List<LibraryFolder>,
     val folderBookCounts: Map<String, Int>,
-    val isLoading: Boolean,
     val isEditing: Boolean,
     val selectedBookIds: Set<String>,
     val deletingBookIds: Set<String>,
     val topPadding: Dp,
     val bottomPadding: Dp,
     val enabled: Boolean,
-    /** The folder on show; each folder drops its books the first time it opens in a process. */
+    /** The folder on show, used to restore its scroll position. */
     val sceneKey: String,
+    /** False for retained/prewarmed pages, transitions and non-main collections. */
+    val entranceReady: () -> Boolean = { false },
     /** Show each spine's cover strip as is instead of blurred. */
     val sharpCovers: Boolean = false,
     val onFolderRename: (LibraryFolder) -> Unit = {},
@@ -146,21 +165,21 @@ internal data class SpineShelfParams(
     val onHaptic: () -> Unit,
     /** True while the book menu is up, so the tab bar and tab swipes stay out of the way. */
     val onMenuVisibleChange: (Boolean) -> Unit,
-    /** Shelf rows the user chose: book id → [SpineEntry.breakBefore]. */
-    val rowBreaks: Map<String, Int> = emptyMap(),
-    /**
-     * Commits a drag with the new order of [books]' ids and their row breaks (books left out
-     * flow on from their neighbour); null turns dragging off.
-     */
-    val onArrange: ((order: List<String>, breaks: Map<String, Int>) -> Unit)? = null
+    /** Null while the saved sort is loading, empty for the standard sort modes. */
+    val savedOrder: List<String>? = emptyList(),
+    val rowsByItem: Map<String, Int> = emptyMap(),
+    /** Commits the visible item order and rows; null turns dragging off. */
+    val onArrange: ((SpineArrangement) -> Unit)? = null,
+    /** Items of this shelf lying on the flat book before them. */
+    val stackedItems: Set<String> = emptySet(),
+    /** Placement chosen per book; books without an entry keep their automatic pose. */
+    val poses: Map<String, SpinePose> = emptyMap(),
+    /** Sets (or with null, clears) a book's placement; null hides the placement choice. */
+    val onPoseChange: ((String, SpinePose?) -> Unit)? = null
 )
 
-private const val FOLDER_PREFIX = "folder:"
-private const val SETTLED = 1_000_000f
-private const val DROP_TOTAL_MS = 2600
 private const val MENU_OPEN_MS = 440
 private const val MENU_CLOSE_MS = 360
-private const val TICK_GAP_MS = 55L
 private const val DRAG_PLACEMENT_MS = 260
 /** Size a still long press grows a spine to before its menu opens. */
 private const val SPINE_HOLD_SCALE = 1.14f
@@ -195,7 +214,7 @@ private class SpineMenu {
     val busy: Boolean get() = book != null || folder != null
 
     /** Shelf id of the lifted item, so its place on the shelf stays empty meanwhile. */
-    val liftedId: String? get() = book?.id ?: folder?.let { FOLDER_PREFIX + it.id }
+    val liftedId: String? get() = book?.id ?: folder?.let { SPINE_FOLDER_PREFIX + it.id }
 
     fun clear() {
         book = null
@@ -204,8 +223,8 @@ private class SpineMenu {
 }
 
 /**
- * A book being dragged along the shelf. The shelf is laid out from [draft] meanwhile, with the
- * dragged book's place left empty; the book itself floats above the shelf under the finger.
+ * An item being dragged along the shelf. Its slot stays empty in [draft] while it floats
+ * above the shelf under the finger.
  */
 @Stable
 private class SpineDrag {
@@ -213,11 +232,15 @@ private class SpineDrag {
     var liftedId by mutableStateOf<String?>(null)
     /** Whose menu a long hold opened: it stays grown on the shelf until the menu is gone. */
     var menuHeldId by mutableStateOf<String?>(null)
-    var book by mutableStateOf<Book?>(null)
-    var draft by mutableStateOf<List<Book>?>(null)
-    var breaks by mutableStateOf<Map<String, Int>?>(null)
+    var itemId by mutableStateOf<String?>(null)
+    var draft by mutableStateOf<SpineArrangement?>(null)
     /** Floating item box in scene pixels: where it started, plus the finger travel. */
     var start = Rect.Zero
+    var press = Offset.Zero
+    var source: SpineArrangement? = null
+    var sourcePages = emptyList<SpinePage>()
+    var lastTarget: SpineDropTarget? = null
+    var horizontalDrag = false
     var travelX by mutableFloatStateOf(0f)
     var travelY by mutableFloatStateOf(0f)
     var flat = false
@@ -226,9 +249,9 @@ private class SpineDrag {
     var settleTo by mutableStateOf<Rect?>(null)
     val settle = Animatable(0f)
 
-    val active: Boolean get() = book != null && settleTo == null && draft != null
+    val active: Boolean get() = itemId != null && settleTo == null && draft != null
     /** Shelf id that stays empty on the shelf: dragged or still settling. */
-    val hiddenId: String? get() = book?.id
+    val hiddenId: String? get() = itemId
 
     fun floatingRect(): Rect {
         val target = settleTo
@@ -246,10 +269,12 @@ private class SpineDrag {
     }
 
     fun clear() {
-        book = null
+        itemId = null
         draft = null
-        breaks = null
         settleTo = null
+        sourcePages = emptyList()
+        source = null
+        lastTarget = null
         travelX = 0f
         travelY = 0f
     }
@@ -275,14 +300,19 @@ private fun SpineScene(params: SpineShelfParams, modifier: Modifier) {
     val scope = rememberCoroutineScope()
     val scene = params.sceneKey
     val drag = remember { SpineDrag() }
-    val books = drag.draft ?: params.books
-    val rowBreaks = drag.breaks ?: params.rowBreaks
+    val drop = remember { SpineDropMotion(scene) }
     val bookById = remember(params.books) { params.books.associateBy { it.id } }
-    val folderById = remember(params.folders) { params.folders.associateBy { FOLDER_PREFIX + it.id } }
-    val entries = remember(params.folders, books, rowBreaks) {
-        params.folders.map { SpineEntry(FOLDER_PREFIX + it.id, isFolder = true) } +
-            books.map { SpineEntry(it.id, breakBefore = rowBreaks[it.id] ?: 0) }
+    val folderById = remember(params.folders) { params.folders.associateBy { SPINE_FOLDER_PREFIX + it.id } }
+    val order = remember(params.books, params.folders, params.savedOrder) {
+        params.savedOrder?.let { saved ->
+            val folders = params.folders.sortedWith(compareBy<LibraryFolder> { it.createdAt }.thenBy { it.id })
+            spineShelfOrder(params.books.map { it.id }, folders.map { SPINE_FOLDER_PREFIX + it.id }, saved)
+        }.orEmpty()
     }
+    val arrangement = remember(order, params.rowsByItem, params.stackedItems, params.poses) {
+        SpineArrangement(order, params.rowsByItem, params.stackedItems, params.poses)
+    }
+    val displayed = drag.draft ?: arrangement
     val origin = remember { arrayOf(Offset.Zero) }
     val bayOrigins = remember { HashMap<Int, Offset>() }
     val menu = remember { SpineMenu() }
@@ -291,7 +321,6 @@ private fun SpineScene(params: SpineShelfParams, modifier: Modifier) {
     val blurAllowed = !eInk && !LocalReduceTransparency.current && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     val menuBackdrop = rememberLayerBackdrop()
     val blurSteps = remember { BlurSteps() }
-    val dropClock = remember { Animatable(if (SpineShelfSession.dropPlayed(scene) || !motion) SETTLED else 0f) }
     val dark = AppColors.PageBg.luminance() < 0.4f
     val accent = AppColors.Accent
 
@@ -322,7 +351,7 @@ private fun SpineScene(params: SpineShelfParams, modifier: Modifier) {
         // Bays meet edge to edge; full rows are spread to the edge, so keep only a hairline inset.
         val inner = 4.dp
         val bayWidth = maxWidth - edge * 2
-        val shelfWidth = bayWidth - inner * 2
+        val shelfWidth = (bayWidth - inner * 2).coerceAtLeast(1.dp)
         val top = params.topPadding
         val available = (maxHeight - top - params.bottomPadding).coerceAtLeast(240.dp)
         val rows = SpineLayout.rowCount(available.value)
@@ -330,8 +359,8 @@ private fun SpineScene(params: SpineShelfParams, modifier: Modifier) {
         val board = 10.dp
         val clearance = 16.dp
         val maxBookHeight = rowHeight - board - clearance
-        val pages = remember(entries, shelfWidth, maxBookHeight, rows) {
-            SpineLayout.paginate(entries, SpineShelfSession.seed, shelfWidth.value, maxBookHeight.value, rows)
+        val pages = remember(displayed, shelfWidth, maxBookHeight, rows) {
+            displayed.layout(shelfWidth.value, maxBookHeight.value, rows)
         }
         val placedById = remember(pages) {
             pages.flatMap { page -> page.rows.flatMap { it.items } }.associateBy { it.id }
@@ -349,44 +378,12 @@ private fun SpineScene(params: SpineShelfParams, modifier: Modifier) {
                 .collect { (index, offset) -> SpineShelfSession.saveScroll(scene, index, offset) }
         }
 
-        fun rowTopPx(row: Int): Float = with(density) { (top + rowHeight * row).toPx() }
+        SpineDropEffect(
+            drop, params, pages, listState, inner, clearance,
+            enabled = motion && !menu.busy && drag.itemId == null && drag.liftedId == null
+        )
 
-        // First visit to this shelf in this process: the books fall once they have loaded, with a
-        // light tick as they land (one per short interval, so a busy shelf does not buzz).
-        LaunchedEffect(params.isLoading, entries.isEmpty()) {
-            if (SpineShelfSession.dropPlayed(scene) || params.isLoading || entries.isEmpty()) return@LaunchedEffect
-            SpineShelfSession.markDropPlayed(scene)
-            if (!motion) {
-                dropClock.snapTo(SETTLED)
-                return@LaunchedEffect
-            }
-            val firstBay = listState.firstVisibleItemIndex
-            val landings = pages.drop(firstBay).take(2).flatMap { page ->
-                page.rows.flatMapIndexed { row, shelf -> shelf.items.map { landingTime(it, row) } }
-            }.sorted()
-            dropClock.snapTo(0f)
-            launch {
-                var next = 0
-                var lastTick = 0L
-                while (next < landings.size) {
-                    withFrameNanos { }
-                    val clock = dropClock.value
-                    if (clock >= SETTLED) break
-                    var landed = false
-                    while (next < landings.size && landings[next] <= clock) {
-                        next++
-                        landed = true
-                    }
-                    val now = System.currentTimeMillis()
-                    if (landed && now - lastTick >= TICK_GAP_MS) {
-                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                        lastTick = now
-                    }
-                }
-            }
-            dropClock.animateTo(DROP_TOTAL_MS.toFloat(), tween(DROP_TOTAL_MS, easing = LinearEasing))
-            dropClock.snapTo(SETTLED)
-        }
+        fun rowTopPx(row: Int): Float = with(density) { (top + rowHeight * row).toPx() }
 
         fun spineRect(id: String): Rect? {
             val placed = placedById[id] ?: return null
@@ -401,6 +398,7 @@ private fun SpineScene(params: SpineShelfParams, modifier: Modifier) {
         // A drag outlives the composition it started in (the shelf is laid out again from the
         // draft on every move), so its coroutines and callbacks look geometry up through these.
         val latestSpineRect by rememberUpdatedState<(String) -> Rect?> { id -> spineRect(id) }
+        val latestPlacement by rememberUpdatedState<(String) -> PlacedSpine?> { id -> placedById[id] }
 
         // The menu stands on the bottom safe edge (the tab bar hides while it is up); the
         // cover is sized and centred in whatever space is left above it.
@@ -413,7 +411,7 @@ private fun SpineScene(params: SpineShelfParams, modifier: Modifier) {
             val panel = panelHeight.intValue.takeIf { it > 0 }?.toFloat() ?: with(density) { 430.dp.toPx() }
             val areaTop = with(density) { (top + 12.dp).toPx() }
             val areaBottom = bounds.height - bottomSafePx() - panel - with(density) { 20.dp.toPx() }
-            val area = (areaBottom - areaTop).coerceAtLeast(with(density) { 120.dp.toPx() })
+            val area = (areaBottom - areaTop).coerceAtLeast(0f)
             var width = min(bounds.width * 0.42f, with(density) { 200.dp.toPx() })
             var height = width / 0.68f
             if (height > area) {
@@ -441,6 +439,7 @@ private fun SpineScene(params: SpineShelfParams, modifier: Modifier) {
                 val left = if (placed?.pose == SpinePose.Leaning) rect.left else rect.center.x - w / 2f
                 Rect(left, rect.bottom - h, left + w, rect.bottom)
             } ?: return false
+            drop.interrupt()
             if (haptic) params.onHaptic()
             assign()
             menu.spine = spine
@@ -459,46 +458,42 @@ private fun SpineScene(params: SpineShelfParams, modifier: Modifier) {
         val onLongPress: (Book) -> Unit = { book -> beginLift(book.id) { menu.book = book } }
 
         // ── Drag to reorder ──
-        val edgeZonePx = with(density) { 48.dp.toPx() }
+        val edgeZonePx = with(density) { 24.dp.toPx() }
+        val horizontalSlopPx = with(density) { 12.dp.toPx() }
         val maxEdgeStepPx = with(density) { 14.dp.toPx() }
         val rowHeightPx = with(density) { rowHeight.toPx() }
 
         val topPx = with(density) { top.toPx() }
         val bayWidthPx = with(density) { bayWidth.toPx() }
 
-        /**
-         * Puts the dragged book on the shelf row under the floating spine, between the books
-         * left and right of it there; an empty row takes it at its start.
-         */
         fun followFinger() {
-            val book = drag.book ?: return
-            val center = drag.floatingRect().center
-            val visibleBays = listState.layoutInfo.visibleItemsInfo.mapTo(HashSet()) { it.index }
-            val bay = bayOrigins.entries.firstOrNull { (index, origin) ->
-                index in visibleBays && index <= pages.lastIndex &&
-                    center.x >= origin.x && center.x < origin.x + bayWidthPx
-            }?.key ?: return
-            val rowInBay = ((center.y - topPx) / rowHeightPx).toInt().coerceIn(0, rows - 1)
-            val targetRow = bay * rows + rowInBay
-            val model = pages.flatMap { it.rows }.map { row -> SpineRowModel(row.items.map { it.id }, row.explicit) }
-            val rowIds = model.getOrNull(targetRow)?.ids.orEmpty().filter { it != book.id }
-            val insertAt = rowIds.count { id -> (spineRect(id)?.center?.x ?: Float.MAX_VALUE) < center.x }
-            val arranged = arrangeSpineRows(
-                rows = model,
-                dragged = book.id,
-                targetRow = targetRow,
-                insertAt = insertAt,
-                isFolder = { it.startsWith(FOLDER_PREFIX) },
-                groupOf = { id -> if (bookById[id]?.isPinned == true) 0 else 1 }
-            ) ?: return
-            if (arranged.breaks == drag.breaks && arranged.order == drag.draft?.map { it.id }) return
-            drag.draft = arranged.order.mapNotNull { bookById[it] }
-            drag.breaks = arranged.breaks
+            val id = drag.itemId ?: return
+            val finger = drag.press + Offset(drag.travelX, drag.travelY)
+            if (!drag.horizontalDrag) {
+                drag.horizontalDrag = isSpineDragHorizontal(drag.travelX, drag.travelY, horizontalSlopPx)
+            }
+            val bay = listState.layoutInfo.visibleItemsInfo.firstOrNull { item ->
+                val x = bayOrigins[item.index]?.x ?: return@firstOrNull false
+                finger.x >= x && finger.x < x + bayWidthPx
+            }?.index ?: return
+            val bayX = bayOrigins[bay]?.x ?: return
+            val row = ((finger.y - topPx) / rowHeightPx).toInt().coerceIn(0, rows - 1)
+            val localX = (finger.x - bayX) / density.density - inner.value
+            // A flat book held over the middle of another flat book goes on top of its pile.
+            val target = (if (drag.flat) spineStackTarget(drag.sourcePages, bay, row, localX, id) else null)
+                ?: spineDropTarget(drag.sourcePages, bay, row, localX, id) ?: return
+            if (target == drag.lastTarget) return
+            drag.lastTarget = target
+            // Preview positions can change, so hit-test against the starting layout.
+            val source = drag.source ?: return
+            drag.draft = arrangeSpineRows(source, drag.sourcePages, id, target) {
+                bookById[it]?.isPinned == true
+            } ?: source
         }
 
         fun edgeStep(): Float {
-            if (!drag.active) return 0f
-            val x = drag.floatingRect().center.x
+            if (!drag.active || !drag.horizontalDrag) return 0f
+            val x = drag.press.x + drag.travelX
             return when {
                 x < edgeZonePx && listState.canScrollBackward ->
                     -maxEdgeStepPx * ((edgeZonePx - x) / edgeZonePx).coerceIn(0f, 1f)
@@ -523,18 +518,11 @@ private fun SpineScene(params: SpineShelfParams, modifier: Modifier) {
         }
 
         fun finishDrag() {
-            val book = drag.book ?: return
+            val id = drag.itemId ?: return
             val draft = drag.draft
-            val breaks = drag.breaks
             val from = drag.floatingRect()
-            val order = draft?.map { it.id }
-            if (order != null && breaks != null &&
-                (order != params.books.map { it.id } || breaks != params.rowBreaks.filterKeys { it in order.toHashSet() })
-            ) {
-                params.onArrange?.invoke(order, breaks)
-            }
+            if (draft != null && draft != drag.source) params.onArrange?.invoke(draft)
             drag.draft = null
-            drag.breaks = null
             if (!motion) {
                 drag.clear()
                 return
@@ -545,57 +533,71 @@ private fun SpineScene(params: SpineShelfParams, modifier: Modifier) {
                 try {
                     // One frame so the shelf is laid out in the committed order.
                     withFrameNanos { }
-                    val target = latestSpineRect(book.id)
+                    val target = latestSpineRect(id)
                     if (target != null && target.right > 0f && target.left < bounds.width) {
                         drag.settleTo = target
                         drag.settle.snapTo(0f)
                         drag.settle.animateTo(1f, tween(DRAG_SETTLE_MS, easing = FastOutSlowInEasing))
                     }
                 } finally {
-                    if (drag.book?.id == book.id) drag.clear()
+                    if (drag.itemId == id) drag.clear()
                 }
             }
         }
 
-        fun startDrag(book: Book): Boolean {
+        fun startDrag(id: String, press: Offset): Boolean {
             drag.liftedId = null
-            if (menu.busy || drag.book != null) return false
-            val rect = spineRect(book.id) ?: return false
+            if (menu.busy || drag.itemId != null) return false
+            val rect = spineRect(id) ?: return false
+            if (id !in order) return false
             drag.start = rect
-            drag.flat = placedById[book.id]?.pose == SpinePose.Flat
+            drag.press = press
+            drag.sourcePages = pages
+            drag.source = arrangement
+            drag.lastTarget = null
+            drag.horizontalDrag = false
+            drag.flat = placedById[id]?.pose == SpinePose.Flat
             drag.travelX = 0f
             drag.travelY = 0f
             drag.settleTo = null
-            drag.draft = params.books
-            drag.breaks = params.rowBreaks
-            drag.book = book
+            drag.draft = arrangement
+            drag.itemId = id
             return true
         }
 
-        /** The book whose spine is under [point], in scene pixels. */
-        fun bookAt(point: Offset): Book? {
-            for ((id, placed) in placedById) {
-                if (placed.isFolder) continue
-                val rect = spineRect(id) ?: continue
-                if (rect.contains(point)) return bookById[id]
+        /** Hit-test only the visible pages, starting with the top of any flat stack. */
+        fun itemAt(point: Offset): String? {
+            for (page in listState.layoutInfo.visibleItemsInfo) {
+                val row = ((point.y - topPx) / rowHeightPx).toInt()
+                val items = pages.getOrNull(page.index)?.rows?.getOrNull(row)?.items ?: continue
+                for (item in items.asReversed()) {
+                    if (spineRect(item.id)?.contains(point) == true) return item.id
+                }
             }
             return null
         }
 
-        val latestStartDrag by rememberUpdatedState<(Book) -> Boolean> { book -> startDrag(book) }
+        val latestStartDrag by rememberUpdatedState<(String, Offset) -> Boolean> { id, press -> startDrag(id, press) }
         val latestFinishDrag by rememberUpdatedState<() -> Unit> { finishDrag() }
-        val latestOpenMenu by rememberUpdatedState<(Book) -> Unit> { book ->
-            drag.menuHeldId = book.id
-            if (!beginLift(book.id, grownBy = SPINE_HOLD_SCALE) { menu.book = book }) drag.menuHeldId = null
+        val latestOpenMenu by rememberUpdatedState<(String) -> Unit> { id ->
+            val book = bookById[id]
+            val folder = folderById[id]
+            if (book != null || folder != null) {
+                drag.menuHeldId = id
+                if (!beginLift(id, grownBy = SPINE_HOLD_SCALE) {
+                        menu.book = book
+                        menu.folder = folder
+                    }) drag.menuHeldId = null
+            }
         }
         val dragEnabled = params.onArrange != null && !params.isEditing && params.enabled
 
-        fun dragCallbacks(book: Book) = BookDragCallbacks(
+        fun dragCallbacks(id: String) = BookDragCallbacks(
             onLift = {
                 params.onHaptic()
-                drag.liftedId = book.id
+                drag.liftedId = id
             },
-            onDragStart = { latestStartDrag(book) },
+            onDragStart = { press -> latestStartDrag(id, press) },
             onDrag = { delta ->
                 drag.travelX += delta.x
                 drag.travelY += delta.y
@@ -608,12 +610,12 @@ private fun SpineScene(params: SpineShelfParams, modifier: Modifier) {
             },
             onMenu = {
                 drag.liftedId = null
-                latestOpenMenu(book)
+                latestOpenMenu(id)
             }
         )
 
         val onFolderLongPress: (LibraryFolder) -> Unit = { folder ->
-            beginLift(FOLDER_PREFIX + folder.id) { menu.folder = folder }
+            beginLift(SPINE_FOLDER_PREFIX + folder.id) { menu.folder = folder }
         }
 
         val onClick: (Book) -> Unit = click@{ book ->
@@ -639,7 +641,9 @@ private fun SpineScene(params: SpineShelfParams, modifier: Modifier) {
                     renderEffect = if (blurAllowed && dim > 0f) blurSteps.at(dim, this.density) else null
                 }
                 .longPressDragOrMenuAt(enabled = dragEnabled && !menu.busy, key = Unit) { point ->
-                    bookAt(point)?.let { dragCallbacks(it) }
+                    // The gesture resolver runs on first down, before a click or a long press.
+                    drop.interrupt()
+                    itemAt(point)?.let { dragCallbacks(it) }
                 }
         ) {
         LazyRow(
@@ -662,7 +666,6 @@ private fun SpineScene(params: SpineShelfParams, modifier: Modifier) {
                         dark = dark, eInk = eInk, leftEnd = bayIndex == 0, rightEnd = bayIndex == pages.lastIndex)
                     page.rows.forEachIndexed { rowIndex, row ->
                         val rowTop = top + rowHeight * rowIndex
-                        val rowTopPx = with(density) { rowTop.toPx() }
                         row.items.forEach { item ->
                             key(item.id) {
                                 ShelfItem(
@@ -671,16 +674,14 @@ private fun SpineScene(params: SpineShelfParams, modifier: Modifier) {
                                     folder = if (item.isFolder) folderById[item.id] else null,
                                     x = inner + item.x.dp,
                                     y = rowTop + rowHeight - board - item.lift.dp - item.height.dp,
-                                    rowIndex = rowIndex,
-                                    rowTopPx = rowTopPx,
                                     params = params,
                                     accent = accent,
-                                    dropClock = dropClock,
+                                    drop = drop,
                                     hidden = { menu.liftedId == item.id || drag.hiddenId == item.id },
                                     lifted = { drag.liftedId == item.id || drag.menuHeldId == item.id },
-                                    animatePlacement = motion && drag.book != null,
+                                    animatePlacement = motion && drag.itemId != null,
                                     dragEnabled = dragEnabled,
-                                    onMenu = { bookById[item.id]?.let { latestOpenMenu(it) } },
+                                    onMenu = { latestOpenMenu(item.id) },
                                     onClick = onClick,
                                     onLongPress = onLongPress,
                                     onFolderLongPress = onFolderLongPress
@@ -693,8 +694,9 @@ private fun SpineScene(params: SpineShelfParams, modifier: Modifier) {
         }
         }
 
-        drag.book?.let { book ->
-            val live = bookById[book.id] ?: book
+        drag.itemId?.let { id ->
+            val book = bookById[id]
+            val folder = folderById[id]
             val start = drag.start
             val widthDp = with(density) { start.width.toDp() }
             val heightDp = with(density) { start.height.toDp() }
@@ -713,8 +715,14 @@ private fun SpineScene(params: SpineShelfParams, modifier: Modifier) {
                         shadowElevation = 10.dp.toPx() * lift
                     }
             ) {
-                BookSpineFace(live, horizontal = drag.flat, width = widthDp, height = heightDp,
-                    sharp = params.sharpCovers, modifier = Modifier.fillMaxSize())
+                if (book != null) {
+                    BookSpineFace(book, horizontal = drag.flat, width = widthDp, height = heightDp,
+                        sharp = params.sharpCovers, modifier = Modifier.fillMaxSize())
+                } else if (folder != null) {
+                    FolderSpineFace(folder, stringResource(R.string.spine_shelf_folder_count,
+                        params.folderBookCounts[folder.id] ?: 0), widthDp, heightDp,
+                        modifier = Modifier.fillMaxSize(), sharp = params.sharpCovers)
+                }
             }
         }
 
@@ -724,7 +732,7 @@ private fun SpineScene(params: SpineShelfParams, modifier: Modifier) {
                 Modifier
                     .fillMaxSize()
                     .graphicsLayer { alpha = menuStages(menu.progress.value).scrim }
-                    .background(AppColors.PageBg.copy(alpha = if (blurAllowed) 0.30f else 0.80f))
+                    .background(AppColors.ChromeTint.copy(alpha = if (blurAllowed) 0.30f else 0.80f))
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
                         closeMenu()
                     }
@@ -780,6 +788,22 @@ private fun SpineScene(params: SpineShelfParams, modifier: Modifier) {
                 // The live copy, so a favourite toggled here shows at once.
                 book = bookById[book.id] ?: book,
                 actions = params.actions,
+                pose = params.poses[book.id],
+                onPoseChange = params.onPoseChange?.let { change ->
+                    { pose: SpinePose? ->
+                        change(book.id, pose)
+                        // The book is put back where its new placement lands, not where it was.
+                        scope.launch {
+                            withFrameNanos { }
+                            withFrameNanos { }
+                            latestSpineRect(book.id)?.let { menu.spine = it }
+                            latestPlacement(book.id)?.let { placed ->
+                                menu.spineAngle = placed.angle
+                                menu.flat = placed.pose == SpinePose.Flat
+                            }
+                        }
+                    }
+                },
                 stage = { menuStages(menu.progress.value).panel },
                 maxWidth = maxWidth,
                 backdrop = menuBackdrop.takeIf { glass },
@@ -804,8 +828,87 @@ private fun SpineScene(params: SpineShelfParams, modifier: Modifier) {
     }
 }
 
-private fun landingTime(item: PlacedSpine, row: Int): Float =
-    (min(item.order * 26, 720) + row * 80 + item.traits.dropJitterMs).toFloat() + 360f + row * 25f
+/** Only the existing graphics layers read the row offsets. No per-book coroutine or layer. */
+@Stable
+private class SpineDropMotion(scene: String) {
+    var finished by mutableStateOf(SpineShelfSession.dropPlayed(scene))
+        private set
+    var offsets by mutableStateOf<Map<String, FloatState>>(emptyMap())
+
+    fun liftPx(id: String): Float = offsets[id]?.floatValue ?: 0f
+
+    fun interrupt() {
+        if (offsets.isNotEmpty()) finish()
+    }
+
+    fun finish() {
+        offsets = emptyMap()
+        finished = true
+    }
+}
+
+@Composable
+private fun SpineDropEffect(
+    drop: SpineDropMotion,
+    params: SpineShelfParams,
+    pages: List<SpinePage>,
+    list: LazyListState,
+    inner: Dp,
+    clearance: Dp,
+    enabled: Boolean
+) {
+    if (drop.finished) return
+    val view = LocalView.current
+    val density = LocalDensity.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val state by lifecycle.currentStateAsState()
+    val tabMotion = LocalMainTabItemMotion.current?.motion
+    val window = LocalWindowInfo.current
+    val dialog = LocalLiquidGlassDialogHost.current
+    val ready = enabled && params.enabled && !params.isEditing && params.deletingBookIds.isEmpty() &&
+        params.entranceReady() && LocalPageVisible.current && state == Lifecycle.State.RESUMED &&
+        window.isWindowFocused && dialog?.spec == null && tabMotion?.running != true &&
+        !list.isScrollInProgress
+    LaunchedEffect(ready, pages, list, density) {
+        if (!ready || !ValueAnimator.areAnimatorsEnabled()) return@LaunchedEffect
+        val viewport = snapshotFlow { list.layoutInfo }.first {
+            it.totalItemsCount == pages.size && it.visibleItemsInfo.isNotEmpty()
+        }
+        val visible = mutableMapOf<String, Int>()
+        for (bay in viewport.visibleItemsInfo) {
+            val start = (viewport.viewportStartOffset - bay.offset) / density.density - inner.value
+            val end = (viewport.viewportEndOffset - bay.offset) / density.density - inner.value
+            SpineDrop.collectVisible(pages[bay.index], start, end, visible)
+        }
+        if (visible.isEmpty()) return@LaunchedEffect
+        if (!SpineShelfSession.claimDrop(params.sceneKey)) {
+            drop.finish()
+            return@LaunchedEffect
+        }
+        val rows = visible.values.distinct().sorted()
+        val lifts = Array(rows.size) { mutableFloatStateOf(0f) }
+        val distance = with(density) { clearance.toPx() }
+        val duration = SpineDrop.duration(rows.size)
+        var ticked = false
+        try {
+            drop.offsets = visible.mapValues { lifts[rows.indexOf(it.value)] }
+            animate(0f, duration.toFloat(), animationSpec = VisualMotion.tween(duration, easing = LinearEasing)) { ms, _ ->
+                for (row in lifts.indices) lifts[row].floatValue = distance * SpineDrop.lift(ms, row)
+                if (!ticked && SpineDrop.landing(ms) && !drop.finished && params.entranceReady() &&
+                    lifecycle.currentState == Lifecycle.State.RESUMED && view.hasWindowFocus() &&
+                    view.isShown && !list.isScrollInProgress && dialog?.spec == null
+                ) {
+                    ticked = true
+                    // No override flags: respect Android's system and view haptics settings.
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                }
+            }
+        } finally {
+            // Changing tab, dragging, backgrounding, or a new layout always leaves every item at rest.
+            drop.finish()
+        }
+    }
+}
 
 @Composable
 private fun ShelfItem(
@@ -814,11 +917,9 @@ private fun ShelfItem(
     folder: LibraryFolder?,
     x: Dp,
     y: Dp,
-    rowIndex: Int,
-    rowTopPx: Float,
     params: SpineShelfParams,
     accent: Color,
-    dropClock: Animatable<Float, *>,
+    drop: SpineDropMotion,
     hidden: () -> Boolean,
     lifted: () -> Boolean,
     /** While a book is dragged its neighbours glide to their new places instead of jumping. */
@@ -848,7 +949,7 @@ private fun ShelfItem(
         if (holding) tween(HOLD_TO_MENU_MILLIS.toInt(), easing = LinearEasing) else tween(140),
         label = "spine-lift"
     )
-    val bookDrag = book != null && dragEnabled
+    val itemDrag = dragEnabled
     val deleting = book != null && book.id in params.deletingBookIds
     val selected = book != null && params.isEditing && book.id in params.selectedBookIds
     val gone by animateFloatAsState(if (deleting) 0f else 1f, tween(260), label = "spine-delete")
@@ -861,26 +962,26 @@ private fun ShelfItem(
             .offset { IntOffset(animatedX.roundToPx(), animatedY.roundToPx()) }
             .size(width, height)
             .graphicsLayer {
-                val clock = dropClock.value
-                dropTransform(item, rowIndex, rowTopPx, clock)
-                if (clock >= SETTLED) rotationZ = animatedAngle
-                translationY -= 6.dp.toPx() * raised
-                scaleX *= liftScale
-                scaleY *= liftScale
-                alpha *= gone * if (hidden()) 0f else 1f
+                transformOrigin = TransformOrigin(if (item.pose == SpinePose.Leaning) 0f else 0.5f, 1f)
+                rotationZ = animatedAngle
+                translationY = -6.dp.toPx() * raised - drop.liftPx(item.id)
+                scaleX = liftScale
+                scaleY = liftScale
+                alpha = if (hidden()) 0f else gone
             }
             .semantics { contentDescription = label }
-            .longPressMenuSemantics(enabled = bookDrag, onMenu = onMenu)
+            .longPressMenuSemantics(enabled = itemDrag, onMenu = onMenu)
             .combinedClickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = {
+                    drop.interrupt()
                     when {
                         book != null -> onClick(book)
                         folder != null && !params.isEditing && params.enabled -> params.onFolderClick(folder)
                     }
                 },
-                onLongClick = if (bookDrag) null else {
+                onLongClick = if (itemDrag) null else {
                     {
                         when {
                             book != null -> onLongPress(book)
@@ -1012,6 +1113,7 @@ private fun LiftedItem(
 
 private class MenuAction(val icon: ImageVector, val label: String, val destructive: Boolean = false,
     val keepMenuOpen: Boolean = false,
+    val newFeature: NewFeature? = null,
     val run: () -> Unit)
 
 /**
@@ -1022,6 +1124,8 @@ private class MenuAction(val icon: ImageVector, val label: String, val destructi
 private fun SpineBookMenu(
     book: Book,
     actions: CoverFlowBookActions,
+    pose: SpinePose?,
+    onPoseChange: ((SpinePose?) -> Unit)?,
     stage: () -> Float,
     maxWidth: Dp,
     backdrop: Backdrop?,
@@ -1036,6 +1140,10 @@ private fun SpineBookMenu(
         add(MenuAction(AppIcons.Heart.resolve(book.isFavorite), stringResource(R.string.favorite),
             keepMenuOpen = true, run = { actions.favorite(book) }))
         add(MenuAction(AppIcons.Bookmark.regular, stringResource(R.string.spine_menu_notes), run = { actions.notes(book) }))
+        actions.export?.let { export ->
+            add(MenuAction(AppIcons.DownloadSimple, stringResource(R.string.book_export_action),
+                newFeature = NewFeature.BOOK_EXPORT, run = { export(book) }))
+        }
         add(MenuAction(AppIcons.Tag, stringResource(R.string.spine_menu_tags), run = { actions.tags(book) }))
         add(MenuAction(AppIcons.Image, stringResource(R.string.spine_menu_cover), run = { actions.customCover(book) }))
         if (FileUtils.isCustomCover(book.coverPath)) {
@@ -1058,9 +1166,9 @@ private fun SpineBookMenu(
         progress > 0f -> stringResource(R.string.book_detail_continue)
         else -> stringResource(R.string.book_detail_start)
     }
-    // Same clean-up as the spine: no edition notes or download-site tags in the heading.
-    val heading = remember(book.title) { SpineText.mainTitle(book.title) }
     val panelWidth = minOf(maxWidth - 40.dp, 380.dp)
+    val titleLineHeight = 25.sp
+    val titleMaxHeight = with(density) { titleLineHeight.toDp() * 2 }
     val accent = AppColors.Accent
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -1073,16 +1181,17 @@ private fun SpineBookMenu(
             }
     ) {
         Text(
-            text = heading,
+            text = book.title,
             color = AppColors.TextPrimary,
             fontFamily = spineFontFor(book.title),
             fontWeight = FontWeight.SemiBold,
             fontSize = 19.sp,
-            lineHeight = 25.sp,
+            lineHeight = titleLineHeight,
             textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.width(panelWidth)
+            modifier = Modifier
+                .width(panelWidth)
+                .heightIn(max = titleMaxHeight)
+                .verticalScroll(rememberScrollState())
         )
         if (book.author.isNotBlank()) {
             Text(
@@ -1120,7 +1229,63 @@ private fun SpineBookMenu(
                     modifier = Modifier.padding(start = 8.dp))
             }
         }
+        if (onPoseChange != null) SpinePosePicker(pose, panelWidth, onPoseChange)
         MenuGrid(items, backdrop, panelWidth, onAction)
+    }
+}
+
+/** Placement choice for one book: automatic, lying flat, leaning or standing upright. */
+@Composable
+private fun SpinePosePicker(current: SpinePose?, width: Dp, onChange: (SpinePose?) -> Unit) {
+    val accent = AppColors.Accent
+    val discovery = discovery()
+    val options = listOf(
+        null to stringResource(R.string.spine_pose_auto),
+        SpinePose.Flat to stringResource(R.string.spine_pose_flat),
+        SpinePose.Leaning to stringResource(R.string.spine_pose_leaning),
+        SpinePose.Upright to stringResource(R.string.spine_pose_upright)
+    )
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(top = 16.dp).width(width)
+    ) {
+        Row(Modifier.padding(start = 6.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(stringResource(R.string.spine_menu_pose), color = AppColors.TextSecondary, fontSize = 12.sp, maxLines = 1)
+            FeatureMark(NewFeature.SPINE_POSE, Modifier.padding(start = 4.dp), dot = true)
+        }
+        Row(
+            Modifier
+                .weight(1f)
+                .height(34.dp)
+                .clip(RoundedCornerShape(17.dp))
+                .background(AppColors.TextPrimary.copy(alpha = 0.06f))
+                .padding(3.dp)
+        ) {
+            options.forEach { (option, label) ->
+                val selected = option == current
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (selected) accent else Color.Transparent)
+                        .semantics { this.selected = selected }
+                        .clickable {
+                            discovery.read(NewFeature.SPINE_POSE)
+                            if (!selected) onChange(option)
+                        }
+                ) {
+                    Text(
+                        label,
+                        color = if (selected) Color.White else AppColors.TextPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -1165,6 +1330,9 @@ private fun MenuGrid(items: List<MenuAction>, backdrop: Backdrop?, panelWidth: D
                                     .background(tint.copy(alpha = if (action.destructive) 0.10f else 0.06f))
                             ) {
                                 Icon(action.icon, contentDescription = null, tint = tint, modifier = Modifier.size(21.dp))
+                                action.newFeature?.let {
+                                    FeatureMark(it, Modifier.align(Alignment.TopEnd).padding(7.dp), dot = true)
+                                }
                             }
                             Text(
                                 text = action.label,
@@ -1282,71 +1450,39 @@ private fun GraphicsLayerScope.hinged(baseHeight: Float, height: Float, pivotRig
 private fun lerp(start: Float, stop: Float, fraction: Float): Float = start + (stop - start) * fraction
 
 /**
- * Fall from above the shelf with gravity, squash slightly on landing, and for leaning books tip
- * over onto the neighbour afterwards. A settled clock leaves every book at rest.
- */
-private fun GraphicsLayerScope.dropTransform(item: PlacedSpine, row: Int, rowTopPx: Float, clock: Float) {
-    val leaning = item.pose == SpinePose.Leaning
-    transformOrigin = if (leaning) TransformOrigin(0f, 1f) else TransformOrigin(0.5f, 1f)
-    if (clock >= SETTLED) {
-        rotationZ = item.angle
-        return
-    }
-    val delay = (min(item.order * 26, 720) + row * 80 + item.traits.dropJitterMs).toFloat()
-    val fall = 360f + row * 25f
-    val t = clock - delay
-    val heightPx = item.height * density
-    val start = -(rowTopPx + heightPx + 80f * density)
-    if (t < fall) {
-        val u = (t / fall).coerceIn(0f, 1f)
-        translationY = start * (1f - u * u)
-        rotationZ = item.traits.dropTilt * (1f - u)
-        alpha = if (t < 0f) 0f else 1f
-        return
-    }
-    val v = ((t - fall) / 220f).coerceIn(0f, 1f)
-    val bounce = sin(PI.toFloat() * v) * (1f - v)
-    scaleY = 1f - 0.07f * bounce
-    scaleX = 1f + 0.035f * bounce
-    rotationZ = if (leaning) item.angle * easeOutBack(((t - fall - 80f) / 260f).coerceIn(0f, 1f)) else 0f
-}
-
-private fun easeOutBack(x: Float): Float {
-    val c1 = 1.70158f
-    val c3 = c1 + 1f
-    val p = x - 1f
-    return 1f + c3 * p * p * p + c1 * p * p
-}
-
-/**
  * One bay of the bookcase. Boards run edge to edge into the next bay, so the shelf reads as one
- * long case; only its two outer ends get an upright.
+ * long case of bare planks; only the two outer ends of the case are rounded off.
  */
 @Composable
 private fun BayFrame(top: Dp, rowHeight: Dp, rows: Int, board: Dp, dark: Boolean, eInk: Boolean,
     leftEnd: Boolean, rightEnd: Boolean) {
     val woodTop = if (eInk) Color.Black else if (dark) Color(0xFF6B4A33) else Color(0xFFC89B6D)
     val woodBottom = if (eInk) Color.Black else if (dark) Color(0xFF452E1F) else Color(0xFF94653F)
-    val upright = if (eInk) Color.Black else if (dark) Color(0xFF55392A) else Color(0xFFB0835A)
-    val frameTop = top - 6.dp
-    val frameHeight = rowHeight * rows + 6.dp
     val boardBrush = remember(woodTop, woodBottom) { Brush.verticalGradient(listOf(woodTop, woodBottom)) }
     val shadowBrush = remember { Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.16f), Color.Transparent)) }
+    val endRadius = board / 2
+    val boardShape = remember(leftEnd, rightEnd, endRadius) {
+        RoundedCornerShape(
+            topStart = if (leftEnd) endRadius else 0.dp,
+            bottomStart = if (leftEnd) endRadius else 0.dp,
+            topEnd = if (rightEnd) endRadius else 0.dp,
+            bottomEnd = if (rightEnd) endRadius else 0.dp
+        )
+    }
     Box(Modifier.fillMaxSize()) {
         repeat(rows) { row ->
             val y = top + rowHeight * (row + 1) - board
-            Box(Modifier.offset(y = y).fillMaxWidth().height(board).background(boardBrush))
+            Box(Modifier.offset(y = y).fillMaxWidth().height(board).clip(boardShape).background(boardBrush)) {
+                if (!eInk) {
+                    Box(
+                        Modifier.fillMaxWidth().height(1.dp)
+                            .background(Color.White.copy(alpha = if (dark) 0.10f else 0.28f))
+                    )
+                }
+            }
             if (!eInk) {
-                Box(
-                    Modifier.offset(y = y).fillMaxWidth().height(1.dp)
-                        .background(Color.White.copy(alpha = if (dark) 0.10f else 0.28f))
-                )
                 Box(Modifier.offset(y = y + board).fillMaxWidth().height(8.dp).background(shadowBrush))
             }
-        }
-        if (leftEnd) Box(Modifier.offset(x = (-6).dp, y = frameTop).width(6.dp).height(frameHeight).background(upright))
-        if (rightEnd) {
-            Box(Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = frameTop).width(6.dp).height(frameHeight).background(upright))
         }
     }
 }

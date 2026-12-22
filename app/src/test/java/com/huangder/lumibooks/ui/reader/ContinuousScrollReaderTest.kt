@@ -1267,12 +1267,11 @@ class ContinuousScrollReaderTest {
             val left = with(compose.density) { leftMargin.value.dp.roundToPx() }
             val right = with(compose.density) { 16.dp.roundToPx() }
             val vertical = with(compose.density) { 20.dp.roundToPx() }
-            assertEquals("text starts at the configured left margin", left, textLocation[0] - rootLocation[0])
-            // The AndroidView deliberately extends into the right margin to
-            // draw annotation markers. TextView.paddingRight is that reserved
-            // space; compare the actual text column, not the wider marker layer.
-            assertEquals("text ends at the configured right margin", right,
-                composeRoot.width - left - textView.width + textView.paddingRight)
+            val viewLeft = textLocation[0] - rootLocation[0]
+            val textLeft = viewLeft + textView.compoundPaddingLeft
+            val textRight = viewLeft + textView.width - textView.compoundPaddingRight
+            assertEquals("text starts at the configured left margin", left, textLeft)
+            assertEquals("text ends at the configured right margin", right, composeRoot.width - textRight)
             assertEquals("vertical margins belong to the viewport and survive scrolling",
                 composeRoot.height - 2 * vertical, list.layoutInfo.viewportSize.height)
             assertEquals(0, list.layoutInfo.beforeContentPadding)
@@ -1397,9 +1396,13 @@ class ContinuousScrollReaderTest {
             val bounds = android.graphics.Rect(drawable.bounds)
             drawable.setBounds(0, 0, 5, 3)
             val output = Bitmap.createBitmap(5, 3, Bitmap.Config.ARGB_8888)
-            drawable.draw(Canvas(output))
-            drawable.bounds = bounds
-            return Color.red(output.getPixel(1, 1))
+            return try {
+                drawable.draw(Canvas(output))
+                Color.red(output.getPixel(1, 1))
+            } finally {
+                drawable.bounds = bounds
+                output.recycle()
+            }
         }
         var originalHeight = 0
         compose.runOnIdle {
@@ -1407,22 +1410,18 @@ class ContinuousScrollReaderTest {
             assertEquals(80, pixels())
             settings.value = ReaderImageAdjustments(brightness = 1f)
         }
-        compose.waitForIdle()
-        compose.runOnIdle {
-            assertEquals(255, pixels())
-            settings.value = ReaderImageAdjustments(contrast = 2f)
+        fun awaitPixel(value: Int) = compose.waitUntil(10_000) {
+            compose.runOnIdle { pixels() == value }
         }
-        compose.waitForIdle()
+        awaitPixel(255)
+        compose.runOnIdle { settings.value = ReaderImageAdjustments(contrast = 2f) }
+        compose.waitUntil(10_000) { compose.runOnIdle { pixels() < 40 } }
+        compose.runOnIdle { settings.value = ReaderImageAdjustments(sharpen = 1f) }
+        // At x=1 the right neighbour is 40 brighter and the other three match.
+        awaitPixel(40)
+        compose.runOnIdle { settings.value = ReaderImageAdjustments() }
+        awaitPixel(80)
         compose.runOnIdle {
-            assertTrue(pixels() < 80)
-            settings.value = ReaderImageAdjustments()
-        }
-        compose.waitForIdle()
-        compose.runOnIdle {
-            // Brightness/contrast are synchronous drawable state. Async sharpen completion
-            // and stale-result rejection are covered directly by ReaderImageAdjustmentsTest;
-            // this AndroidView test owns only pixel propagation and viewport geometry.
-            assertEquals(80, pixels())
             assertEquals(originalHeight, list.layoutInfo.visibleItemsInfo.first().size)
             assertEquals(0, list.firstVisibleItemScrollOffset)
         }

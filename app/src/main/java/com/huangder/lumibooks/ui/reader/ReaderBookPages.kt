@@ -51,11 +51,11 @@ internal fun readerBookPageLabel(
     page: Int,
     rightChapter: Int? = null,
     rightPage: Int? = null
-): String? {
-    val total = pages.totalPages?.takeIf { it > 0 } ?: return null
-    val first = pages.pageNumber(chapter, page) ?: return null
-    val last = if (rightPage != null) pages.pageNumber(rightChapter ?: chapter, rightPage) else null
-    if (rightPage != null && last == null) return null
+): String {
+    val pendingLabel = "… / …"
+    val total = pages.totalPages ?: return pendingLabel
+    val first = pages.pageNumber(chapter, page) ?: return pendingLabel
+    val last = rightPage?.let { pages.pageNumber(rightChapter ?: chapter, it) }
     return if (last != null && last != first) "$first–$last / $total" else "$first / $total"
 }
 

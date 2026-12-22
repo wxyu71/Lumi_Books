@@ -1,5 +1,8 @@
 package com.huangder.lumibooks.ui.settings
 import androidx.compose.foundation.layout.widthIn
+import com.huangder.lumibooks.ui.theme.usesFlatLumiChrome
+import com.huangder.lumibooks.ui.theme.LocalUseMaterial3Theme
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.heightIn
 import com.huangder.lumibooks.ui.components.lumiRowClickable
 import com.huangder.lumibooks.ui.icons.AppIcons
@@ -47,8 +50,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import com.huangder.lumibooks.R
+import com.huangder.lumibooks.ui.FeatureMark
+import com.huangder.lumibooks.ui.NewFeature
+import com.huangder.lumibooks.ui.NewFeatureBadge
+import com.huangder.lumibooks.ui.discovery
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import coil.compose.AsyncImage
@@ -70,6 +76,8 @@ import com.huangder.lumibooks.ui.components.SettingsIconTile
 import com.huangder.lumibooks.ui.components.SettingsIconTileGap
 import com.huangder.lumibooks.ui.components.SettingsIconTileSize
 import com.huangder.lumibooks.ui.components.SettingsTileColors
+import com.huangder.lumibooks.edition.editionSettingsSearchEntries
+import com.huangder.lumibooks.ui.theme.LocalLiquidGlassCapability
 
 // ─── 设置主页（分类列表）────────────────────────────────────────
 
@@ -81,6 +89,7 @@ fun SettingsScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val context = LocalContext.current
+    val discovery = discovery()
     val scope = rememberCoroutineScope()
 
     // 昵称编辑对话框状态
@@ -129,8 +138,30 @@ fun SettingsScreen(
         }
     }
 
+    val selectAvatar: () -> Boolean = remember(photoPicker, context) {
+        {
+            runCatching {
+                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            }.onFailure {
+                Toast.makeText(context, R.string.epub_image_load_failed, Toast.LENGTH_SHORT).show()
+            }.isSuccess
+        }
+    }
+    val glass = LocalLiquidGlassCapability.current
+    val editionEntries = editionSettingsSearchEntries()
+    val showAccentColor = uiState.appTheme != "material3" && !uiState.eInkModeEnabled
+    val showGlass = uiState.appTheme == "liquid_glass" && !uiState.eInkModeEnabled && glass.supported
+    val showWebdavSync = uiState.webdavConfig.enabled && uiState.webdavHasToken
+    val searchEntries = remember(context, showAccentColor, showGlass, glass.hdrSupported, showWebdavSync, selectAvatar, editionEntries) {
+        settingsSearchCatalog(
+            context, showAccentColor, showGlass, glass.hdrSupported, showWebdavSync,
+            onEditNickname = { showNicknameDialog = true },
+            onSelectAvatar = selectAvatar
+        ) + editionEntries
+    }
     AdaptiveSettingsOverview(
         onBack = onNavigateBack,
+        searchEntries = searchEntries,
         actions = {}, // Community edition does not surface legacy remote/donor notices.
         overview = {
             Spacer(Modifier.height(AppSpace.sm))
@@ -154,15 +185,11 @@ fun SettingsScreen(
                         .clip(CircleShape)
                         .background(AppColors.BgGray)
                         .border(1.dp, AppColors.Divider, CircleShape)
-                        .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) {
-                            runCatching {
-                                photoPicker.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            }.onFailure {
-                                Toast.makeText(context, R.string.epub_image_load_failed, Toast.LENGTH_SHORT).show()
-                            }
-                        },
+                        .clickable(
+                            indication = null,
+                            interactionSource = remember { MutableInteractionSource() },
+                            onClick = { selectAvatar() }
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     if (uiState.avatarUri != null) {
@@ -209,11 +236,17 @@ fun SettingsScreen(
         preferences = {
                 // 分类列表：按设置域分组，组内使用细分隔线保持扫描节奏。
                 SettingsCategoryGroup {
-                    CategoryItem(AppIcons.Tile.Reading, stringResource(R.string.title_reading_settings), grouped = true, tileColor = SettingsTileColors.Orange) {
+                    CategoryItem(AppIcons.Tile.Reading, stringResource(R.string.title_reading_settings), grouped = true,
+                        tileColor = SettingsTileColors.Orange,
+                        hasNewFeatures = listOf(NewFeature.READER_CONTROLS, NewFeature.CLEANUP, NewFeature.TOC,
+                            NewFeature.HIGHLIGHT_RULES, NewFeature.IMPORT_METHOD, NewFeature.CATALOG_PROGRESS).any(discovery::unread)) {
                         context.startActivity(Intent(context, DetailActivity::class.java).putExtra("category", "reading"))
                     }
                     SettingsTileDivider()
-                    CategoryItem(AppIcons.Tile.Display, stringResource(R.string.category_display), grouped = true, tileColor = SettingsTileColors.Blue) {
+                    CategoryItem(AppIcons.Tile.Display, stringResource(R.string.category_display), grouped = true,
+                        tileColor = SettingsTileColors.Blue, hasNewFeatures = discovery.unread(NewFeature.ICON_STYLE) ||
+                            discovery.unread(NewFeature.BOTTOM_BAR_LABELS) ||
+                            com.huangder.lumibooks.BuildConfig.PREMIUM_EDITION && discovery.unread(NewFeature.APP_THEME)) {
                         context.startActivity(Intent(context, DetailActivity::class.java).putExtra("category", "display"))
                     }
                     SettingsTileDivider()
@@ -231,24 +264,41 @@ fun SettingsScreen(
                         context.startActivity(Intent(context, DetailActivity::class.java).putExtra("category", "storage"))
                     }
                     SettingsTileDivider()
-                    CategoryItem(AppIcons.Tile.Backup, stringResource(R.string.category_backup), grouped = true, tileColor = SettingsTileColors.Teal) {
+                    CategoryItem(AppIcons.Tile.Backup, stringResource(R.string.category_backup), grouped = true,
+                        tileColor = SettingsTileColors.Teal,
+                        hasNewFeatures = discovery.unread(NewFeature.BACKUP_SCHEDULE) || discovery.unread(NewFeature.BACKUP_SELECTION)) {
                         context.startActivity(Intent(context, DetailActivity::class.java).putExtra("category", "backup"))
                     }
                 }
                 Spacer(Modifier.height(AppSpace.lg))
                 SettingsCategoryGroup {
-                    CategoryItem(AppIcons.Tile.Services, stringResource(R.string.category_third_party_services), grouped = true, tileColor = SettingsTileColors.Cyan) {
+                    CategoryItem(AppIcons.Tile.Services, stringResource(R.string.category_third_party_services), grouped = true,
+                        tileColor = SettingsTileColors.Cyan, hasNewFeatures = discovery.unread(NewFeature.PERSONAL_DICTIONARY) ||
+                            com.huangder.lumibooks.BuildConfig.PREMIUM_EDITION && discovery.unread(NewFeature.MDX_IMPORT)) {
                         context.startActivity(Intent(context, DetailActivity::class.java).putExtra("category", "third_party_services"))
                     }
                     SettingsTileDivider()
-                    CategoryItem(AppIcons.Tile.About, stringResource(R.string.category_about), grouped = true, tileColor = SettingsTileColors.Gray) {
+                    CategoryItem(AppIcons.Tile.About, stringResource(R.string.category_about), grouped = true,
+                        tileColor = SettingsTileColors.Gray, hasNewFeatures = discovery.unread(NewFeature.UPDATE_CHANNEL)) {
                         context.startActivity(Intent(context, DetailActivity::class.java).putExtra("category", "about"))
                     }
 
                 }
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        discovery.read(NewFeature.SPACE)
+                        viewModel.saveSpaceHomeEnabled(!uiState.spaceHomeEnabled)
+                    },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = AppSpace.page)
+                ) {
+                    Text(
+                        stringResource(if (uiState.spaceHomeEnabled) R.string.space_switch_classic else R.string.space_switch_space),
+                        color = AppColors.Accent, fontSize = AppType.BodySmall
+                    )
+                    FeatureMark(NewFeature.SPACE)
+                }
         }
     )
-
 
     // ── 昵称编辑对话框（卡片风格） ──
     if (showNicknameDialog) {
@@ -274,23 +324,23 @@ fun SettingsScreen(
 }
 
 @Composable
-fun ThirdPartyServicesDetail(viewModel: SettingsViewModel) {
-    val uiState by viewModel.uiState.collectAsState()
+fun ThirdPartyServicesDetail() {
     val context = LocalContext.current
+    val discovery = discovery()
 
     SettingsSectionTitle(stringResource(R.string.settings_section_services_reading), "services_reading")
     SettingsCategoryGroup {
         CategoryItem(
             label = stringResource(R.string.dictionary_title),
-            supportingText = stringResource(R.string.dictionary_management_intro),
-            grouped = true
+            grouped = true,
+            hasNewFeatures = discovery.unread(NewFeature.PERSONAL_DICTIONARY) ||
+                com.huangder.lumibooks.BuildConfig.PREMIUM_EDITION && discovery.unread(NewFeature.MDX_IMPORT)
         ) {
             com.huangder.lumibooks.dictionary.openDictionarySettings(context)
         }
         SettingsGroupDivider()
         CategoryItem(
             label = stringResource(R.string.translation_title),
-            supportingText = stringResource(R.string.translation_description),
             grouped = true
         ) {
             com.huangder.lumibooks.translation.openTranslationSettings(context)
@@ -298,11 +348,6 @@ fun ThirdPartyServicesDetail(viewModel: SettingsViewModel) {
         SettingsGroupDivider()
         CategoryItem(
             label = stringResource(R.string.category_mineru),
-            supportingText = when (uiState.mineruMode) {
-                "agent" -> stringResource(R.string.mineru_mode_agent_short)
-                "precise" -> stringResource(R.string.mineru_mode_precise_short)
-                else -> stringResource(R.string.mineru_not_configured)
-            },
             grouped = true
         ) {
             context.startActivity(Intent(context, DetailActivity::class.java).putExtra("category", "mineru"))
@@ -314,14 +359,6 @@ fun ThirdPartyServicesDetail(viewModel: SettingsViewModel) {
     SettingsCategoryGroup {
         CategoryItem(
             label = stringResource(R.string.category_external_tts),
-            supportingText = when {
-                uiState.externalTtsSettings.enabled &&
-                    uiState.ttsProviderSelection == com.huangder.lumibooks.tts.TtsProviderSelection.AiModel ->
-                    stringResource(R.string.external_tts_selected_status)
-                uiState.externalTtsSettings.enabled ->
-                    stringResource(R.string.external_tts_configured_status)
-                else -> stringResource(R.string.external_tts_not_configured)
-            },
             grouped = true
         ) {
             context.startActivity(Intent(context, DetailActivity::class.java).putExtra("category", "external_tts"))
@@ -333,10 +370,6 @@ fun ThirdPartyServicesDetail(viewModel: SettingsViewModel) {
     SettingsCategoryGroup {
         CategoryItem(
             label = stringResource(R.string.category_webdav),
-            supportingText = when {
-                uiState.webdavConfig.enabled -> stringResource(R.string.webdav_enabled_status)
-                else -> stringResource(R.string.webdav_not_configured)
-            },
             grouped = true
         ) {
             context.startActivity(Intent(context, DetailActivity::class.java).putExtra("category", "webdav"))
@@ -345,7 +378,6 @@ fun ThirdPartyServicesDetail(viewModel: SettingsViewModel) {
         CategoryItem(
             icon = AppIcons.Globe,
             label = stringResource(R.string.remote_library_opds_title),
-            supportingText = stringResource(R.string.remote_library_settings_opds_summary),
             grouped = true
         ) {
             context.startActivity(com.huangder.lumibooks.ui.home.remote.RemoteLibraryActivity.createIntent(
@@ -356,7 +388,6 @@ fun ThirdPartyServicesDetail(viewModel: SettingsViewModel) {
         CategoryItem(
             icon = AppIcons.Cloud,
             label = stringResource(R.string.remote_library_webdav_title),
-            supportingText = stringResource(R.string.remote_library_settings_webdav_summary),
             grouped = true
         ) {
             context.startActivity(com.huangder.lumibooks.ui.home.remote.RemoteLibraryActivity.createIntent(
@@ -376,15 +407,27 @@ internal fun CategoryItem(
     grouped: Boolean = false,
     tileColor: Color? = null,
     value: String? = null,
+    hasNewFeatures: Boolean = false,
     onClick: () -> Unit
 ) {
-    val shape = AppRoundedCornerShape(AppRadius.lg)
+    val expressive = LocalUseMaterial3Theme.current
+    val flat = usesFlatLumiChrome()
+    val shape = if (expressive && grouped) MaterialTheme.shapes.small else AppRoundedCornerShape(AppRadius.lg)
+    val scheme = MaterialTheme.colorScheme
+    val surface = when {
+        expressive -> Modifier
+            .then(if (grouped) Modifier else Modifier.cardOutline(shape))
+            .clip(shape).background(scheme.surfaceContainerHigh)
+        grouped -> Modifier
+        else -> Modifier.clip(shape).lumiCardSurface(shape = shape)
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (grouped) Modifier else Modifier.padding(horizontal = AppSpace.page, vertical = 1.dp))
-            .then(if (grouped) Modifier else Modifier.shadow(8.dp, shape, ambientColor = AppColors.CardShadow, spotColor = AppColors.CardShadow))
-            .then(if (grouped) Modifier else Modifier.cardOutline(shape).clip(shape).lumiCardSurface(shape = shape))
+            .then(if (grouped || flat || expressive) Modifier else Modifier.shadow(8.dp, shape,
+                ambientColor = AppColors.CardShadow, spotColor = AppColors.CardShadow))
+            .then(surface)
             .lumiRowClickable(onClick = onClick)
             .heightIn(min = 52.dp)
             .padding(
@@ -401,7 +444,12 @@ internal fun CategoryItem(
             Spacer(Modifier.width(AppSpace.md))
         }
         Column(Modifier.weight(1f)) {
-            Text(label, fontSize = AppType.Body, color = AppColors.TextPrimary)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(label, fontSize = AppType.Body,
+                    fontWeight = if (expressive || flat) FontWeight.Medium else FontWeight.Normal,
+                    color = AppColors.TextPrimary, modifier = Modifier.weight(1f, fill = false))
+                if (hasNewFeatures) NewFeatureBadge(Modifier.padding(start = 6.dp), dot = true)
+            }
             if (supportingText != null) {
                 Spacer(Modifier.height(2.dp))
                 Text(supportingText, fontSize = AppType.Caption, color = AppColors.TextSecondary)
@@ -416,8 +464,35 @@ internal fun CategoryItem(
     }
 }
 
+@Composable
+private fun SettingsCategoryGroup(content: @Composable () -> Unit) {
+    when {
+        LocalUseMaterial3Theme.current -> {
+            val shape = MaterialTheme.shapes.extraLarge
+            Column(Modifier.fillMaxWidth().padding(horizontal = AppSpace.page).cardOutline(shape).clip(shape)) {
+                content()
+            }
+        }
+        usesFlatLumiChrome() -> {
+            val shape = AppRoundedCornerShape(AppRadius.lg)
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = AppSpace.page)
+                    .clip(shape).lumiCardSurface(shape = shape, fallbackOutline = AppColors.Divider)
+            ) { content() }
+        }
+        else -> GroupedCard { content() }
+    }
+}
+
+@Composable
+private fun SettingsGroupDivider() {
+    if (LocalUseMaterial3Theme.current) Spacer(Modifier.height(2.dp))
+    else GroupedRowDivider(startInset = 54.dp)
+}
+
 /** Divider of tiled rows, aligned with the label after the tile. */
 @Composable
 private fun SettingsTileDivider() {
-    GroupedRowDivider(startInset = AppSpace.md + SettingsIconTileSize + SettingsIconTileGap)
+    if (LocalUseMaterial3Theme.current) Spacer(Modifier.height(2.dp))
+    else GroupedRowDivider(startInset = AppSpace.md + SettingsIconTileSize + SettingsIconTileGap)
 }

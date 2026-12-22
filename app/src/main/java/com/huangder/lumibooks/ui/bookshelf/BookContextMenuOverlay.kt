@@ -1,4 +1,8 @@
 package com.huangder.lumibooks.ui.bookshelf
+
+import com.huangder.lumibooks.ui.FeatureMark
+import com.huangder.lumibooks.ui.NewFeature
+import com.huangder.lumibooks.ui.discovery
 import com.huangder.lumibooks.ui.icons.AppIcons
 
 import androidx.compose.foundation.background
@@ -79,10 +83,12 @@ sealed class ContextMenuAction {
     data object CustomCover : ContextMenuAction()
     data object RemoveCustomCover : ContextMenuAction()
     data object BookmarksNotes : ContextMenuAction()
+    data object ExportBook : ContextMenuAction()
     data object Tags : ContextMenuAction()
     data object ToggleHidden : ContextMenuAction()
     data object Archive : ContextMenuAction()
     data object ToggleWantToRead : ContextMenuAction()
+    data object PinToSpace : ContextMenuAction()
 }
 
 /**
@@ -103,6 +109,7 @@ fun BookContextMenuOverlay(
     onCustomCover: (Book) -> Unit = {},
     onRemoveCustomCover: (Book) -> Unit = {},
     onBookmarksNotes: (Book) -> Unit = {},
+    onExportBook: ((Book) -> Unit)? = null,
     onTags: (Book) -> Unit = {},
     onBookDetails: (Book) -> Unit = {},
     onToggleReadStatus: (Book) -> Unit = {},
@@ -112,6 +119,7 @@ fun BookContextMenuOverlay(
     onArchive: ((Book) -> Unit)? = null,
     /** Adds to or removes from the to-read list; null leaves the item out. */
     onToggleWantToRead: ((Book) -> Unit)? = null,
+    onPinToSpace: ((Book) -> Unit)? = null,
     /** The hidden library drops shelf-organising actions (favourite, pin, tags, folders). */
     hiddenLibrary: Boolean = false
 ) {
@@ -173,16 +181,20 @@ fun BookContextMenuOverlay(
                         is ContextMenuAction.CustomCover -> onCustomCover(book)
                         is ContextMenuAction.RemoveCustomCover -> onRemoveCustomCover(book)
                         is ContextMenuAction.BookmarksNotes -> onBookmarksNotes(book)
+                        is ContextMenuAction.ExportBook -> onExportBook?.invoke(book)
                         is ContextMenuAction.Tags -> onTags(book)
                         is ContextMenuAction.ToggleHidden -> onToggleHidden?.invoke(book)
                         is ContextMenuAction.Archive -> onArchive?.invoke(book)
                         is ContextMenuAction.ToggleWantToRead -> onToggleWantToRead?.invoke(book)
+                        is ContextMenuAction.PinToSpace -> onPinToSpace?.invoke(book)
                     }
                 },
                 hiddenLibrary = hiddenLibrary,
                 canToggleHidden = onToggleHidden != null,
                 canArchive = onArchive != null && !hiddenLibrary,
-                canToggleWantToRead = onToggleWantToRead != null && !hiddenLibrary
+                canToggleWantToRead = onToggleWantToRead != null && !hiddenLibrary,
+                canPinToSpace = onPinToSpace != null && !hiddenLibrary,
+                canExport = onExportBook != null
             )
         }
     }
@@ -272,7 +284,9 @@ private fun ContextMenuLayout(
     hiddenLibrary: Boolean,
     canToggleHidden: Boolean,
     canArchive: Boolean,
-    canToggleWantToRead: Boolean
+    canToggleWantToRead: Boolean,
+    canPinToSpace: Boolean = false,
+    canExport: Boolean
 ) {
     val density = LocalDensity.current
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -350,6 +364,8 @@ private fun ContextMenuLayout(
             canToggleHidden = canToggleHidden,
             canArchive = canArchive,
             canToggleWantToRead = canToggleWantToRead,
+            canPinToSpace = canPinToSpace,
+            canExport = canExport,
             isWantToRead = book.isWantToRead,
             onAction = onAction
         )
@@ -425,6 +441,8 @@ private fun MenuActionsPanel(
     canToggleHidden: Boolean = false,
     canArchive: Boolean = false,
     canToggleWantToRead: Boolean = false,
+    canPinToSpace: Boolean = false,
+    canExport: Boolean,
     isWantToRead: Boolean = false,
     onAction: (ContextMenuAction) -> Unit
 ) {
@@ -436,7 +454,8 @@ private fun MenuActionsPanel(
     val favoriteLabel = if (isFavorite) stringResource(R.string.remove_favorite_short) else stringResource(R.string.favorite)
     val pinLabel = if (isPinned) stringResource(R.string.book_unpin) else stringResource(R.string.book_pin)
     val readStatusLabel = if (isReadingFinished) stringResource(R.string.book_unmark_read) else stringResource(R.string.book_mark_read)
-    data class MenuItem(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector, val action: ContextMenuAction)
+    data class MenuItem(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector, val action: ContextMenuAction,
+        val newFeature: NewFeature? = null)
     val menuItems = buildList {
         add(MenuItem(stringResource(R.string.book_details), AppIcons.Info, ContextMenuAction.BookDetails))
         // Place organizing actions next to book details: they should not be hidden
@@ -459,7 +478,13 @@ private fun MenuActionsPanel(
             add(MenuItem(favoriteLabel, favoriteIcon, ContextMenuAction.Favorite))
             add(MenuItem(pinLabel, AppIcons.PushPin, ContextMenuAction.Pin))
         }
+        if (canPinToSpace) add(MenuItem(stringResource(R.string.space_pin_to_wall), AppIcons.PushPin, ContextMenuAction.PinToSpace,
+            NewFeature.SPACE_PIN))
         add(MenuItem(stringResource(R.string.bookmarks_notes), AppIcons.Bookmark.regular, ContextMenuAction.BookmarksNotes))
+        if (canExport) {
+            add(MenuItem(stringResource(R.string.book_export_action), AppIcons.DownloadSimple, ContextMenuAction.ExportBook,
+                NewFeature.BOOK_EXPORT))
+        }
         add(MenuItem(stringResource(R.string.custom_cover), AppIcons.Image, ContextMenuAction.CustomCover))
         if (hasCustomCover) add(MenuItem(stringResource(R.string.remove_custom_cover), AppIcons.ArrowCounterClockwise, ContextMenuAction.RemoveCustomCover))
         if (canToggleHidden) {
@@ -521,6 +546,7 @@ private fun MenuActionsPanel(
                 label = item.label,
                 icon = item.icon,
                 compact = compact,
+                newFeature = item.newFeature,
                 modifier = if (index == 0) Modifier.onSizeChanged { rowHeightPx = it.height } else Modifier,
                 onClick = { onAction(item.action) }
             )
@@ -540,15 +566,20 @@ private fun MenuActionItem(
     alpha: Float = 1f,
     compact: Boolean = false,
     modifier: Modifier = Modifier,
+    newFeature: NewFeature? = null,
     onClick: () -> Unit
 ) {
+    val discovery = newFeature?.let { discovery() }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = modifier
             .fillMaxWidth()
             .graphicsLayer { this.alpha = alpha }
             .clip(AppRoundedCornerShape(AppRadius.sm))
-            .clickable(onClick = onClick)
+            .clickable {
+                newFeature?.let { discovery?.read(it) }
+                onClick()
+            }
             .padding(
                 horizontal = if (compact) 6.dp else 10.dp,
                 vertical = if (compact) 8.dp else 10.dp
@@ -564,7 +595,9 @@ private fun MenuActionItem(
         Text(
             text = label,
             fontSize = AppType.BodySmall,
-            color = AppColors.TextPrimary
+            color = AppColors.TextPrimary,
+            modifier = Modifier.weight(1f, fill = false)
         )
+        newFeature?.let { FeatureMark(it) }
     }
 }

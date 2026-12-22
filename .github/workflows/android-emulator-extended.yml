@@ -3,7 +3,7 @@ name: Extended Android emulator matrix (non-blocking) + manual benchmark
 on:
   schedule:
     # PR gate covers API 33 + 35; keep API 33 Google APIs available manually.
-    - cron: '47 5 * * 0'
+    - cron: '47 5 15 * *'
   workflow_dispatch:
     inputs:
       run_full_instrumentation:
@@ -32,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # API 33 is retained for manual runs, not the weekly duplicate lane.
+        # API 33 is retained for manual runs, not the scheduled duplicate lane.
         api: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '[26,33,36]' || '[26,36]') }}
         profile: [pixel_6]
         include:

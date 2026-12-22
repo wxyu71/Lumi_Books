@@ -1,8 +1,10 @@
 package com.huangder.lumibooks.ui.reader.engine
 
+import com.huangder.lumibooks.util.readerLetterSpacingEm
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.text.Layout
+import com.huangder.lumibooks.ui.reader.readerJustificationMode
 import android.text.StaticLayout
 import android.text.Spanned
 import android.text.TextPaint
@@ -14,7 +16,7 @@ import com.huangder.lumibooks.ui.reader.readerHyphenationFrequency
 import com.huangder.lumibooks.ui.reader.usesReaderEnglishHyphenation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.CancellationException
+import com.huangder.lumibooks.util.performance.tracePerformance
 import kotlinx.coroutines.ensureActive
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,7 +46,9 @@ class PageLayoutEngine {
         val writingMode: ReaderWritingMode,
         val lineSpacingExtra: Float,
         val lineSpacingMultiplier: Float,
-        val letterSpacing: Float
+        val letterSpacing: Float,
+        /** Gloss band below each line; the last line on a page must fit its gloss too. */
+        val glossBand: Float
     )
 
     // ── 排版参数 ──
@@ -57,6 +61,7 @@ class PageLayoutEngine {
     private var lineSpacingExtra: Float = 8f
     private var lineSpacingMultiplier: Float = 1.0f
     private var letterSpacing: Float = 0f
+    private var glossBandPx: Float = 0f
     private var textAlignment: ReaderTextAlignment = ReaderTextAlignment.NATURAL
     private var writingMode: ReaderWritingMode = ReaderWritingMode.HORIZONTAL
 
@@ -99,7 +104,7 @@ class PageLayoutEngine {
     private fun geometryKey(): String = listOf(paginationIdentity, paginationLayoutIdentity,
         textWidth, textHeight, marginLeft, marginRight, marginTop, marginBottom,
         ownTextPaint.textSize, configuredFontIdentity ?: ownTextPaint.typeface,
-        lineSpacingExtra, lineSpacingMultiplier, letterSpacing, textAlignment, writingMode,
+        lineSpacingExtra, lineSpacingMultiplier, letterSpacing, glossBandPx, textAlignment, writingMode,
         useDisplayDensityForSpans, chapterCount, activeTextPaint.textSize,
         activeTextPaint.textScaleX, activeTextPaint.textSkewX, activeTextPaint.isFakeBoldText,
         activeTextPaint.density, activeTextPaint.fontFeatureSettings, activeTextPaint.fontVariationSettings,
@@ -125,7 +130,8 @@ class PageLayoutEngine {
                 letterSpacing, typeface = ownTextPaint.typeface, marginLeftPx = marginLeft,
                 marginRightPx = right, marginTopPx = top, marginBottomPx = bottom,
                 chapterCount = chapterCount, useDisplayDensityForSpans = useDisplayDensityForSpans,
-                textAlignment = textAlignment, writingMode = writingMode, fontIdentity = configuredFontIdentity)
+                textAlignment = textAlignment, writingMode = writingMode, fontIdentity = configuredFontIdentity,
+                glossBandPx = glossBandPx)
             engine.sharedTextPaint = TextPaint().apply { set(activeTextPaint) }
             alternate?.takeIf { alternateKey == engine.geometryKey() }?.let { saved ->
                 engine.layoutCache.putAll(saved.layouts)
@@ -152,11 +158,11 @@ class PageLayoutEngine {
     /** Stable metric snapshot: neither paint color nor Typeface object identity belongs here. */
     internal fun paginationSignature(): String = synchronized(cacheLock) {
         val paint = activeTextPaint
-        listOf("native", paginationIdentity, paginationLayoutIdentity, configuredFontIdentity, chapterCount, visibleWidth, visibleHeight,
+        listOf(if (glossBandPx > 0f) "native-gloss-v4" else "native-v2", paginationIdentity, paginationLayoutIdentity, configuredFontIdentity, chapterCount, visibleWidth, visibleHeight,
             paint.textSize, paint.textScaleX, paint.textSkewX, paint.isFakeBoldText,
             paint.density, paint.fontFeatureSettings, paint.fontVariationSettings, paint.textLocales,
             lineSpacingExtra, lineSpacingMultiplier, letterSpacing, textAlignment, writingMode,
-            useDisplayDensityForSpans).joinToString("|")
+            useDisplayDensityForSpans, glossBandPx).joinToString("|")
     }
 
     internal fun setPaginationIdentity(identity: String) = synchronized(cacheLock) {
@@ -216,7 +222,9 @@ class PageLayoutEngine {
         useDisplayDensityForSpans: Boolean = false,
         textAlignment: ReaderTextAlignment = ReaderTextAlignment.NATURAL,
         writingMode: ReaderWritingMode = ReaderWritingMode.HORIZONTAL,
-        fontIdentity: String? = null
+        fontIdentity: String? = null,
+        /** Foreign-language mode: height reserved under every line for glosses (already part of [lineSpacingPx]). */
+        glossBandPx: Float = 0f
     ) {
         val baseTypeface = typeface ?: when {
             fontType == "serif" -> Typeface.SERIF
@@ -245,6 +253,7 @@ class PageLayoutEngine {
                 this.useDisplayDensityForSpans != useDisplayDensityForSpans ||
                 this.textAlignment != textAlignment ||
                 this.writingMode != writingMode ||
+                this.glossBandPx != glossBandPx ||
                 (if (fontIdentity == null) ownTextPaint.typeface != tf else configuredFontIdentity != fontIdentity) ||
                 this.chapterCount != chapterCount
 
@@ -258,7 +267,7 @@ class PageLayoutEngine {
         lineSpacingMultiplier = lineSpacingMult
         this.letterSpacing = letterSpacingPx
         ownTextPaint.textSize = fontSizePx
-        ownTextPaint.letterSpacing = letterSpacingPx / fontSizePx  // StaticLayout 使用比例值
+        ownTextPaint.letterSpacing = readerLetterSpacingEm(letterSpacingPx, fontSizePx)
         ownTextPaint.color = textColor
         ownTextPaint.linkColor = textColor   // 🔥 同步：避免主题切换后 URLSpan 颜色不同步
 
@@ -268,6 +277,7 @@ class PageLayoutEngine {
         this.useDisplayDensityForSpans = useDisplayDensityForSpans
         this.textAlignment = textAlignment
         this.writingMode = writingMode
+        this.glossBandPx = glossBandPx
 
         if (changed) {
             val nextKey = geometryKey()
@@ -292,16 +302,46 @@ class PageLayoutEngine {
      */
     suspend fun layout(
         chapterIndex: Int,
+        text: CharSequence
+    ): ChapterLayout = checkNotNull(paginate(chapterIndex, text, indexGeneration = null))
+
+    internal suspend fun layoutWindow(
+        chapterIndex: Int,
         text: CharSequence,
-        cacheResult: Boolean = true,
-        expectedGeneration: Long? = null
-    ): ChapterLayout = withContext(layoutDispatcher) {
+        start: Int,
+        end: Int
+    ): ChapterLayout {
+        val window = text.subSequence(start, end)
+        val layout = checkNotNull(paginate(chapterIndex, window, indexGeneration = null, preview = true))
+        val pages = layout.pages.map { page ->
+            page.copy(
+                startCharOffset = page.startCharOffset + start,
+                endCharOffset = page.endCharOffset + start,
+                verticalGeometry = page.verticalGeometry?.copy(items = page.verticalGeometry.items.map { item ->
+                    when (item) {
+                        is VerticalGlyphLayout -> item.copy(startOffset = item.startOffset + start, endOffset = item.endOffset + start)
+                        is VerticalImageLayout -> item.copy(startOffset = item.startOffset + start, endOffset = item.endOffset + start)
+                    }
+                })
+            )
+        }
+        return layout.copy(pages = pages, windowStart = start)
+    }
+
+    private suspend fun paginate(
+        chapterIndex: Int,
+        source: CharSequence,
+        indexGeneration: Long?,
+        preview: Boolean = false
+    ): ChapterLayout? = withContext(layoutDispatcher) {
+        val buildRenderLayout = indexGeneration == null
         val input = synchronized(cacheLock) {
-            if (expectedGeneration != null && expectedGeneration != layoutGeneration) {
-                throw CancellationException("Reader layout changed")
+            if (indexGeneration != null && (indexGeneration != layoutGeneration ||
+                    _bookPages.value.chapterCounts.getOrNull(chapterIndex) != null)) return@withContext null
+            if (!preview) {
+                layoutCache[chapterIndex]?.let { return@withContext it }
+                layoutBuildCount++
             }
-            layoutCache[chapterIndex]?.let { return@withContext it }
-            layoutBuildCount++
             LayoutInput(
                 generation = layoutGeneration,
                 visibleWidth = visibleWidth,
@@ -315,28 +355,40 @@ class PageLayoutEngine {
                 writingMode = writingMode,
                 lineSpacingExtra = lineSpacingExtra,
                 lineSpacingMultiplier = lineSpacingMultiplier,
-                letterSpacing = letterSpacing
+                letterSpacing = letterSpacing,
+                glossBand = glossBandPx
             )
         }
 
-        val sl = StaticLayout.Builder.obtain(text, 0, text.length, input.textPaint, input.visibleWidth)
-            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-            .setLineSpacing(input.lineSpacingExtra, input.lineSpacingMultiplier)
-            .setIncludePad(false)
-            .setBreakStrategy(input.textAlignment.readerBreakStrategyForText(text))
-            .setHyphenationFrequency(readerHyphenationFrequency(text))
-            .build()
+        val text = if (input.writingMode.isVertical) source else layoutReaderIllustrations(
+            source, input.visibleWidth, input.visibleHeight, input.textPaint,
+            input.lineSpacingExtra, input.lineSpacingMultiplier
+        )
+        val verticalPages = if (input.writingMode.isVertical) {
+            tracePerformance("Reader.pagination.vertical") {
+                VerticalTextLayouter.layout(
+                    text, input.textPaint, input.visibleWidth, input.visibleHeight,
+                    input.lineSpacingExtra, input.lineSpacingMultiplier, input.letterSpacing
+                )
+            }
+        } else null
+        if (verticalPages != null && !buildRenderLayout) {
+            publishPagination(chapterIndex, input.generation, verticalPages.map { it.startOffset })
+            return@withContext null
+        }
 
-        if (input.writingMode.isVertical) {
-            val verticalPages = VerticalTextLayouter.layout(
-                text = text,
-                paint = input.textPaint,
-                width = input.visibleWidth,
-                height = input.visibleHeight,
-                lineSpacingExtra = input.lineSpacingExtra,
-                lineSpacingMultiplier = input.lineSpacingMultiplier,
-                letterSpacing = input.letterSpacing
-            ).mapIndexed { pageIndex, page ->
+        val sl = tracePerformance("Reader.pagination.chapterLayout") {
+            StaticLayout.Builder.obtain(text, 0, text.length, input.textPaint, input.visibleWidth)
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setLineSpacing(input.lineSpacingExtra, input.lineSpacingMultiplier)
+                .setIncludePad(false)
+                .setBreakStrategy(input.textAlignment.readerBreakStrategyForText(text))
+                .setHyphenationFrequency(readerHyphenationFrequency(text))
+                .build()
+        }
+
+        if (verticalPages != null) {
+            val pages = verticalPages.mapIndexed { pageIndex, page ->
                 PageLayout(
                     chapterIndex = chapterIndex,
                     pageIndex = pageIndex,
@@ -347,35 +399,36 @@ class PageLayoutEngine {
                     verticalGeometry = page.geometry
                 )
             }
-            val cumulativeBefore = synchronized(cacheLock) {
-                (0 until chapterIndex).sumOf { _bookPages.value.chapterCounts.getOrNull(it) ?: 0 }
-            }
-            val result = ChapterLayout(
-                chapterIndex = chapterIndex,
-                pages = verticalPages,
-                staticLayout = sl,
-                totalPages = verticalPages.size,
-                cumulativePagesBefore = cumulativeBefore
-            )
-            coroutineContext.ensureActive()
-            synchronized(cacheLock) {
-                if (input.generation == layoutGeneration) {
-                    if (cacheResult) { layoutCache[chapterIndex] = result; trimLayouts() }
-                    _bookPages.value = _bookPages.value.withChapter(chapterIndex, result.totalPages,
-                        result.pages.map { it.startCharOffset })
-                }
-            }
-            return@withContext result
+            return@withContext if (preview) ChapterLayout(chapterIndex, pages, sl, pages.size)
+                else publishRenderLayout(chapterIndex, input.generation, pages, sl)
         }
 
         // 仅保留极小的物理像素保护，避免浮点到像素栅格化时的边界误差。
         // 不能按主字体 descent 统一扣除整段高度，否则每页都会额外损失一部分正文空间。
-        val pages = mutableListOf<PageLayout>()
+        val pages = if (buildRenderLayout) mutableListOf<PageLayout>() else null
+        val starts = if (buildRenderLayout) null else mutableListOf<Int>()
+        val englishHyphenation = usesReaderEnglishHyphenation(text)
         val safetyPx = 2f
         val effectiveVh = (input.visibleHeight.toFloat() - safetyPx).coerceAtLeast(1f)
+        // StaticLayout includes extra spacing (and thus the gloss band) in descent
+        // except on its final line. Only the gloss itself is needed below page-end ink.
+        fun StaticLayout.requiredBottom(line: Int): Float {
+            val bottom = getLineBottom(line)
+            if (input.glossBand <= 0f) return bottom.toFloat()
+            val inkBottom = when {
+                line == lineCount - 1 -> bottom
+                android.os.Build.VERSION.SDK_INT >= 34 -> getLineBottom(line, false)
+                else -> {
+                    // Invert StaticLayout's rounded line height on older Android versions.
+                    val top = getLineTop(line)
+                    top + ((bottom - top - input.lineSpacingExtra) / input.lineSpacingMultiplier).roundToInt()
+                }
+            }
+            return inkBottom + input.glossBand
+        }
+
         var pageStartLine = 0
         var pageIdx = 0
-        var globalCharOffset = 0
 
         while (pageStartLine < sl.lineCount) {
             coroutineContext.ensureActive()
@@ -388,41 +441,12 @@ class PageLayoutEngine {
 
             // 找到本页的最后一行
             var pageEndLine = pageStartLine
-            var accumulatedHeight = 0f
+            val pageTop = sl.getLineTop(pageStartLine)
             while (pageEndLine < sl.lineCount) {
-                val lineBottom = sl.getLineBottom(pageEndLine)
-                val lineTop = sl.getLineTop(pageEndLine)
-                val lineHeight = (lineBottom - lineTop).toFloat()
-                // StaticLayout puts line spacing below each line. On the last line
-                // of a page that gap is invisible, so the line fits whenever its
-                // glyphs do. Requiring the full line box to fit wastes up to a whole
-                // line at the page bottom when line spacing is large.
-                val inkBottom = accumulatedHeight +
-                    (sl.getLineBaseline(pageEndLine) - lineTop) + sl.getLineDescent(pageEndLine)
-                if (accumulatedHeight + lineHeight > effectiveVh && inkBottom > effectiveVh &&
-                    pageEndLine > pageStartLine
-                ) {
-                    break
-                }
-                accumulatedHeight += lineHeight
+                if (pageEndLine > pageStartLine &&
+                    sl.requiredBottom(pageEndLine) - pageTop > effectiveVh
+                ) break
                 pageEndLine++
-            }
-
-            // 🔥 精确回退：用最后一行的实际 descent（含 fallback 字体）验证不溢出。
-            // lineTop(lastLine) 相对 pageStart 的偏移 = accumulatedHeight - lastLineHeight
-            if (pageEndLine > pageStartLine) {
-                val lastLine = pageEndLine - 1
-                val lastLineHeight = (sl.getLineBottom(lastLine) - sl.getLineTop(lastLine)).toFloat()
-                val lastLineTopOffset = accumulatedHeight - lastLineHeight
-                val baselineOffset =
-                    (sl.getLineBaseline(lastLine) - sl.getLineTop(lastLine)).toFloat()
-                val actualBottom = lastLineTopOffset + baselineOffset +
-                    sl.getLineDescent(lastLine).toFloat()
-                if (actualBottom > effectiveVh && pageEndLine > pageStartLine + 1) {
-                    // 最后一行真实字形底部超出可视区，将其挪到下一页
-                    pageEndLine--
-                    accumulatedHeight -= lastLineHeight
-                }
             }
 
             // 🔥 收尾优化：将纯空白行（仅有 \n 的行）纳入当前页底部
@@ -431,9 +455,6 @@ class PageLayoutEngine {
                 val lineStart = sl.getLineStart(pageEndLine)
                 val lineEnd = sl.getLineEnd(pageEndLine)
                 if (lineEnd - lineStart == 1 && text[lineStart] == '\n') {
-                    val lineBottom = sl.getLineBottom(pageEndLine)
-                    val lineTop = sl.getLineTop(pageEndLine)
-                    accumulatedHeight += (lineBottom - lineTop).toFloat()
                     pageEndLine++
                 } else {
                     break
@@ -446,91 +467,112 @@ class PageLayoutEngine {
             // overflow must move to the next page rather than cover the footer.
             val candidateStart = sl.getLineStart(pageStartLine)
             val candidateEnd = if (pageEndLine < sl.lineCount) sl.getLineStart(pageEndLine) else text.length
-            val hasStyledMetrics = text is Spanned &&
+            if (input.glossBand > 0f || englishHyphenation || text is Spanned &&
                 text.getSpans(candidateStart, candidateEnd, MetricAffectingSpan::class.java)
-                    .any { it !is ReaderPunctuationCompressionSpan }
-            if (usesReaderEnglishHyphenation(text) || hasStyledMetrics) {
-                while (pageEndLine > pageStartLine + 1) {
-                    coroutineContext.ensureActive()
-                    val candidateEnd = if (pageEndLine < sl.lineCount) sl.getLineStart(pageEndLine) else text.length
-                    val slice = text.subSequence(candidateStart, candidateEnd)
-                    val local = StaticLayout.Builder.obtain(slice, 0, slice.length, input.textPaint, input.visibleWidth)
-                        .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                        .setLineSpacing(input.lineSpacingExtra, input.lineSpacingMultiplier)
-                        .setIncludePad(false)
-                        .setBreakStrategy(input.textAlignment.readerBreakStrategyForText(slice))
-                        .setHyphenationFrequency(readerHyphenationFrequency(slice))
-                        .build()
+                    .any { it !is ReaderPunctuationCompressionSpan }) {
+                fun fits(endLine: Int): Boolean {
+                    val end = sl.getLineStart(endLine)
+                    val slice = text.subSequence(candidateStart, end)
+                    // PageContentView drops the first-line indent on paragraph continuations.
+                    if (input.glossBand > 0f && slice is android.text.Spannable &&
+                        pageStartsMidParagraph(text, candidateStart)
+                    ) {
+                        slice.getSpans(0, 1, android.text.style.LeadingMarginSpan.Standard::class.java)
+                            .filter { slice.getSpanStart(it) == 0 }
+                            .forEach(slice::removeSpan)
+                    }
+                    val local = tracePerformance("Reader.pagination.pageValidation") {
+                        StaticLayout.Builder.obtain(slice, 0, slice.length, input.textPaint, input.visibleWidth)
+                            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                            .setLineSpacing(input.lineSpacingExtra, input.lineSpacingMultiplier)
+                            .setIncludePad(false)
+                            .setBreakStrategy(input.textAlignment.readerBreakStrategyForText(slice))
+                            .setHyphenationFrequency(readerHyphenationFrequency(slice))
+                            .build()
+                    }
                     var last = local.lineCount - 1
                     // Spacer rows are swallowed at the page boundary and have
                     // no ink. Judge the final visible line, including its descent.
                     while (last > 0 && slice.subSequence(local.getLineStart(last), local.getLineEnd(last)).isBlank()) last--
-                    if (local.getLineBaseline(last) + local.getLineDescent(last) <= effectiveVh) break
-                    pageEndLine--
+                    return local.requiredBottom(last) <= effectiveVh
+                }
+                // A high-quality line break can change when the paragraph is cut.
+                // Probe whole chapter lines so the hyphen edit and source offsets stay paired.
+                if (input.glossBand > 0f && fits(pageEndLine)) {
+                    while (pageEndLine < sl.lineCount && sl.getLineStart(pageEndLine) < text.length) {
+                        coroutineContext.ensureActive()
+                        if (!fits(pageEndLine + 1)) break
+                        pageEndLine++
+                    }
+                } else {
+                    while (pageEndLine > pageStartLine + 1 && !fits(pageEndLine)) {
+                        coroutineContext.ensureActive()
+                        pageEndLine--
+                    }
                 }
             }
 
-            val startChar = sl.getLineStart(pageStartLine)
-            val endChar = if (pageEndLine < sl.lineCount) {
-                sl.getLineStart(pageEndLine)
-            } else {
-                text.length
+            if (text !== source && text is Spanned) {
+                pageEndLine = keepReaderIllustrations(sl, text, pageStartLine, pageEndLine)
             }
-
-            pages.add(
-                PageLayout(
-                    chapterIndex = chapterIndex,
-                    pageIndex = pageIdx,
-                    startLine = pageStartLine,
-                    endLine = pageEndLine,
-                    startCharOffset = startChar,
-                    endCharOffset = endChar,
-                    endHyphenEdit = if (usesReaderEnglishHyphenation(text))
-                        ReaderNativeLine.measure(sl, pageEndLine - 1, Layout.JUSTIFICATION_MODE_NONE)?.endHyphenEdit ?: 0
-                        else 0
+            if (pages != null) {
+                pages.add(
+                    PageLayout(
+                        chapterIndex = chapterIndex,
+                        pageIndex = pageIdx,
+                        startLine = pageStartLine,
+                        endLine = pageEndLine,
+                        startCharOffset = candidateStart,
+                        endCharOffset = if (pageEndLine < sl.lineCount) sl.getLineStart(pageEndLine) else text.length,
+                        endHyphenEdit = if (englishHyphenation)
+                            ReaderNativeLine.measure(sl, pageEndLine - 1, Layout.JUSTIFICATION_MODE_NONE)?.endHyphenEdit ?: 0
+                            else 0
+                    )
                 )
-            )
-            globalCharOffset += (endChar - startChar)
+            } else {
+                checkNotNull(starts).add(candidateStart)
+            }
             pageStartLine = pageEndLine
             pageIdx++
         }
 
-        val cumulativeBefore = synchronized(cacheLock) {
-            if (chapterIndex > 0) {
-                var sum = 0
-                for (i in 0 until chapterIndex) {
-                    sum += _bookPages.value.chapterCounts.getOrNull(i) ?: 0
-                }
-                sum
-            } else {
-                0
-            }
-        }
+        if (pages != null) return@withContext if (preview) ChapterLayout(chapterIndex, pages, sl, pages.size)
+            else publishRenderLayout(chapterIndex, input.generation, pages, sl)
+        publishPagination(chapterIndex, input.generation, checkNotNull(starts))
+        null
+    }
 
-        val result = ChapterLayout(
-            chapterIndex = chapterIndex,
-            pages = pages,
-            staticLayout = sl,
-            totalPages = pages.size,
-            cumulativePagesBefore = cumulativeBefore
-        )
+    private suspend fun publishRenderLayout(
+        chapterIndex: Int, generation: Long, pages: List<PageLayout>, layout: StaticLayout
+    ): ChapterLayout {
+        coroutineContext.ensureActive()
+        return synchronized(cacheLock) {
+            val cumulativeBefore = (0 until chapterIndex).sumOf { _bookPages.value.chapterCounts.getOrNull(it) ?: 0 }
+            val result = ChapterLayout(chapterIndex, pages, layout, pages.size, cumulativeBefore)
+            if (generation == layoutGeneration) {
+                layoutCache[chapterIndex] = result
+                trimLayouts()
+                _bookPages.value = _bookPages.value.withChapter(chapterIndex, pages.size, pages.map { it.startCharOffset })
+            }
+            result
+        }
+    }
+
+    private suspend fun publishPagination(chapterIndex: Int, generation: Long, starts: List<Int>) {
         coroutineContext.ensureActive()
         synchronized(cacheLock) {
-            if (input.generation == layoutGeneration) {
-                if (cacheResult) { layoutCache[chapterIndex] = result; trimLayouts() }
-                _bookPages.value = _bookPages.value.withChapter(chapterIndex, result.totalPages,
-                    result.pages.map { it.startCharOffset })
+            // Foreground may have finished the same chapter while the index was measuring it.
+            if (generation == layoutGeneration && _bookPages.value.chapterCounts.getOrNull(chapterIndex) == null) {
+                _bookPages.value = _bookPages.value.withChapter(chapterIndex, starts.size, starts)
             }
         }
-        result
     }
 
     // ── 全局页码转换 ──
 
-    /** Measure a missing count without retaining the text/layout in the reader's LRU. */
+    /** Measure the exact boundaries without creating a render layout or touching the reader's LRU. */
     internal suspend fun measurePageCount(chapterIndex: Int, text: CharSequence, generation: Long) {
-        if (bookPages.value.generation != generation) return
-        layout(chapterIndex, text, cacheResult = false, expectedGeneration = generation)
+        paginate(chapterIndex, text, indexGeneration = generation)
     }
 
     internal suspend fun indexMissingPages(generation: Long, content: suspend (Int) -> CharSequence?) {
@@ -638,7 +680,8 @@ class PageLayoutEngine {
         val line = sl.getLineForVertical(textY.toInt())
         if (line < pageLayout.startLine || line >= pageLayout.endLine) return null
 
-        val offset = sl.getOffsetForHorizontal(line, textX)
+        val offset = ReaderLineGeometry(sl, sl.text, textAlignment.readerJustificationMode())
+            .offsetForHorizontal(line, textX) ?: sl.getOffsetForHorizontal(line, textX)
         return offset.coerceIn(pageLayout.startCharOffset, pageLayout.endCharOffset - 1)
     }
 
@@ -651,7 +694,8 @@ class PageLayoutEngine {
         val sl = chapterLayout.staticLayout
         if (charOffset < 0 || charOffset > sl.text.length) return null
         val line = sl.getLineForOffset(charOffset)
-        val left = sl.getPrimaryHorizontal(charOffset)
+        val left = ReaderLineGeometry(sl, sl.text, textAlignment.readerJustificationMode())
+            .horizontalPosition(charOffset) ?: sl.getPrimaryHorizontal(charOffset)
         val top = sl.getLineTop(line).toFloat()
         val bottom = sl.getLineBottom(line).toFloat()
         return android.graphics.Rect(left.toInt(), top.toInt(), (left + 1).toInt(), bottom.toInt())

@@ -4,7 +4,7 @@ CI 的事实来源是 [Android Community Beta](../../.github/workflows/android-b
 
 ## PR / main 分层
 
-普通 PR 和堆叠 PR（包括以其他功能分支为目标的 PR）均自动触发 Android Community Beta；push 触发仍只限 `main`，避免重复运行。PR 仅验证，不发布；手动验证分支使用 `workflow_dispatch` 并保持 `publish=false`。已打开的堆叠 PR 不会因工作流改动而追溯触发，需在其包含新版工作流后发生新的 PR 事件，或手动验证当前分支。
+普通 PR 和堆叠 PR（包括以其他功能分支为目标的 PR）均自动触发 Android Community Beta；只在开 PR、推送更新或重开时触发；同一个 PR 的新提交会取消过时运行，互不影响的 PR 不会相互取消。push 仍只限 `main`，不会为普通分支再跑一遍。PR 仅验证，不发布；手动验证分支使用 `workflow_dispatch` 并保持 `publish=false`。已打开的堆叠 PR 不会因工作流改动而追溯触发，需在其包含新版工作流后发生新的 PR 事件，或手动验证当前分支。
 
 | 阶段 | 真实执行内容 |
 | --- | --- |
@@ -37,7 +37,7 @@ CI 的事实来源是 [Android Community Beta](../../.github/workflows/android-b
 
 PR lane 设置 `robolectric.enabledSdks=33,35,36` 并预取相应 Android JAR，减少普通 PR 的下载成本。显式要求旧 SDK 的测试不会被宣称为 PR 已覆盖。
 
-每周 legacy lane 设置 `LUMI_ROBOLECTRIC_LEGACY=1`，额外准备 API 26/28/29/30/31/32/34，随后运行同一个标准 `:app:testDebugUnitTest`。两条 lane 使用相同的测试发现逻辑，没有自定义 test shard。常规与 legacy JVM 使用一个有界 1536 MiB Gradle test worker，避免双 worker 试验中观察到的 native graphics 挂起；仍由 Gradle 原生发现全部 class，worker 生命周期不变；常规 JVM Job 优先复用同-run Debug producer 的编译任务输出，SDK 预取和完整测试复用其 Runner 内的 Gradle daemon，不再重复执行已包含在完整测试中的 smoke 用例；现代全量 JVM 步骤设置 20 分钟超时；日志静默 120 秒时收集 JVM 线程栈与内存快照到同-run 诊断 artifact，不重试或跳过测试。
+每月扩展检查的 legacy lane 设置 `LUMI_ROBOLECTRIC_LEGACY=1`，额外准备 API 26/28/29/30/31/32/34，随后运行同一个标准 `:app:testDebugUnitTest`。两条 lane 使用相同的测试发现逻辑，没有自定义 test shard。常规与 legacy JVM 使用一个有界 1536 MiB Gradle test worker，避免双 worker 试验中观察到的 native graphics 挂起；仍由 Gradle 原生发现全部 class，worker 生命周期不变；常规 JVM Job 优先复用同-run Debug producer 的编译任务输出，SDK 预取和完整测试复用其 Runner 内的 Gradle daemon，不再重复执行已包含在完整测试中的 smoke 用例；现代全量 JVM 步骤设置 20 分钟超时；日志静默 120 秒时收集 JVM 线程栈与内存快照到同-run 诊断 artifact，不重试或跳过测试。
 
 ## Emulator
 
@@ -59,7 +59,7 @@ UI 文字与图标：书籍详情采用 Compose 标准单行输入，在实际 A
 
 UI Automator 和 Compose Test 已足以覆盖当前流程。Maestro/Appium 仅在需要独立于 instrumentation 的发布 APK 黑盒验收时选用，不默认安装第二套 UI 测试框架。物理 GPU、厂商 ROM 等在 Beta 发布后用设备农场或实机补充；这些手动检查不阻塞 Beta，规定的自动化模拟器测试仍须通过。
 
-API 26/33/36 手机与 API 36 平板的扩展 emulator、完整历史 Robolectric 和可选 Macrobenchmark 位于定期/手动 workflow。阻塞矩阵的 Debug producer 在一个 Gradle 图中编译 app/JVM/instrumentation 测试并构建 app/test APK，保存可复用的 Gradle 任务输出缓存。设备任务优先恢复同-run APK Job 的缓存（不可用时使用已有回退键），由 Gradle 验证任务输入，在启动 emulator 前运行原生 `assembleDebug` / `assembleDebugAndroidTest`，再执行标准 `connectedDebugAndroidTest`。不替换 AGP APK 生产者、不排除编译或打包任务；不可缓存的任务仍正常执行，不保证 APK 只构建一次。预构建与设备测试复用同一 Runner 的 Gradle daemon，并在 Job Summary 记录实际编译/打包任务状态及 task cache 命中统计；Lint、Debug APK、Diagnostic、Release 也复用各自 Runner 的 daemon。各设备独立上传 JUnit、截图与日志。完整测试模式仍使用 AndroidJUnitRunner 发现，不通过脚本解析结果替代 Gradle。
+API 26/33/36 手机与 API 36 平板的扩展 emulator、完整历史 Robolectric 和可选 Macrobenchmark 位于每月运行、也可手动触发的 workflow。阻塞矩阵的 Debug producer 在一个 Gradle 图中编译 app/JVM/instrumentation 测试并构建 app/test APK，保存可复用的 Gradle 任务输出缓存。设备任务优先恢复同-run APK Job 的缓存（不可用时使用已有回退键），由 Gradle 验证任务输入，在启动 emulator 前运行原生 `assembleDebug` / `assembleDebugAndroidTest`，再执行标准 `connectedDebugAndroidTest`。不替换 AGP APK 生产者、不排除编译或打包任务；不可缓存的任务仍正常执行，不保证 APK 只构建一次。预构建与设备测试复用同一 Runner 的 Gradle daemon，并在 Job Summary 记录实际编译/打包任务状态及 task cache 命中统计；Lint、Debug APK、Diagnostic、Release 也复用各自 Runner 的 daemon。各设备独立上传 JUnit、截图与日志。完整测试模式仍使用 AndroidJUnitRunner 发现，不通过脚本解析结果替代 Gradle。
 
 ### Room 与 Compose 异步同步
 
@@ -96,21 +96,23 @@ API 26/33/36 手机与 API 36 平板的扩展 emulator、完整历史 Robolectri
 1. 绑定当前 head SHA，先看最早失败 job。
 2. 静态分析失败就修 workflow/docs，不启动 Android 重任务。
 3. 编译失败先修编译；Robolectric/JUnit 失败读取真实测试名、stack trace 和原生 XML/HTML 报告。
-4. 网络/CDN 失败与业务断言分开处理。Gradle Wrapper 使用 60 秒网络超时；每个 Runner 的插件准备及 Robolectric SDK 预取分别最多尝试 3 次、间隔 60 秒。插件准备使用 `--info` 记录依赖仓库解析信息，不以先前 Runner 的成功代替本 Runner 的解析结果。固定依赖版本；Google Maven 按 Android/Google/AndroidX group 过滤，现有 Google Cloud Central 镜像解析完整 Central 依赖图（包括传递 BOM 和父 POM），Foojay 由 Plugin Portal 解析。采用 setup-gradle 的 external 模式与标准 actions/cache restore/save，构建文件哈希变化可回退同一 Gradle Wrapper 版本的缓存；可信 main 及同仓库 PR 的 Debug producer 在编译打包后、消费测试之前保存缓存；PR 缓存由 GitHub 隔离在 merge ref，fork 只读。任务输出缓存优先恢复当前 Job 的历史 lane（Lint、Diagnostic、Release 等），JVM、Lint 与设备优先恢复本次 Debug producer；保留旧键回退。可信打包 Job 保存各自的成功任务输出，常规设备矩阵恢复依赖和可复用任务输出，不重复上传缓存；扩展矩阵仅可信 main 的 API 36 手机 lane 保存缓存；已关闭 PR 的 merge-ref 缓存由独立定期、无 checkout 的最小权限 workflow 清理。缓存命中不是门禁成功的替代条件。
+4. 网络/CDN 失败与业务断言分开处理。Gradle Wrapper 使用 60 秒网络超时；每个 Runner 的插件准备及 Robolectric SDK 预取分别最多尝试 3 次、间隔 60 秒。插件准备使用 `--info` 记录依赖仓库解析信息，不以先前 Runner 的成功代替本 Runner 的解析结果。固定依赖版本；Google Maven 按 Android/Google/AndroidX group 过滤，现有 Google Cloud Central 镜像解析完整 Central 依赖图（包括传递 BOM 和父 POM），Foojay 由 Plugin Portal 解析。采用 setup-gradle 的 external 模式与标准 actions/cache restore/save，构建文件哈希变化可回退同一 Gradle Wrapper 版本的缓存；可信 main 及同仓库 PR 的 Debug producer 在编译打包后、消费测试之前保存缓存；PR 缓存由 GitHub 隔离在 merge ref，fork 只读。任务输出缓存优先恢复当前 Job 的历史 lane（Lint、Diagnostic、Release 等），JVM、Lint 与设备优先恢复本次 Debug producer；保留旧键回退。可信打包 Job 保存各自的成功任务输出，常规设备矩阵恢复依赖和可复用任务输出，不重复上传缓存；扩展矩阵仅可信 main 的 API 36 手机 lane 保存缓存；已关闭 PR 的 merge-ref 缓存由独立、无 checkout 的最小权限 workflow 每周清理，也支持手动触发。缓存命中不是门禁成功的替代条件。
 5. Kotlin 编译、Robolectric/JUnit 断言、Lint 和 instrumentation 不使用自动重试；这些失败必须按真实根因修复。
 
 发布权限和签名边界见 [发布指南](release.md)。
 
+完整 Release/Diagnostic Lint 与历史兼容矩阵各每月运行一次，也能按需手动运行；常规 PR 与签名发布沿用原有自动门禁。
+
 ## 自动上游同步
 
-[上游同步工作流](../../.github/workflows/sync-upstream.yml) 每周一、周四自动运行，也支持维护者从 Actions 手工触发。目标是吸收 `huangder/Lumi_Books` 上游公开代码，而不是把 Community 分支重置为上游。
+[上游同步工作流](../../.github/workflows/sync-upstream.yml) 只由维护者从 Actions 按需触发。目标是吸收 `huangder/Lumi_Books` 上游公开代码，而不是把 Community 分支重置为上游。
 
 1. 从两仓库最近共同祖先执行标准 Git 三方合并，**从不重置或强推 `main`**。上游已在历史中时，不创建多余提交。
 2. 即便没有文本冲突，只要上游和 Community 自分叉点以来改过同一个文件，或者上游修改了发行版本、OSS source set、构建、签名/CI、Community 规范、启动清单、应用字符串等受保护路径，就视为**需要产品语义审查**，不自动入 `main`。
 3. 对完全无冲突且无社区文件交叉修改的合并，先创建唯一 `sync/verify-*` 候选分支，使用 `workflow_dispatch` 运行完整 Android Community Beta CI（JVM/Robolectric、Lint、Debug/Diagnostic/Release、API 33/35 emulator）。候选分支**不读取发布签名密钥，也不发布 APK**。
 4. 候选 CI 通过后，重新确认 `main` 与上游都没有更新，使用普通 Git fast-forward 推送到 `main`。因为 `GITHUB_TOKEN` 发出的 push 不会触发其他工作流，必须再次显式 `workflow_dispatch` 主分支 CI；只有该次完整门禁通过、且版本未发布，才允许已有的固定签名 Beta 发布流程运行。
 5. 真正的 Git 冲突创建指向上游跟踪分支的 Draft PR；无文本冲突但存在社区改动交叉、候选 CI 失败、分支并发移动或主分支拒绝更新时，创建指向合并候选的 Draft PR。**不会悄悄选择上游版本、删改社区特性或把失败当成通过。**
-6. 所有 PR 必须由维护者解决冲突、复核 Community 行为并通过标准 CI 后再合并。Actions 创建的 PR 可能不会自动触发普通 `pull_request` 工作流；必要时请对已解决的分支手动运行 `Android Community Beta`。
+6. 所有 PR 必须由维护者解决冲突、复核 Community 行为并通过标准 CI 后再合并。若 GitHub 对 Actions 自己创建的 PR 显示需要批准，请先解决冲突并按提示批准其 PR 检查。不要为自动开跑引入 PAT 或给 PR 写权限。
 
 工作流仅在本 Fork 的默认分支持有临时写权限，并对外部来源的合并候选保持只读检查；不要求配置 Personal Access Token 或额外的签名 Secret。受保护分支规则如禁止机器人直接推送，则会退化为审查 PR，而非绕过规则。
 
@@ -118,4 +120,4 @@ API 26/33/36 手机与 API 36 平板的扩展 emulator、完整历史 Robolectri
 
 ## 已合并分支清理
 
-[分支清理工作流](../../.github/workflows/prune-merged-branches.yml) 在正常 main push 后运行，也可手动触发。仅检查 Community 开发分支（`community/*`）和上游审查分支（`sync/upstream-*`）；只有同仓库 PR 已合并至 main、合并提交仍在 main 历史中、分支 SHA 完全匹配已合并 PR 的 head，且没有开放 PR 时，才使用 Git lease 安全删除分支。并发新增提交、未合并分支、main 和其他分支一律保留。清理不使用发布密钥，也不影响 APK 发布门禁。
+[分支清理工作流](../../.github/workflows/prune-merged-branches.yml) 改为按需手动触发，不随每次 `main` push 运行。仅检查 Community 开发分支（`community/*`）和上游审查分支（`sync/upstream-*`）；只有同仓库 PR 已合并至 main、合并提交仍在 main 历史中、分支 SHA 完全匹配已合并 PR 的 head，且没有开放 PR 时，才使用 Git lease 安全删除分支。并发新增提交、未合并分支、main 和其他分支一律保留。清理不使用发布密钥，也不影响 APK 发布门禁。

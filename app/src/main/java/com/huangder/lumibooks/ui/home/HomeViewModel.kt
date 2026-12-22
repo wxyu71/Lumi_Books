@@ -13,8 +13,18 @@ import com.huangder.lumibooks.data.local.database.AppDatabase
 import com.huangder.lumibooks.util.AuthorizedFolderRenamePlan
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import coil.imageLoader
+import coil.request.ImageRequest
+import coil.size.Precision
+import coil.size.Scale
 import com.huangder.lumibooks.R
 import com.huangder.lumibooks.data.local.DataStoreManager
+import com.huangder.lumibooks.ui.bookshelf.BookshelfListingInput
+import com.huangder.lumibooks.ui.bookshelf.BookshelfSelection
+import com.huangder.lumibooks.ui.bookshelf.PreparedBookshelf
+import com.huangder.lumibooks.ui.bookshelf.prepare
+import com.huangder.lumibooks.ui.bookshelf.savedBookshelfSelection
+import com.huangder.lumibooks.ui.bookshelf.spine.SpineArrangement
 import com.huangder.lumibooks.ui.reader.resolveOpeningPaperColor
 import com.huangder.lumibooks.data.sync.BookDownloadState
 import com.huangder.lumibooks.domain.model.Book
@@ -22,6 +32,8 @@ import com.huangder.lumibooks.domain.model.BookDeleteMode
 import com.huangder.lumibooks.domain.model.BookFolderLink
 import com.huangder.lumibooks.domain.model.BookTagLink
 import com.huangder.lumibooks.domain.model.BookFormat
+import com.huangder.lumibooks.domain.model.BookshelfLayout
+import com.huangder.lumibooks.ui.animation.bookCoverMemoryCacheKey
 import com.huangder.lumibooks.domain.model.FolderNameValidator
 import com.huangder.lumibooks.domain.model.FolderMoveResult
 import com.huangder.lumibooks.domain.model.FolderPreviewPlanner
@@ -44,22 +56,33 @@ import com.huangder.lumibooks.util.parser.BookParserFactory
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import com.huangder.lumibooks.util.performance.tracePerformance
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import kotlinx.coroutines.sync.withLock
 import java.text.SimpleDateFormat
 import java.time.LocalDate
-import java.util.Calendar
+import java.time.ZoneId
+import java.util.Date
 import java.util.Locale
 import javax.inject.Inject
 
@@ -124,11 +147,23 @@ data class HomeUiState(
     val searchQuery: String = "",
     val isSearchActive: Boolean = false,
     val sortBy: SortBy = SortBy.DATE_ADDED,
-    /** Spine shelf rows chosen by dragging (book id → row break); used with the custom sort. */
-    val spineRowBreaks: Map<String, Int> = emptyMap(),
+    val bookshelfCustomOrder: List<String>? = null,
+    val spineRowsByScene: Map<String, Map<String, Int>> = emptyMap(),
+    /** Per spine scene: items stacked on the flat book before them. */
+    val spineStackedByScene: Map<String, Set<String>> = emptyMap(),
+    /** Spine placement chosen per book ("upright", "leaning", "flat"); absent means automatic. */
+    val spinePoses: Map<String, String> = emptyMap(),
+    /** Bookshelf filter and folder last used, restored once when the bookshelf opens. */
+    val bookshelfLastFilter: String = "all",
+    val bookshelfLastFolderId: String? = null,
+    val bookshelfLocationLoaded: Boolean = false,
+    /** True once the tag and folder lists reflect the database, not the empty initial state. */
+    val tagsLoaded: Boolean = false,
+    val foldersLoaded: Boolean = false,
     val isLoading: Boolean = true,
     val bookshelfLayoutMode: Int = 2,
     val bookshelfLayoutModeLoaded: Boolean = false,
+    val bookshelfSortLoaded: Boolean = false,
     val spineSharpCovers: Boolean = false,
     val importBooksLayoutMode: Int = 2,
     val importMessage: String? = null,
@@ -181,9 +216,11 @@ class HomeViewModel @Inject constructor(
     private val importPipeline: BookImportPipeline,
     private val openingSnapshotStore: com.huangder.lumibooks.ui.reader.ReaderOpeningSnapshotStore
 ) : ViewModel() {
-    /** Book ids in the user's dragged order; read on every sort. */
-    @Volatile
-    private var customOrder: List<String> = emptyList()
+    /** True while LUMI Space is the home page; the home tab is then labelled "Space". */
+    val spaceHomeChoice: StateFlow<Boolean?> = dataStoreManager.spaceHomeEnabled
+        .map<Boolean, Boolean?> { it }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    val spaceHomeEnabled: StateFlow<Boolean> = spaceHomeChoice.map { it == true }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     /** Live WebDAV sync progress for the bookshelf banner and status sheet. */
     val webdavSyncStatus: StateFlow<com.huangder.lumibooks.data.sync.WebdavSyncStatus>
@@ -218,6 +255,43 @@ class HomeViewModel @Inject constructor(
         if (!_isDownloadingAllCloudBooks.value) _webdavOverview.value = WebdavOverviewState.Idle
     }
 
+    private val _supersededCloudCopies = MutableStateFlow<Map<String, String>>(emptyMap())
+    /** Cloud-only copies left behind by earlier edits, mapped to the local book that replaced them. */
+    val supersededCloudCopies: StateFlow<Map<String, String>> = _supersededCloudCopies.asStateFlow()
+    private val _blockedUploadIds = MutableStateFlow<Set<String>>(emptySet())
+    /** Local books that stay off the cloud because their cloud copy was deleted. */
+    val blockedUploadIds: StateFlow<Set<String>> = _blockedUploadIds.asStateFlow()
+
+    fun loadCloudCopyState() {
+        viewModelScope.launch {
+            _supersededCloudCopies.value = runCatching { webdavSyncManager.supersededCloudCopies() }.getOrDefault(emptyMap())
+            _blockedUploadIds.value = runCatching { webdavSyncManager.blockedUploadIds() }.getOrDefault(emptySet())
+        }
+    }
+
+    fun cleanUpSupersededCloudCopies() {
+        val owners = _supersededCloudCopies.value
+        if (owners.isEmpty() || _uiState.value.isBookDeleteInProgress) return
+        viewModelScope.launch {
+            val copies = owners.keys.mapNotNull { bookRepository.getBookById(it) }
+                .filter { it.isCloudOnly && it.filePath.isBlank() }
+            webdavSyncManager.mergeSupersededCloudCopies(owners.filterKeys { id -> copies.any { it.id == id } })
+            deleteBooks(copies, BookDeleteMode.LOCAL_AND_CLOUD) {
+                loadCloudCopyState()
+                if (_webdavOverview.value !is WebdavOverviewState.Idle) loadWebdavOverview()
+            }
+        }
+    }
+
+    fun reuploadBook(book: Book) {
+        viewModelScope.launch {
+            webdavSyncManager.requestReupload(listOf(book.id))
+            _blockedUploadIds.value = _blockedUploadIds.value - book.id
+            webdavSyncManager.fullSync()
+            loadCloudCopyState()
+        }
+    }
+
     fun downloadAllCloudBooks() {
         val overview = (_webdavOverview.value as? WebdavOverviewState.Loaded)?.overview ?: return
         if (_isDownloadingAllCloudBooks.value || overview.remoteOnlyBookIds.isEmpty()) return
@@ -246,19 +320,49 @@ class HomeViewModel @Inject constructor(
         book: Book,
         appIsDark: Boolean,
         display: com.huangder.lumibooks.ui.reader.ReaderOpeningDisplay?
-    ): Pair<Int, String?> = withContext(Dispatchers.Default) {
+    ): Pair<Int, com.huangder.lumibooks.ui.reader.ReaderOpeningSnapshotKey?> = withContext(Dispatchers.IO) {
         val preferences = dataStoreManager.readerPreferences(book.id).first()
-        val paperColor = preferences.resolveOpeningPaperColor(book, appIsDark)
-        val pageKey = display?.takeUnless { book.isHidden || book.isArchived }
-            ?.let { openingSnapshotStore.keyFor(book, preferences, it) }
+        // The shelf item can lag the last progress write for a frame. Build the key from the
+        // persisted row that saveOpeningSnapshot used, or a valid page is rejected by position.
+        val snapshotBook = bookRepository.getBookById(book.id)
+        val keyBook = snapshotBook ?: book
+        val paperColor = preferences.resolveOpeningPaperColor(keyBook, appIsDark)
+        val pageKey = display?.takeUnless { keyBook.isHidden || keyBook.isArchived || snapshotBook == null }
+            ?.let { openingSnapshotStore.keyFor(keyBook, preferences, it) }
+        com.huangder.lumibooks.ui.reader.traceOpeningSnapshot(
+            when {
+                display == null -> "open_key_skipped_display_unavailable"
+                book.isHidden || book.isArchived -> "open_key_skipped_book_unavailable"
+                pageKey == null -> "open_key_unavailable"
+                else -> "open_key_ready"
+            }
+        )
         paperColor to pageKey
     }
 
-    fun cachedOpeningPage(bookId: String, key: String): android.graphics.Bitmap? =
-        openingSnapshotStore.cached(bookId, key)
+    internal suspend fun loadOpeningPage(
+        bookId: String,
+        key: com.huangder.lumibooks.ui.reader.ReaderOpeningSnapshotKey
+    ): android.graphics.Bitmap? = openingSnapshotStore.load(bookId, key).also {
+        com.huangder.lumibooks.ui.reader.traceOpeningSnapshot(if (it == null) "open_page_miss" else "open_page_ready")
+    }
 
-    suspend fun loadOpeningPage(bookId: String, key: String): android.graphics.Bitmap? =
-        openingSnapshotStore.load(bookId, key)
+    internal suspend fun warmRecentOpeningPage(
+        bookId: String,
+        display: com.huangder.lumibooks.ui.reader.ReaderOpeningDisplay
+    ) = withContext(Dispatchers.IO) {
+        val book = bookRepository.getBookById(bookId) ?: return@withContext
+        if (book.isHidden || book.isArchived || book.isMissing) return@withContext
+        val preferences = dataStoreManager.readerPreferences(bookId).first()
+        if (preferences.renderMode != com.huangder.lumibooks.util.epub.EpubRenderMode.BOOK_LAYOUT) {
+            return@withContext
+        }
+        com.huangder.lumibooks.ui.reader.EpubWebViewStartup.prepare(application, includeUiTasks = true)
+        val key = openingSnapshotStore.keyFor(book, preferences, display) ?: return@withContext
+        if (openingSnapshotStore.load(bookId, key) != null) {
+            com.huangder.lumibooks.ui.reader.traceOpeningSnapshot("warm_page_ready")
+        }
+    }
 
     private companion object {
         const val READING_HISTORY_START_DATE = "1970-01-01"
@@ -266,8 +370,95 @@ class HomeViewModel @Inject constructor(
 
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
+    private val initialLibraryValidationReady = MutableStateFlow(false)
+    private val bookshelfSelection = MutableStateFlow<BookshelfSelection?>(null)
+    internal val preparedBookshelf = combine(uiState, bookshelfSelection) { state, selection ->
+        if (state.isLoading || !state.bookshelfLocationLoaded || !state.bookshelfLayoutModeLoaded ||
+            !state.bookshelfSortLoaded ||
+            !state.foldersLoaded || !state.tagsLoaded
+        ) return@combine null
+        val location = selection ?: state.savedBookshelfSelection()
+        BookshelfListingInput(
+            state.books, state.folders, state.bookFolderLinks, state.tags, state.bookTagLinks,
+            location.folderId, location.filter
+        ) to state.hiddenBooks
+    }.filterNotNull()
+        .distinctUntilChanged()
+        .map { (input, hiddenBooks) ->
+            PreparedBookshelf(
+                BookshelfSelection(input.folderId, input.filter),
+                hiddenBooks,
+                tracePerformance("Lumi.library.shelf_listing") { input.prepare() }
+            )
+        }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    internal fun setBookshelfSelection(selection: BookshelfSelection) {
+        bookshelfSelection.value = selection
+    }
+
+    internal suspend fun warmInitialGridCovers(windowWidthPx: Int, homeIsVisible: () -> Boolean) {
+        val shelf = preparedBookshelf.filterNotNull().first().listing
+        warmGridCovers(shelf, windowWidthPx, homeIsVisible)
+    }
+
+    private suspend fun warmGridCovers(
+        shelf: com.huangder.lumibooks.ui.bookshelf.BookshelfListing,
+        windowWidthPx: Int,
+        shouldContinue: () -> Boolean
+    ) {
+        val columns = uiState.value.bookshelfLayoutMode
+        if (columns !in BookshelfLayout.Grid..BookshelfLayout.CompactGrid) return
+        // Cover only the first two rows and let Coil reuse these decoded thumbnails in the grid.
+        val width = windowWidthPx / columns
+        if (width <= 0) return
+        val firstBooks = (columns * 2 - shelf.folders.size).coerceAtLeast(0)
+        for (book in shelf.books.take(firstBooks)) {
+            if (!shouldContinue()) break
+            val path = book.coverPath?.takeIf { it.isNotBlank() } ?: continue
+            application.imageLoader.execute(
+                ImageRequest.Builder(application)
+                    .data(path)
+                    .memoryCacheKey(bookCoverMemoryCacheKey(book.id, path))
+                    .size(width, width * 4 / 3)
+                    .scale(Scale.FILL)
+                    .precision(Precision.INEXACT)
+                    .build()
+            )
+        }
+    }
+
+    internal suspend fun prepareForFirstInteraction(
+        windowWidthPx: Int,
+        warmBookshelfCovers: Boolean
+    ) {
+        onStartupFrameDrawn()
+        initialLibraryValidationReady.first { it }
+        if (warmBookshelfCovers) {
+            // A rendered error has no prepared listing to warm.
+            val shelf = preparedBookshelf.value?.listing ?: return
+            warmGridCovers(shelf, windowWidthPx) { true }
+        }
+    }
+
+    internal val homeScreenState = flow {
+        var overview = prepareHomeReadingOverview(emptyList())
+        uiState.collect { state ->
+            if (overview.books !== state.books) {
+                overview = prepareHomeReadingOverview(state.books)
+            }
+            emit(state to overview)
+        }
+    }
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeUiState() to prepareHomeReadingOverview(emptyList()))
+    private val libraryMaintenanceReady = MutableStateFlow(true)
+    private var startupFrameDrawn = false
+    private val folderPreviewInput = MutableStateFlow<FolderPreviewInput?>(null)
     private val _downloadedBooks = MutableSharedFlow<Book>(extraBufferCapacity = 1)
     private val coverRepairAttempted = mutableSetOf<String>()
+    private val validatedCovers = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val pendingCoverRepairs = ArrayDeque<Book>()
     private var coverRepairJob: Job? = null
     /** The one collector feeding [HomeUiState.books]: the full library or the current search. */
@@ -281,7 +472,6 @@ class HomeViewModel @Inject constructor(
     private var authorizedFolderSnapshotJob: Job? = null
     private var authorizedFolderRefreshJob: Job? = null
 
-    private val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
     private val dayLabels = listOf(
         application.getString(R.string.day_sunday),
         application.getString(R.string.day_monday),
@@ -293,6 +483,7 @@ class HomeViewModel @Inject constructor(
     )
 
     init {
+        observeFolderPreviewUpdates()
         loadBooks()
         loadTags()
         loadFolders()
@@ -308,6 +499,15 @@ class HomeViewModel @Inject constructor(
         loadAuthorizedBookDirectories()
     }
 
+    internal fun deferLibraryMaintenanceUntilFirstFrame() {
+        if (!startupFrameDrawn) libraryMaintenanceReady.value = false
+    }
+
+    internal fun onStartupFrameDrawn() {
+        startupFrameDrawn = true
+        libraryMaintenanceReady.value = true
+    }
+
     fun loadBooks() {
         // Each call used to add a collector without stopping the previous one, so every closed
         // search left another full-library pass running on each database change.
@@ -316,17 +516,61 @@ class HomeViewModel @Inject constructor(
             _uiState.value = _uiState.value.copy(isLoading = true)
             try {
                 bookRepository.getAllBooks().collectLatest { books ->
+                    val sortState = _uiState.value
+                    val library = withContext(Dispatchers.Default) {
+                        tracePerformance("Lumi.library.first_visible_books") {
+                            val ordered = sortBooksForLibrary(books, sortState.sortBy, sortState.bookshelfCustomOrder.orEmpty())
+                            val (hiddenBooks, visibleBooks) = ordered.partition { it.isHidden }
+                            val (archivedBooks, sortedBooks) = visibleBooks.partition { it.isArchived }
+                            LibrarySplit(
+                                books = sortedBooks,
+                                hiddenBooks = hiddenBooks,
+                                archivedBooks = archivedBooks,
+                                syncedBookIds = books.asSequence()
+                                    .filter { it.remoteFileName != null }
+                                    .mapTo(mutableSetOf()) { it.id }
+                            )
+                        }
+                    }
+                    val current = _uiState.value
+                    // A saved sort or a drag can arrive while the library is being sorted off-main.
+                    val sortChanged = current.sortBy != sortState.sortBy ||
+                        current.bookshelfCustomOrder != sortState.bookshelfCustomOrder
+                    val sortedBooks = if (sortChanged) sortBooks(library.books, current.sortBy) else library.books
+                    _uiState.value = current.copy(
+                        books = sortedBooks,
+                        hiddenBooks = if (sortChanged) sortBooks(library.hiddenBooks, current.sortBy) else library.hiddenBooks,
+                        archivedBooks = if (sortChanged) sortBooks(library.archivedBooks, current.sortBy) else library.archivedBooks,
+                        syncedBookIds = library.syncedBookIds,
+                        isLoading = false,
+                        error = null
+                    )
+                    scheduleFolderPreviewInitialization(
+                        books = sortedBooks,
+                        folders = _uiState.value.folders,
+                        links = _uiState.value.bookFolderLinks
+                    )
+                    libraryMaintenanceReady.first { it }
                     val missingCovers = withContext(Dispatchers.IO) {
-                        books.filter { book ->
-                            book.format.supportsEpubFeatures && !book.isMissing &&
-                                !FileUtils.isCustomCover(book.coverPath) &&
-                                (book.coverPath.isNullOrBlank() || !File(book.coverPath).isFile ||
+                        tracePerformance("Lumi.library.cover_validation") {
+                            books.filter { book ->
+                                if (!book.format.supportsEpubFeatures || book.isMissing ||
+                                    FileUtils.isCustomCover(book.coverPath)) return@filter false
+                                // The library re-emits on every progress save; a cover file
+                                // that decoded once is not opened again for the same path.
+                                val coverKey = book.id + "|" + book.coverPath
+                                if (coverKey in validatedCovers) return@filter false
+                                val broken = book.coverPath.isNullOrBlank() || !File(book.coverPath).isFile ||
                                     BitmapFactory.Options().apply { inJustDecodeBounds = true }.let { options ->
                                         BitmapFactory.decodeFile(book.coverPath, options)
                                         options.outWidth <= 0 || options.outHeight <= 0
-                                    })
+                                    }
+                                if (!broken) validatedCovers.add(coverKey)
+                                broken
+                            }
                         }
                     }.filter { coverRepairAttempted.add(it.id) }
+                    initialLibraryValidationReady.value = true
                     if (missingCovers.isNotEmpty()) {
                         pendingCoverRepairs.addAll(missingCovers)
                         if (coverRepairJob?.isActive != true) coverRepairJob = viewModelScope.launch {
@@ -343,35 +587,11 @@ class HomeViewModel @Inject constructor(
                             }
                         }
                     }
-                    val sortBy = _uiState.value.sortBy
-                    val library = withContext(Dispatchers.Default) {
-                        val (hiddenBooks, visibleBooks) = sortBooks(books, sortBy).partition { it.isHidden }
-                        val (archivedBooks, sortedBooks) = visibleBooks.partition { it.isArchived }
-                        LibrarySplit(
-                            books = sortedBooks,
-                            hiddenBooks = hiddenBooks,
-                            archivedBooks = archivedBooks,
-                            syncedBookIds = books.asSequence()
-                                .filter { it.remoteFileName != null }
-                                .mapTo(mutableSetOf()) { it.id }
-                        )
-                    }
-                    val sortedBooks = library.books
-                    _uiState.value = _uiState.value.copy(
-                        books = sortedBooks,
-                        hiddenBooks = library.hiddenBooks,
-                        archivedBooks = library.archivedBooks,
-                        syncedBookIds = library.syncedBookIds,
-                        isLoading = false,
-                        error = null
-                    )
-                    scheduleFolderPreviewInitialization(
-                        books = sortedBooks,
-                        folders = _uiState.value.folders,
-                        links = _uiState.value.bookFolderLinks
-                    )
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (e: Exception) {
+                initialLibraryValidationReady.value = true
                 _uiState.value = _uiState.value.copy(
                     isLoading = false,
                     error = e.message
@@ -390,7 +610,8 @@ class HomeViewModel @Inject constructor(
             }.collectLatest { (tags, links) ->
                 _uiState.value = _uiState.value.copy(
                     tags = tags,
-                    bookTagLinks = links
+                    bookTagLinks = links,
+                    tagsLoaded = true
                 )
             }
         }
@@ -405,7 +626,8 @@ class HomeViewModel @Inject constructor(
                 .collectLatest { (folders, links) ->
                     _uiState.value = _uiState.value.copy(
                         folders = folders,
-                        bookFolderLinks = links
+                        bookFolderLinks = links,
+                        foldersLoaded = true
                     )
                     scheduleFolderPreviewInitialization(
                         books = _uiState.value.books,
@@ -416,25 +638,39 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    private data class FolderPreviewInput(
+        val books: List<Book>,
+        val folders: List<LibraryFolder>,
+        val links: List<BookFolderLink>
+    )
+
     /** Refreshes each folder's four-book cover snapshot after books or links change. */
     private fun scheduleFolderPreviewInitialization(
         books: List<Book>,
         folders: List<LibraryFolder>,
         links: List<BookFolderLink>
     ) {
-        if (folderPreviewInitializationSuspended) return
-        if (folders.isEmpty()) return
+        if (folderPreviewInitializationSuspended || _uiState.value.isLoading) return
+        folderPreviewInput.value = FolderPreviewInput(books, folders, links)
+    }
 
-        val orderedBooks = books.toList()
-        viewModelScope.launch(Dispatchers.IO) {
-            folders.forEach { folder ->
-                val previewIds = FolderPreviewPlanner.selectBookIds(
-                    booksInLibraryOrder = orderedBooks,
-                    folders = folders,
-                    links = links,
-                    folderId = folder.id
-                )
-                folderRepository.refreshFolderPreview(folder.id, previewIds)
+    private fun observeFolderPreviewUpdates() {
+        viewModelScope.launch {
+            folderPreviewInput.filterNotNull().collect { (books, folders, links) ->
+                if (folders.isEmpty()) return@collect
+                // Give the host a chance to close the gate if the repositories emit immediately.
+                yield()
+                libraryMaintenanceReady.first { it }
+                val previews = withContext(Dispatchers.Default) {
+                    FolderPreviewPlanner.selectBookIdsByFolder(books, folders, links)
+                }
+                for (folder in folders) {
+                    if (folderPreviewInitializationSuspended) break
+                    val previewIds = previews.getValue(folder.id)
+                    if (previewIds != folder.previewBookIds.orEmpty()) {
+                        folderRepository.refreshFolderPreview(folder.id, previewIds)
+                    }
+                }
             }
         }
     }
@@ -468,24 +704,20 @@ class HomeViewModel @Inject constructor(
     private fun loadWeeklyData() {
         viewModelScope.launch {
             localDateChanges().collectLatest { today ->
-                // 日历周：从本周日开始，到本周六结束
-                val startOfWeek = Calendar.getInstance().apply {
-                    firstDayOfWeek = Calendar.SUNDAY
-                    set(Calendar.DAY_OF_WEEK, Calendar.SUNDAY)
-                    set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0)
-                }
                 combine(
                     dataStoreManager.dailyGoal,
                     readingRepository.getDailyTotalsBetween(READING_HISTORY_START_DATE, today.toString())
                 ) { goal, dailyTotals ->
                     goal to dailyTotals
-                }.collectLatest { (goal, dailyTotals) ->
+                }.map { (goal, dailyTotals) ->
                     val durationMap = dailyTotals.associate { it.date to it.totalDuration }
+                    val startOfWeek = today.minusDays((today.dayOfWeek.value % 7).toLong())
+                    val zone = ZoneId.systemDefault()
+                    val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
                     val weeklyData = (0..6).map { i ->
-                        val cal = (startOfWeek.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, i) }
-                        val date = dateFormat.format(cal.time)
-                        val dayOfWeek = cal.get(Calendar.DAY_OF_WEEK) - 1 // 0=Sunday
-                        DailyReading(date, durationMap[date] ?: 0L, dayLabels[dayOfWeek])
+                        val day = startOfWeek.plusDays(i.toLong())
+                        val date = dateFormat.format(Date.from(day.atStartOfDay(zone).toInstant()))
+                        DailyReading(date, durationMap[date] ?: 0L, dayLabels[i])
                     }
                     val streak = ReadingStreakCalculator.calculate(
                         dailyDurations = durationMap,
@@ -493,6 +725,8 @@ class HomeViewModel @Inject constructor(
                         goalDurationMs = goal * 60 * 1000L
                     )
 
+                    Triple(goal, weeklyData, streak)
+                }.flowOn(Dispatchers.Default).collectLatest { (goal, weeklyData, streak) ->
                     _uiState.value = _uiState.value.copy(
                         dailyGoal = goal,
                         weeklyData = weeklyData,
@@ -504,6 +738,20 @@ class HomeViewModel @Inject constructor(
     }
 
     private fun loadBookshelfLayoutMode() {
+        viewModelScope.launch {
+            // Read once: afterwards the bookshelf itself owns the live location.
+            val location = dataStoreManager.bookshelfLocation.first()
+            _uiState.value = _uiState.value.copy(
+                bookshelfLastFilter = location.filter,
+                bookshelfLastFolderId = location.folderId,
+                bookshelfLocationLoaded = true
+            )
+        }
+        viewModelScope.launch {
+            dataStoreManager.spineItemPoses.collectLatest { poses ->
+                _uiState.value = _uiState.value.copy(spinePoses = poses)
+            }
+        }
         viewModelScope.launch {
             dataStoreManager.spineSharpCovers.collectLatest { sharp ->
                 _uiState.value = _uiState.value.copy(spineSharpCovers = sharp)
@@ -517,6 +765,21 @@ class HomeViewModel @Inject constructor(
                 )
             }
         }
+    }
+
+    fun saveBookshelfFilter(filter: String) {
+        viewModelScope.launch { dataStoreManager.saveBookshelfFilter(filter) }
+    }
+
+    fun saveBookshelfFolder(folderId: String?) {
+        viewModelScope.launch { dataStoreManager.saveBookshelfFolder(folderId) }
+    }
+
+    /** [pose] is "upright", "leaning" or "flat"; null returns the book to its automatic pose. */
+    fun setSpinePose(itemId: String, pose: String?) {
+        val poses = _uiState.value.spinePoses
+        _uiState.value = _uiState.value.copy(spinePoses = if (pose == null) poses - itemId else poses + (itemId to pose))
+        viewModelScope.launch { dataStoreManager.saveSpineItemPose(itemId, pose) }
     }
 
     fun setSpineSharpCovers(sharp: Boolean) {
@@ -614,25 +877,25 @@ class HomeViewModel @Inject constructor(
 
     private fun loadBookshelfSortMode() {
         viewModelScope.launch {
-            combine(
-                dataStoreManager.bookshelfSortMode,
-                dataStoreManager.bookshelfCustomOrder
-            ) { stored, order -> stored to order }.collectLatest { (stored, order) ->
+            dataStoreManager.bookshelfSort.collectLatest { (stored, order, rowsByScene, stackedByScene) ->
                 val sort = runCatching { SortBy.valueOf(stored) }.getOrDefault(SortBy.DATE_ADDED)
-                if (sort == _uiState.value.sortBy && order == customOrder) return@collectLatest
-                customOrder = order
-                _uiState.value = _uiState.value.copy(
-                    sortBy = sort,
-                    books = sortBooks(_uiState.value.books, sort),
-                    hiddenBooks = sortBooks(_uiState.value.hiddenBooks, sort)
-                )
-            }
-        }
-        viewModelScope.launch {
-            dataStoreManager.spineRowBreaks.collectLatest { breaks ->
-                if (breaks != _uiState.value.spineRowBreaks) {
-                    _uiState.value = _uiState.value.copy(spineRowBreaks = breaks)
+                val state = _uiState.value
+                if (sort == state.sortBy && order == state.bookshelfCustomOrder &&
+                    rowsByScene == state.spineRowsByScene && stackedByScene == state.spineStackedByScene
+                ) {
+                    if (!state.bookshelfSortLoaded) _uiState.value = state.copy(bookshelfSortLoaded = true)
+                    return@collectLatest
                 }
+                _uiState.value = state.copy(
+                    sortBy = sort,
+                    bookshelfSortLoaded = true,
+                    bookshelfCustomOrder = order,
+                    spineRowsByScene = rowsByScene,
+                    spineStackedByScene = stackedByScene,
+                    books = sortBooksForLibrary(state.books, sort, order),
+                    hiddenBooks = sortBooksForLibrary(state.hiddenBooks, sort, order),
+                    archivedBooks = sortBooksForLibrary(state.archivedBooks, sort, order)
+                )
             }
         }
     }
@@ -694,11 +957,12 @@ class HomeViewModel @Inject constructor(
     }
 
     fun setSortBy(sortBy: SortBy) {
-        _uiState.value = _uiState.value.copy(sortBy = sortBy)
         val sortedBooks = sortBooks(_uiState.value.books, sortBy)
         _uiState.value = _uiState.value.copy(
+            sortBy = sortBy,
             books = sortedBooks,
-            hiddenBooks = sortBooks(_uiState.value.hiddenBooks, sortBy)
+            hiddenBooks = sortBooks(_uiState.value.hiddenBooks, sortBy),
+            archivedBooks = sortBooks(_uiState.value.archivedBooks, sortBy)
         )
         scheduleFolderPreviewInitialization(
             books = sortedBooks,
@@ -709,55 +973,54 @@ class HomeViewModel @Inject constructor(
     }
 
     private fun sortBooks(books: List<Book>, sortBy: SortBy): List<Book> =
-        sortBooksForLibrary(books, sortBy, customOrder)
+        sortBooksForLibrary(books, sortBy, _uiState.value.bookshelfCustomOrder.orEmpty())
 
-    /**
-     * Commits a drag on the shelf. [orderedIds] is the new order of the books that were shown
-     * (the whole shelf or one folder); it is written into the global custom order and the shelf
-     * switches to the custom sort. From another sort, the order on screen becomes the start.
-     */
-    fun reorderBooks(orderedIds: List<String>) = commitShelfOrder(orderedIds, spineBreaks = null)
+    fun reorderBooks(orderedIds: List<String>) {
+        val reordered = orderedIds.toHashSet()
+        val rows = _uiState.value.spineRowsByScene.mapValues { (_, starts) -> starts - reordered }
+        saveShelfOrder(orderedIds, rows.filterValues { it.isNotEmpty() })
+    }
 
-    /**
-     * Commits a drag on the spine shelf: [orderedIds] as in [reorderBooks], plus the row breaks
-     * of those books ([breaks]; books left out flow on from their neighbour).
-     */
-    fun arrangeSpineShelf(orderedIds: List<String>, breaks: Map<String, Int>) =
-        commitShelfOrder(orderedIds, spineBreaks = breaks)
+    internal fun reorderSpines(scene: String, arrangement: SpineArrangement) {
+        val rows = _uiState.value.spineRowsByScene
+        val visibleRows = rows[scene].orEmpty() + arrangement.rowsByItem
+        val stacked = _uiState.value.spineStackedByScene
+        // Items of this scene not on screen keep their stacking; visible ones take the new set.
+        val sceneStacked = stacked[scene].orEmpty().filterNot { it in arrangement.order }.toSet() + arrangement.stacked
+        val newStacked = (stacked + (scene to sceneStacked)).filterValues { it.isNotEmpty() }
+        saveShelfOrder(arrangement.order, rows + (scene to visibleRows), newStacked)
+    }
 
-    private fun commitShelfOrder(orderedIds: List<String>, spineBreaks: Map<String, Int>?) {
+    private fun saveShelfOrder(
+        orderedIds: List<String>,
+        spineRowsByScene: Map<String, Map<String, Int>>,
+        spineStackedByScene: Map<String, Set<String>>? = null
+    ) {
         if (orderedIds.isEmpty()) return
         val state = _uiState.value
         val base = if (state.sortBy == SortBy.CUSTOM) {
-            customOrder
+            state.bookshelfCustomOrder.orEmpty()
         } else {
             (state.books + state.hiddenBooks + state.archivedBooks).map { it.id }
         }
-        customOrder = mergeCustomOrder(base, orderedIds)
-        val sortedBooks = sortBooks(state.books, SortBy.CUSTOM)
-        // Rows only mean something in the order they were chosen in: from another sort, start
-        // from no rows at all.
-        val previousBreaks = if (state.sortBy == SortBy.CUSTOM) state.spineRowBreaks else emptyMap()
-        val rowBreaks = if (spineBreaks == null) {
-            previousBreaks
-        } else {
-            val shown = orderedIds.toHashSet()
-            previousBreaks.filterKeys { it !in shown } + spineBreaks
-        }
+        val order = mergeCustomOrder(base, orderedIds)
+        val sortedBooks = sortBooksForLibrary(state.books, SortBy.CUSTOM, order)
         _uiState.value = state.copy(
-            spineRowBreaks = rowBreaks,
+            bookshelfCustomOrder = order,
+            spineRowsByScene = spineRowsByScene,
+            spineStackedByScene = spineStackedByScene ?: state.spineStackedByScene,
             sortBy = SortBy.CUSTOM,
             books = sortedBooks,
-            hiddenBooks = sortBooks(state.hiddenBooks, SortBy.CUSTOM)
+            hiddenBooks = sortBooksForLibrary(state.hiddenBooks, SortBy.CUSTOM, order),
+            archivedBooks = sortBooksForLibrary(state.archivedBooks, SortBy.CUSTOM, order)
         )
         scheduleFolderPreviewInitialization(
             books = sortedBooks,
             folders = state.folders,
             links = state.bookFolderLinks
         )
-        val order = customOrder
         viewModelScope.launch {
-            dataStoreManager.saveBookshelfCustomOrderAndSort(order, SortBy.CUSTOM.name, rowBreaks)
+            dataStoreManager.saveBookshelfCustomOrderAndSort(order, SortBy.CUSTOM.name, spineRowsByScene, spineStackedByScene)
         }
     }
 
@@ -995,6 +1258,9 @@ class HomeViewModel @Inject constructor(
                     when {
                         discovery == null -> application.getString(
                             R.string.import_no_authorized_directory
+                        )
+                        discovery.linkedCount > 0 -> application.getString(
+                            R.string.backup_linked_count, discovery.linkedCount, discovery.unresolvedCount
                         )
                         discovery.newFileCount > 0 -> application.getString(
                             R.string.import_folder_books_new_found,
@@ -1263,6 +1529,7 @@ class HomeViewModel @Inject constructor(
         val matchedIds = mutableSetOf<String>()
         var updatedCount = 0
         val newDocuments = mutableListOf<BookDocument>()
+        val pendingLinks = mutableListOf<BookImportPipeline.Document>()
         var missingHashesChecked = false
 
         for (document in allDocuments.distinctBy {
@@ -1295,6 +1562,12 @@ class HomeViewModel @Inject constructor(
                 claimedBookIds = matchedIds
             )
             if (match == null) {
+                val format = BookFormat.fromExtension(FileUtils.getFileExtension(document.name))
+                val placeholder = format?.let { findCloudBookForImport(hash, it, existing) }
+                if (placeholder?.needsBackupFile == true && matchedIds.add(placeholder.id)) {
+                    pendingLinks += document.toPipelineDocument()
+                    continue
+                }
                 newDocuments += document
                 continue
             }
@@ -1329,6 +1602,10 @@ class HomeViewModel @Inject constructor(
             }
         }
 
+        val linked = if (pendingLinks.isEmpty()) 0 else importPipeline.import(
+            context, pendingLinks, copyIntoApp = false, targetFolderId = null,
+            groupByAuthorizedSource = false, attachMissingOnly = true
+        ).imported
         var missingCount = 0
         existing.filter { it.id !in matchedIds && it.sourceParentUri != null }.forEach { book ->
             if (!book.isMissing && book.format != BookFormat.MARKDOWN) {
@@ -1341,7 +1618,9 @@ class HomeViewModel @Inject constructor(
             inaccessibleDirectories = inaccessibleDirectories,
             updatedCount = updatedCount,
             missingCount = missingCount,
-            newFileCount = newFileCount
+            newFileCount = newFileCount,
+            linkedCount = linked,
+            unresolvedCount = (existing.count { it.needsBackupFile } - linked).coerceAtLeast(0)
         )
     }
 
@@ -1428,6 +1707,18 @@ class HomeViewModel @Inject constructor(
             .ifBlank { context.getString(R.string.bookshelf_title) }
     }
 
+    suspend fun attachBackupFile(bookId: String, uri: Uri): Boolean = withContext(Dispatchers.IO) {
+        val name = FileUtils.getBookImportName(application, uri) ?: return@withContext false
+        importPipeline.import(
+            context = application,
+            documents = listOf(BookImportPipeline.Document(uri, name)),
+            copyIntoApp = true,
+            targetFolderId = null,
+            groupByAuthorizedSource = false,
+            manualBackupBookId = bookId
+        ).imported == 1
+    }
+
     private suspend fun importDocuments(
         context: Context,
         documents: List<BookDocument>,
@@ -1497,6 +1788,8 @@ class HomeViewModel @Inject constructor(
         val updatedCount: Int = 0,
         val missingCount: Int = 0,
         /** Book files that appeared in the authorized folders compared with the last snapshot. */
+        val linkedCount: Int = 0,
+        val unresolvedCount: Int = 0,
         val newFileCount: Int = 0
     ) {
         fun messageWhenEmpty(context: Context): String? {
@@ -2172,7 +2465,7 @@ class HomeViewModel @Inject constructor(
     ) {
         deleteBooks(listOf(book), mode) { message ->
             if (onFinished != null) {
-                val removed = message == null || bookRepository.getBookById(book.id) == null
+                val removed = (message == null && !mode.keepsLocalBook) || bookRepository.getBookById(book.id) == null
                 onFinished(removed, message)
             }
         }
@@ -2185,11 +2478,18 @@ class HomeViewModel @Inject constructor(
     ) {
         val booksToDelete = books.distinctBy { it.id }
         if (booksToDelete.isEmpty() || _uiState.value.isBookDeleteInProgress) return
-        openingSnapshotStore.delete(booksToDelete.map { it.id })
+        if (!mode.keepsLocalBook) openingSnapshotStore.delete(booksToDelete.map { it.id })
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isBookDeleteInProgress = true)
             try {
                 val failures = when (mode) {
+                    BookDeleteMode.CLOUD_ONLY -> {
+                        val uploaded = booksToDelete.filter { it.remoteFileName != null && !it.isCloudOnly }
+                        val result = if (uploaded.isEmpty()) null else {
+                            webdavSyncManager.deleteRemoteBooks(uploaded, detachLocal = true)
+                        }
+                        if (result == null || result.success) emptyList() else listOf(result.message)
+                    }
                     BookDeleteMode.LOCAL_ONLY -> deleteBooksAndManagedData(booksToDelete, mode)
                     BookDeleteMode.LOCAL_AND_CLOUD -> {
                         val remoteBooks = booksToDelete.filter { it.remoteFileName != null }

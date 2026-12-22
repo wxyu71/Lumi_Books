@@ -127,16 +127,17 @@ fun SelectionMenuSettingsScreen(
                 strength = blurStrength,
                 modifier = Modifier.align(Alignment.TopCenter),
                 bandHeight = topBandHeight,
-                tint = AppColors.WindowBg.copy(
+                tint = AppColors.ChromeTint.copy(
                     alpha = if (LocalIsDarkTheme.current) PROGRESSIVE_BLUR_TINT_ALPHA_DARK else PROGRESSIVE_BLUR_TINT_ALPHA
-                )
+                ),
+                sampleBlurOverLiveContent = true
             )
         } else if (scrimEnabled || blurEnabled) {
             ProgressiveTopScrim(
                 strength = blurStrength,
                 modifier = Modifier.align(Alignment.TopCenter),
                 bandHeight = topBandHeight,
-                tint = AppColors.WindowBg
+                tint = AppColors.ChromeTint
             )
         }
         ProvideLiquidGlassBackdrop(backgroundBackdrop.takeIf { isLiquidGlass }) {

@@ -33,6 +33,21 @@ class GlassSamplingGeometryTest {
         assertEquals(IntSize(1, 1), LiquidGlassSamplingQuality.BALANCED.sampleSize(IntSize.Zero))
     }
 
+    @Test fun bottomPrismStaysNativeAcrossPresetsAndMotion() {
+        for (quality in LiquidGlassSamplingQuality.entries + null) {
+            assertEquals(1f, tabPrismSamplingScale(false, quality, true), 0f)
+            assertEquals(1f, tabPrismSamplingScale(false, quality, false), 0f)
+            assertEquals(.25f, tabPrismSamplingScale(true, quality, true), 0f)
+            assertEquals(quality?.tabPrismScale ?: 1f, tabPrismSamplingScale(true, quality, false), 0f)
+        }
+    }
+
+    @Test fun frostedSurfacesSampleLessWhileSidePrismsUseTheSelectedPreset() {
+        val presets = LiquidGlassSamplingQuality.entries
+        assertEquals(listOf(1f, 0.5f, 1f / 3f, 1f / 3f), presets.map { it.frostedSurfaceScale })
+        assertEquals(listOf(1f, 1f, 1f, 1f / 3f), presets.map { it.tabPrismScale })
+    }
+
     @Test fun windowCaptureRetainsItsExistingCapBeforeApplyingQuality() {
         val viewport = IntSize(1080, 2400)
         assertEquals(IntSize(648, 1440), windowGlassSampleSize(viewport, LiquidGlassSamplingQuality.ORIGINAL))

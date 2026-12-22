@@ -1,5 +1,6 @@
 package com.huangder.lumibooks.ui.settings
 
+import com.huangder.lumibooks.ui.components.GlassActionRow
 import com.huangder.lumibooks.ui.animation.pagePushToolbarItem
 import com.huangder.lumibooks.ui.icons.ControlIcon
 
@@ -129,7 +130,10 @@ import com.huangder.lumibooks.ui.reader.engine.ReadViewCallbacks
 import com.huangder.lumibooks.ui.reader.engine.ReaderParagraphFormatter
 import com.huangder.lumibooks.ui.reader.engine.toAnnotationStyle
 import com.huangder.lumibooks.ui.reader.ReaderExpandingSliderRow
-import com.huangder.lumibooks.ui.reader.readerPanelSectionSurface
+import com.huangder.lumibooks.ui.components.PanelSection
+import com.huangder.lumibooks.ui.components.ReaderControlCapsule
+import com.huangder.lumibooks.ui.components.ValueSlider
+import com.huangder.lumibooks.ui.components.OptionCapsule
 import com.huangder.lumibooks.ui.components.GroupedCard
 import com.huangder.lumibooks.ui.components.GroupedRowDivider
 import com.huangder.lumibooks.ui.components.GroupedSectionFooter
@@ -143,7 +147,6 @@ import com.huangder.lumibooks.ui.components.reorderableItemMotion
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import com.huangder.lumibooks.domain.model.Note
 import com.huangder.lumibooks.ui.reader.ReaderSettingsSegmentedTag
@@ -696,7 +699,7 @@ internal fun ThemeSuiteRow(
     val revealProgress = (-displayOffset / revealPx).coerceIn(0f, 1f)
     Box(modifier = modifier.fillMaxWidth().testTag("theme_suite_row_" + suite.id)) {
         if (!suite.isBuiltIn) {
-            Row(
+            GlassActionRow(
                 modifier = Modifier
                     .matchParentSize()
                     .padding(end = AppSpace.sm)
@@ -919,7 +922,7 @@ private fun ThemeSuiteThumbnailHalf(
 }
 
 @Composable
-private fun NameDialog(
+internal fun NameDialog(
     title: String,
     initial: String,
     onDismiss: () -> Unit,
@@ -974,7 +977,7 @@ private fun NameDialog(
                 )
             }
             Spacer(Modifier.height(18.dp))
-            Row(
+            GlassActionRow(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)
             ) {
@@ -995,7 +998,7 @@ private fun NameDialog(
 }
 
 @Composable
-private fun ThemeModeSelector(
+internal fun ThemeModeSelector(
     editingDark: Boolean,
     onThemeModeChange: (Boolean) -> Unit
 ) {
@@ -1210,7 +1213,7 @@ internal fun ThemeEditorTopBar(
 }
 
 @Composable
-private fun ReaderFloatingPanel(
+internal fun ReaderFloatingPanel(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
@@ -1403,7 +1406,10 @@ internal fun TextPanel(
                 first = { onActive ->
                     SettingSlider(
                         stringResource(R.string.label_font_size),
-                        settings.fontSize, ReaderThemeSettings.FONT_SIZE_RANGE, 15, "sp",
+                        settings.fontSize,
+                        if (preservePublisherLayout) ReaderLayoutTarget.BOOK_LAYOUT.fontSizeRange
+                        else ReaderLayoutTarget.READER_LAYOUT.fontSizeRange,
+                        15, "sp",
                         onPreview = { onPreviewUpdate(settings.copy(fontSize = it)) },
                         onChange = { onUpdate(settings.copy(fontSize = it)) },
                         onActiveChange = onActive
@@ -1446,8 +1452,8 @@ internal fun TextPanel(
                     SettingSlider(
                         stringResource(R.string.label_paragraph_spacing),
                         settings.paragraphSpacing, 0f..30f, 29, "dp",
-                        onPreview = { onPreviewUpdate(settings.copy(paragraphSpacing = it)) },
-                        onChange = { onUpdate(settings.copy(paragraphSpacing = it)) },
+                        onPreview = { onPreviewUpdate(settings.copy(paragraphSpacing = it, paragraphSpacingEdited = true)) },
+                        onChange = { onUpdate(settings.copy(paragraphSpacing = it, paragraphSpacingEdited = true)) },
                         onActiveChange = onActive
                     )
                 },
@@ -1585,7 +1591,7 @@ private fun AnnotationGeometrySliders(
 
 /** 面板内容：可滚动，外边距 16dp，块与块之间 12dp。 */
 @Composable
-private fun PanelColumn(content: @Composable ColumnScope.() -> Unit) {
+internal fun PanelColumn(content: @Composable ColumnScope.() -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1598,7 +1604,7 @@ private fun PanelColumn(content: @Composable ColumnScope.() -> Unit) {
 
 /** 面板标题与右侧控件（如日/夜切换）同一行。 */
 @Composable
-private fun PanelHeader(title: String, trailing: @Composable RowScope.() -> Unit = {}) {
+internal fun PanelHeader(title: String, trailing: @Composable RowScope.() -> Unit = {}) {
     Row(
         modifier = Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(start = 4.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -1616,34 +1622,9 @@ private fun PanelHeader(title: String, trailing: @Composable RowScope.() -> Unit
     }
 }
 
-/** 与阅读器「高级设置」同款的分区块：标题 + 内容，内容间距 16dp。 */
-@Composable
-private fun PanelSection(
-    title: String,
-    modifier: Modifier = Modifier,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .readerPanelSectionSurface(LocalEInkMode.current)
-            .padding(start = 16.dp, top = 14.dp, end = 16.dp, bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Text(
-            title,
-            fontSize = AppType.Subhead,
-            fontWeight = FontWeight.SemiBold,
-            color = AppColors.TextPrimary,
-            modifier = Modifier.semantics { heading() }
-        )
-        content()
-    }
-}
-
 /** 小标签在上、控件在下的组合（字体、对齐方式）。 */
 @Composable
-private fun LabeledControl(label: String, content: @Composable () -> Unit) {
+internal fun LabeledControl(label: String, content: @Composable () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(label, fontSize = AppType.Footnote, color = AppColors.TextSecondary)
         content()
@@ -2024,7 +2005,7 @@ private fun rememberSampleText(): String {
 }
 
 @Composable
-private fun CapsuleButton(
+internal fun CapsuleButton(
     text: String,
     icon: com.huangder.lumibooks.ui.icons.IconPair?,
     selected: Boolean,
@@ -2047,52 +2028,6 @@ private fun CapsuleButton(
                 Spacer(Modifier.width(5.dp))
             }
             Text(text, fontSize = AppType.Caption, fontWeight = FontWeight.SemiBold)
-        }
-    }
-}
-
-@Composable
-private fun ReaderControlCapsule(
-    onClick: (() -> Unit)?,
-    modifier: Modifier = Modifier,
-    containerColor: Color,
-    contentColor: Color,
-    tintColor: Color? = null,
-    content: @Composable () -> Unit
-) {
-    val motionEnabled = LocalMotionEnabled.current
-    val animatedContainer by animateColorAsState(
-        targetValue = containerColor,
-        animationSpec = if (motionEnabled) {
-            tween(LumiMotion.MenuEnterMillis, easing = AppEasing.Smooth)
-        } else {
-            snap()
-        },
-        label = "readerControlContainer"
-    )
-    val animatedContent by animateColorAsState(
-        targetValue = contentColor,
-        animationSpec = if (motionEnabled) {
-            tween(LumiMotion.MenuEnterMillis, easing = AppEasing.Smooth)
-        } else {
-            snap()
-        },
-        label = "readerControlContent"
-    )
-    LiquidGlassSurface(
-        controlEdge = true,
-        modifier = modifier.heightIn(min = 42.dp),
-        shape = AppRoundedCornerShape(AppRadius.full),
-        fallbackColor = animatedContainer,
-        contentScrimColor = animatedContainer.copy(alpha = 0.86f),
-        tintColor = tintColor,
-        onClick = onClick,
-        interactive = onClick != null
-    ) {
-        androidx.compose.runtime.CompositionLocalProvider(
-            androidx.compose.material3.LocalContentColor provides animatedContent
-        ) {
-            content()
         }
     }
 }
@@ -2319,7 +2254,7 @@ private fun SliderValueInputDialog(
                 )
             }
             Spacer(Modifier.height(18.dp))
-            Row(
+            GlassActionRow(
                 Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -2358,27 +2293,7 @@ private fun formatSliderNumber(value: Float): String = when {
 }
 
 @Composable
-private fun ValueSlider(
-    @Suppress("UNUSED_PARAMETER") label: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    steps: Int,
-    onDrag: (Float) -> Unit,
-    onChange: (Float) -> Unit
-) {
-    val step = (range.endInclusive - range.start) / (steps + 1).coerceAtLeast(1)
-    PillSlider(
-        value = value.coerceIn(range),
-        onValueChange = onChange,
-        onDragValueChange = onDrag,
-        valueRange = range,
-        step = step.coerceAtLeast(0.01f),
-        opaqueLiquidThumb = true
-    )
-}
-
-@Composable
-private fun OptionRow(
+internal fun OptionRow(
     options: List<Pair<String, String>>,
     selected: String,
     onSelect: (String) -> Unit
@@ -2396,27 +2311,6 @@ private fun OptionRow(
                 onClick = { onSelect(key) }
             )
         }
-    }
-}
-
-@Composable
-private fun OptionCapsule(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    ReaderControlCapsule(
-        onClick = onClick,
-        modifier = modifier,
-        containerColor = if (selected) AppColors.Accent else AppColors.BgGray,
-        contentColor = if (selected) AppColors.OnAccent else AppColors.TextPrimary,
-        tintColor = AppColors.Accent.takeIf { selected }
-    ) {
-        Text(
-            label,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 13.dp, vertical = 9.dp),
-            fontSize = AppType.Caption,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center
-        )
     }
 }
 

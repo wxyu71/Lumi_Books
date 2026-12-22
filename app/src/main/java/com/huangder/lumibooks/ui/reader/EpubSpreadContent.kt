@@ -14,6 +14,7 @@ import androidx.webkit.WebViewCompat
 import com.huangder.lumibooks.domain.model.*
 import com.huangder.lumibooks.ui.animation.VisualMotion.tween
 import com.huangder.lumibooks.ui.components.GlassSnapshotProvider
+import com.huangder.lumibooks.ui.reader.engine.TtsHighlightAppearance
 import com.huangder.lumibooks.util.epub.*
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -46,7 +47,8 @@ internal data class EpubSpreadAppearance(
     val bottom: Float,
     val left: Float,
     val selectionRange: LongPressSelectionRange,
-    val images: ReaderImageAdjustments
+    val images: ReaderImageAdjustments,
+    val punctuationWidth: ReaderPunctuationWidth = ReaderPunctuationWidth.DEFAULT
 ) {
     val backgroundColor: Int get() = paperColor ?: when (theme) {
         "night", "publisher_night" -> Color.rgb(0x11, 0x11, 0x11)
@@ -88,6 +90,9 @@ internal data class EpubSpreadCallbacks(
 internal fun EpubSpreadContent(
     session: BookRenderSession,
     backgroundPreparationEnabled: Boolean = true,
+    layoutPreviewActive: Boolean = false,
+    backgroundPaginationRequested: Boolean = false,
+    isChapterIndexed: (Int) -> Boolean = { false },
     chapterIndex: Int,
     appearance: EpubSpreadAppearance,
     restoreLocatorJson: String?,
@@ -101,7 +106,7 @@ internal fun EpubSpreadContent(
     ruleHighlights: EpubRuleHighlightCache?,
     annotationStyle: com.huangder.lumibooks.ui.reader.engine.ReaderAnnotationStyle,
     ttsCurrentSentence: TtsSentencePosition?,
-    ttsHighlightColor: Int,
+    ttsHighlight: TtsHighlightAppearance,
     ttsFollowEnabled: Boolean,
     searchRequest: EpubSearchRequest?,
     locatorRequest: EpubLocatorRequest?,
@@ -125,20 +130,21 @@ internal fun EpubSpreadContent(
     val latestRuleHighlights = rememberUpdatedState(ruleHighlights)
     val latestAnnotationStyle = rememberUpdatedState(annotationStyle)
     val latestTts = rememberUpdatedState(ttsCurrentSentence)
-    val latestTtsColor = rememberUpdatedState(ttsHighlightColor)
+    val latestTtsHighlight = rememberUpdatedState(ttsHighlight)
     val latestRestoreInclusive = rememberUpdatedState(restoreProgressionInclusive)
     val latestSelectionMenu = rememberUpdatedState(selectionMenuVisible)
+    val latestLayoutPreview = rememberUpdatedState(layoutPreviewActive)
     var host by remember(session) { mutableStateOf<EpubSpreadTurnHost?>(null) }
     var viewport by remember(session) { mutableStateOf(0 to 0) }
     var state by remember(session) { mutableStateOf<EpubSpreadState?>(null) }
     val context = LocalContext.current
     val metrics = context.resources.displayMetrics
     val webVersion = remember { WebViewCompat.getCurrentWebViewPackage(context)?.versionName.orEmpty() }
-    val signature = listOf("original-spread-v1", paginationContentIdentity, viewport,
+    val signature = listOf("original-spread-v2", paginationContentIdentity, viewport,
         metrics.density, metrics.scaledDensity, webVersion, appearance,
         appearance.fontPath?.let { java.io.File(it).let { file -> file.length() to file.lastModified() } }
     ).joinToString("|")
-    val latestSignature = rememberUpdatedState(signature)
+    val appliedConfiguration = remember(session) { mutableStateOf(Triple(appearance, signature, layoutPreviewActive)) }
     val ruleFonts = rememberEpubRuleFonts(session, notes, appearance.customFonts)
     val latestRuleFonts = rememberUpdatedState(ruleFonts)
     val initial = remember(session) {
@@ -171,11 +177,18 @@ internal fun EpubSpreadContent(
         if (rules == null || rules.notes(chapter) != null) {
             applyHighlights(view, notesForChapter(chapter), fontsForHighlights(), latestAnnotationStyle.value)
         }
-        applyTtsHighlight(view, chapter, latestTts.value, latestTtsColor.value, false)
+        applyTtsHighlight(view, chapter, latestTts.value, latestTtsHighlight.value, false)
         view.evaluateVisualUpdate("images", epubImageAdjustmentScript(latestAppearance.value.images))
     }
 
     Box(modifier) {
+        if (backgroundPaginationRequested && backgroundPreparationEnabled && !layoutPreviewActive &&
+            explicitRequest == null && state != null
+        ) {
+            EpubBackgroundPagination(session, signature, viewport, appearance, chapterIndex,
+                continuous = false, spread = true, isIndexed = isChapterIndexed,
+                idle = { host?.isPaginationIdle() == true }, onCount = callbacks.count)
+        }
         AndroidView(modifier = Modifier.fillMaxSize(), factory = { viewContext ->
             if (com.huangder.lumibooks.BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
             EpubSpreadTurnHost(viewContext).apply {
@@ -183,12 +196,12 @@ internal fun EpubSpreadContent(
                     view.deferForRuleHighlights(scope, latestRuleHighlights, chapter, resume)
                 }
                 configureReader = { view, request ->
-                    val a = latestAppearance.value
+                    val (a, renderSignature, preview) = appliedConfiguration.value
                     val chapter = request.target.chapterIndex
                     view.settings.textZoom = epubTextZoom(a.fontSize, session.renditionLayout(chapter))
                     val destination = request.destination
                     com.huangder.lumibooks.ui.reader.configureReader(
-                        view = view, paginationSignature = latestSignature.value,
+                        view = view, paginationSignature = renderSignature,
                         session = session, chapterIndex = chapter, fontType = a.fontType,
                         fontFilePath = a.fontPath, letterSpacingDp = a.letterSpacing,
                         textSpacing = a.textSpacing, bodyFontWeight = a.weight,
@@ -200,6 +213,7 @@ internal fun EpubSpreadContent(
                         textAlignment = a.alignment, preservePublisherBackground = a.publisherBackground,
                         imagePageCrop = a.crop, publisherPaintOnly = a.publisherPaint,
                         bionicReadingEnabled = a.bionic, chineseMode = a.chinese,
+                        punctuationWidth = a.punctuationWidth,
                         restoreLocatorJson = (destination as? EpubNavigationDestination.Locator)?.json,
                         restoreProgression = (destination as? EpubNavigationDestination.Page)?.chapterFraction ?: 0f,
                         restoreProgressionInclusive = destination == initial.destination && latestRestoreInclusive.value,
@@ -226,12 +240,17 @@ internal fun EpubSpreadContent(
                             destination is EpubNavigationDestination.Page && destination.chapterFraction == null,
                         backgroundImageOpacity = a.backgroundOpacity,
                         backgroundImageBlurDp = a.backgroundBlur,
-                        backgroundInHost = a.backgroundPath != null
+                        backgroundInHost = a.backgroundPath != null,
+                        typographyPreview = preview,
+                        useHostViewport = true
                     )
                     decorate(view, chapter)
                 }
                 onViewportChanged = { width, height -> viewport = width to height }
-                onPageCountConfirmed = { chapter, count -> latest.value.count(latestSignature.value, chapter, count) }
+                onPageCountConfirmed = { chapter, count ->
+                    val (_, renderSignature, preview) = appliedConfiguration.value
+                    if (!preview && !latestLayoutPreview.value) latest.value.count(renderSignature, chapter, count)
+                }
                 onSpreadChanged = { spread ->
                     state = spread
                     visibleWebViews().forEach { view ->
@@ -313,9 +332,12 @@ internal fun EpubSpreadContent(
                 appearance.backgroundOpacity, appearance.backgroundBlur)
             view.selectionMenuVisible = selectionMenuVisible
             view.bookmarkPullEnabled = bookmarkPullEnabled
-            view.update(session, signature, externalRequest, pageTransition, pageTransitionDurationMs,
+            val configurationIdentity = if (layoutPreviewActive) "$signature|typography-preview" else signature
+            view.update(session, configurationIdentity, externalRequest, pageTransition, pageTransitionDurationMs,
                 session.pageProgressionDirection(chapterIndex) == EpubPageProgressionDirection.RTL,
-                edgeTapMode, appearance.backgroundColor)
+                edgeTapMode, appearance.backgroundColor, layoutPreviewActive) {
+                appliedConfiguration.value = Triple(appearance, signature, layoutPreviewActive)
+            }
         }, onRelease = { view -> view.release(); if (host === view) host = null })
         image?.let { request ->
             EpubImagePreviewOverlay(session, appearance.images, request, imageProgress.value) {
@@ -324,11 +346,11 @@ internal fun EpubSpreadContent(
         }
     }
 
-    LaunchedEffect(signature) {
-        if (viewport.first > 0 && viewport.second > 0) latest.value.signature(signature)
+    LaunchedEffect(signature, layoutPreviewActive) {
+        if (!layoutPreviewActive && viewport.first > 0 && viewport.second > 0) latest.value.signature(signature)
     }
     val preparedRuleNotes = ruleHighlights?.preparedNotes()
-    LaunchedEffect(notes, preparedRuleNotes, annotationStyle, ruleFonts, ttsCurrentSentence, ttsHighlightColor, ttsFollowEnabled,
+    LaunchedEffect(notes, preparedRuleNotes, annotationStyle, ruleFonts, ttsCurrentSentence, ttsHighlight, ttsFollowEnabled,
         appearance.images, host) {
         host?.allWebViews()?.forEach { view ->
             session.chapterIndexForUrl(view.url.orEmpty())?.let { decorate(view, it) }
@@ -336,6 +358,10 @@ internal fun EpubSpreadContent(
     }
     LaunchedEffect(selectionClearToken) {
         if (selectionClearToken > 0) host?.allWebViews()?.forEach(EpubContentWebView::clearTextSelection)
+    }
+    val glossScript by ReaderGlossBridge.script.collectAsState()
+    LaunchedEffect(glossScript, host) {
+        host?.allWebViews()?.forEach { it.evaluateJavascript(glossScript, null) }
     }
     LaunchedEffect(dictionarySelection, host, state) {
         host?.visibleWebViews()?.forEach { view ->

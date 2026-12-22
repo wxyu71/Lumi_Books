@@ -1,5 +1,9 @@
 package com.huangder.lumibooks.dictionary
 
+import com.huangder.lumibooks.ui.FeatureMark
+import com.huangder.lumibooks.ui.NewFeature
+import com.huangder.lumibooks.ui.discovery
+
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -19,13 +23,16 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.huangder.lumibooks.R
+import com.huangder.lumibooks.edition.EditionDictionaryImport
 import com.huangder.lumibooks.ui.components.LiquidGlassAlertDialog
+import com.huangder.lumibooks.ui.components.LiquidGlassButton
 import com.huangder.lumibooks.ui.components.LiquidGlassTextButton
 import com.huangder.lumibooks.ui.components.LiquidGlassSwitch
-import com.huangder.lumibooks.ui.components.lumiCardSurface
+import com.huangder.lumibooks.ui.components.LumiCardWithControlBackdrop
 import com.huangder.lumibooks.ui.settings.DetailActivity
 import com.huangder.lumibooks.ui.theme.*
 import com.kyant.backdrop.Backdrop
@@ -66,13 +73,19 @@ fun LocalDictionarySettings(viewModel: DictionaryViewModel = hiltViewModel()) {
     var remove by remember { mutableStateOf<DictionaryCatalogItem?>(null) }
     Column(Modifier.padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         DictionarySectionCard {
-        Text(stringResource(R.string.dictionary_management_intro), fontSize = AppType.BodySmall, color = AppColors.TextSecondary)
-        LiquidGlassTextButton(stringResource(R.string.translation_settings), {
-            com.huangder.lumibooks.translation.openTranslationSettings(context)
-        })
-        LiquidGlassTextButton(stringResource(R.string.dictionary_refresh), { viewModel.action { refreshCatalog() } }, enabled = !state.refreshing)
-        if (state.refreshing) LinearProgressIndicator(Modifier.fillMaxWidth())
-        (error ?: state.error)?.let { Text(it, color = AppColors.TextSecondary, fontSize = AppType.BodySmall) }
+            Text(stringResource(R.string.dictionary_management_intro),
+                fontSize = AppType.BodySmall, color = AppColors.TextSecondary)
+            EditionDictionaryImport { importButton ->
+                DictionaryManagementActions(
+                    refreshing = state.refreshing,
+                    onTranslation = { com.huangder.lumibooks.translation.openTranslationSettings(context) },
+                    onRefresh = { viewModel.action { refreshCatalog() } },
+                    importButton = importButton,
+                    personalButton = { modifier -> PersonalDictionarySettings(viewModel, modifier) }
+                )
+            }
+            if (state.refreshing) LinearProgressIndicator(Modifier.fillMaxWidth())
+            (error ?: state.error)?.let { Text(it, color = AppColors.TextSecondary, fontSize = AppType.BodySmall) }
         }
         DictionarySectionCard {
         for ((index, item) in state.items.withIndex()) {
@@ -82,10 +95,15 @@ fun LocalDictionarySettings(viewModel: DictionaryViewModel = hiltViewModel()) {
                     Text(d.name, modifier = Modifier.weight(1f), fontSize = AppType.Section, color = AppColors.TextPrimary, fontWeight = FontWeight.SemiBold)
                     item.installed?.let { installed -> LiquidGlassSwitch(installed.enabled, { enabled -> viewModel.action { setEnabled(d.id, enabled) } }) }
                 }
-                Text(d.description, fontSize = AppType.BodySmall, color = AppColors.TextSecondary)
-                val sizes = if (d.available) "${Formatter.formatFileSize(context, d.sizeBytes)} / ${Formatter.formatFileSize(context, d.installedBytes)}" else stringResource(R.string.dictionary_not_published)
-                Text("${d.license} · ${d.version}\n${stringResource(R.string.dictionary_download_install_size)} $sizes", fontSize = AppType.Caption, color = AppColors.TextSecondary)
-                item.installed?.let { Text(stringResource(R.string.dictionary_installed_version, it.descriptor.version), fontSize = AppType.Caption, color = AppColors.TextSecondary) }
+                if (d.isImported) {
+                    Text(stringResource(R.string.dictionary_imported_info, Formatter.formatFileSize(context, d.installedBytes)),
+                        fontSize = AppType.Caption, color = AppColors.TextSecondary)
+                } else {
+                    Text(d.description, fontSize = AppType.BodySmall, color = AppColors.TextSecondary)
+                    val sizes = if (d.available) "${Formatter.formatFileSize(context, d.sizeBytes)} / ${Formatter.formatFileSize(context, d.installedBytes)}" else stringResource(R.string.dictionary_not_published)
+                    Text("${d.license} · ${d.version}\n${stringResource(R.string.dictionary_download_install_size)} $sizes", fontSize = AppType.Caption, color = AppColors.TextSecondary)
+                    item.installed?.let { Text(stringResource(R.string.dictionary_installed_version, it.descriptor.version), fontSize = AppType.Caption, color = AppColors.TextSecondary) }
+                }
                 item.download?.let { download ->
                     when (download.phase) {
                         DictionaryDownloadPhase.DOWNLOADING, DictionaryDownloadPhase.PAUSED -> {
@@ -149,16 +167,60 @@ fun LocalDictionarySettings(viewModel: DictionaryViewModel = hiltViewModel()) {
 }
 
 @Composable
+internal fun DictionaryManagementActions(
+    refreshing: Boolean,
+    onTranslation: () -> Unit,
+    onRefresh: () -> Unit,
+    importButton: (@Composable (Modifier) -> Unit)?,
+    personalButton: @Composable (Modifier) -> Unit
+) {
+    val row = Modifier.fillMaxWidth().height(IntrinsicSize.Min)
+    val gap = Arrangement.spacedBy(AppSpace.sm)
+    Column(verticalArrangement = gap) {
+        Row(row, horizontalArrangement = gap) {
+            val cell = Modifier.weight(1f).fillMaxHeight()
+            DictionaryManagementButton(stringResource(R.string.translation_settings), onTranslation, cell)
+            DictionaryManagementButton(stringResource(R.string.dictionary_refresh), onRefresh, cell, enabled = !refreshing)
+        }
+        Row(row, horizontalArrangement = gap) {
+            val cell = Modifier.weight(1f).fillMaxHeight()
+            importButton?.invoke(cell)
+            personalButton(cell)
+        }
+    }
+}
+
+@Composable
+internal fun DictionaryManagementButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    enabled: Boolean = true,
+    newFeature: NewFeature? = null
+) {
+    val discovery = newFeature?.let { discovery() }
+    LiquidGlassButton(onClick = {
+        newFeature?.let { discovery?.read(it) }
+        onClick()
+    }, modifier = modifier, enabled = enabled) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+            Text(label, fontSize = AppType.BodySmall, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f, fill = false))
+            newFeature?.let { FeatureMark(it, Modifier.padding(start = 4.dp), dot = true) }
+        }
+    }
+}
+
+@Composable
 private fun DictionarySectionCard(content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(AppRoundedCornerShape(AppRadius.md))
-            .lumiCardSurface(shape = AppRoundedCornerShape(AppRadius.md))
-            .padding(AppSpace.md),
-        verticalArrangement = Arrangement.spacedBy(AppSpace.sm),
-        content = content
-    )
+    val shape = AppRoundedCornerShape(AppRadius.md)
+    LumiCardWithControlBackdrop(Modifier.fillMaxWidth().clip(shape), shape) { contentModifier ->
+        Column(
+            modifier = contentModifier.fillMaxWidth().padding(AppSpace.md),
+            verticalArrangement = Arrangement.spacedBy(AppSpace.sm),
+            content = content
+        )
+    }
 }
 
 @Composable
@@ -181,11 +243,16 @@ fun DictionarySourceDialog(descriptors: List<DictionaryDescriptor>, repository: 
         text = { Column(Modifier.heightIn(max = dialogHeight).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             listed.forEach { d ->
                 Text(d.name, fontSize = AppType.Section, color = AppColors.TextPrimary, fontWeight = FontWeight.SemiBold)
-                Text("${d.source}\n${d.attribution}\n${d.license}\n${d.upstreamVersion}", fontSize = AppType.BodySmall)
-                Text(d.modifications, fontSize = AppType.BodySmall)
-                Text(d.sourceUrl, color = AppColors.TextSecondary, fontSize = AppType.Caption, modifier = Modifier.clickable {
-                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(d.sourceUrl))) }
-                })
+                when {
+                    d.isImported -> Text(stringResource(R.string.dictionary_imported_source, d.source), fontSize = AppType.BodySmall)
+                    d.id != PERSONAL_DICTIONARY_ID -> {
+                        Text("${d.source}\n${d.attribution}\n${d.license}\n${d.upstreamVersion}", fontSize = AppType.BodySmall)
+                        Text(d.modifications, fontSize = AppType.BodySmall)
+                        Text(d.sourceUrl, color = AppColors.TextSecondary, fontSize = AppType.Caption, modifier = Modifier.clickable {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(d.sourceUrl))) }
+                        })
+                    }
+                }
                 licenses[d.id]?.takeIf { it.isNotBlank() }?.let { Text(it, fontSize = AppType.Caption) }
                 if (listed.size > 1) HorizontalDivider(color = AppColors.Divider)
             }

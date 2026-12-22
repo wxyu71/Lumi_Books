@@ -4,9 +4,11 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.drawable.BitmapDrawable
 import android.view.View
 import androidx.compose.runtime.*
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.*
@@ -14,6 +16,10 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import coil.Coil
+import coil.ImageLoader
+import coil.decode.DataSource
+import coil.request.SuccessResult
 import com.huangder.lumibooks.R
 import com.huangder.lumibooks.tts.*
 import com.huangder.lumibooks.ui.components.LiquidGlassMenuHost
@@ -39,6 +45,7 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class FullScreenTtsScreenTest {
     @get:Rule val compose = createComposeRule()
+    private val darkTheme = mutableStateOf(true)
     private val chapter = TtsChapterSnapshot(0, 3,
         "一句话读完，下一句话依次跟上来。每一行带着轻轻的弹性，进入焦点。后面的句子依次跟随，保持自然的节奏。现在可以双击任何一句，从这里继续听。")
     private val initialText = listeningText(chapter, TtsPageContent(TtsPageLocation(0, 0), chapter.text, null, null), null)
@@ -58,7 +65,7 @@ class FullScreenTtsScreenTest {
     private fun control(id: Int) = compose.onNodeWithContentDescription(RuntimeEnvironment.getApplication().getString(id))
     private fun show(animated: Boolean = false, entered: Boolean = true, ended: State<Boolean>? = null) {
         compose.setContent {
-            EBookReaderTheme(darkTheme = true) {
+            EBookReaderTheme(darkTheme = darkTheme.value) {
                 CompositionLocalProvider(LocalMotionEnabled provides animated, LocalPredictiveBackEnabled provides false) {
                     view = LocalView.current
                     dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
@@ -67,7 +74,8 @@ class FullScreenTtsScreenTest {
                         FullScreenTtsScreen(state.value, ListeningActions(
                             toggleMode = { state.value = state.value.copy(subtitles = !state.value.subtitles) },
                             togglePlayback = { plays++ }, seek = { seeks++ }, progress = { progressSeeks++; lastProgress = it },
-                            openSettings = { settingsOpened++ }),
+                            openSettings = { settingsOpened++ },
+                            pauseDuration = { state.value = state.value.copy(pauseDuration = it) }),
                             entered = entered, sessionEnded = ended?.value == true, background = background.value, onExit = { exits++ })
                     }
                 }
@@ -95,11 +103,17 @@ class FullScreenTtsScreenTest {
         capture("subtitles")
     }
 
-    @Test fun settingsButtonIsToTheRightOfLyricsAndDoesNotSwitchDisplayMode() {
+    @Test fun gearOpensPauseAndPageSettingsWithoutChangingDisplayMode() {
+        state.value = state.value.copy(cover = null)
+        darkTheme.value = false
         show()
         val lyrics = control(R.string.tts_full_subtitles).fetchSemanticsNode().boundsInRoot
         val settings = control(R.string.tts_page_settings_title)
         assertTrue(settings.fetchSemanticsNode().boundsInRoot.left >= lyrics.right)
+        settings.performTouchInput { click() }
+        compose.onNodeWithText("Pause duration").performClick()
+        compose.onNodeWithText("Very short").performClick()
+        compose.runOnIdle { assertEquals(TtsPauseDuration.VERY_SHORT, state.value.pauseDuration) }
         settings.performTouchInput { click() }
         compose.onNodeWithText(RuntimeEnvironment.getApplication().getString(R.string.tts_page_settings_title))
             .performClick()

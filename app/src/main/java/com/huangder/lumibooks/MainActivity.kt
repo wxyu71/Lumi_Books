@@ -1,6 +1,7 @@
 package com.huangder.lumibooks
 
 import com.huangder.lumibooks.util.diagnostics.StartupTrace
+import com.huangder.lumibooks.data.local.StartupNavigationSnapshot
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
@@ -11,41 +12,48 @@ import android.widget.Toast
 import android.view.ActionMode
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.ReportDrawnWhen
+import androidx.compose.runtime.withFrameNanos
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
-import com.huangder.lumibooks.ui.animation.VisualMotion.tween
-import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.unit.dp
 import androidx.core.content.pm.PackageInfoCompat
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.ViewModelProvider
+import com.huangder.lumibooks.ui.home.HomeViewModel
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.huangder.lumibooks.data.local.DataStoreManager
 import com.huangder.lumibooks.data.sync.LocalNetworkAccessManager
 import com.huangder.lumibooks.data.sync.WebdavAutoSyncScheduler
 import com.huangder.lumibooks.data.sync.WebdavSyncUpgradeStore
-import com.huangder.lumibooks.domain.model.DEFAULT_APP_ACCENT_HEX
 import com.huangder.lumibooks.domain.model.AppUiIconStyle
 import com.huangder.lumibooks.domain.model.Book
 import com.huangder.lumibooks.domain.model.BookFormat
@@ -53,6 +61,8 @@ import com.huangder.lumibooks.domain.repository.BookRepository
 import com.huangder.lumibooks.ui.navigation.MainNavGraph
 import com.huangder.lumibooks.ui.navigation.Screen
 import com.huangder.lumibooks.ui.home.BookImportPipeline
+import com.huangder.lumibooks.ui.home.findCloudBookForImport
+import com.huangder.lumibooks.ui.home.needsBackupFile
 import com.huangder.lumibooks.ui.home.findBookAtExternalLocation
 import com.huangder.lumibooks.ui.home.findMatchingAuthorizedBook
 import com.huangder.lumibooks.util.word.WordEpubCache
@@ -62,10 +72,14 @@ import com.huangder.lumibooks.tts.TtsController
 import com.huangder.lumibooks.tts.TtsPlaybackState
 import com.huangder.lumibooks.service.TtsMediaButtons
 import com.huangder.lumibooks.service.logMediaButtonDelivery
+import com.huangder.lumibooks.ui.splash.BRANDED_SPLASH_TRANSITION_MS
 import com.huangder.lumibooks.ui.splash.SplashScreen
+import com.huangder.lumibooks.ui.splash.awaitBrandedSplashExit
+import com.huangder.lumibooks.ui.splash.brandedSplashFrame
 import com.huangder.lumibooks.ui.components.AppUpdateDialog
 import com.huangder.lumibooks.ui.components.ExternalImportChoiceDialog
-import com.huangder.lumibooks.ui.components.ExternalImportFolder
+import com.huangder.lumibooks.util.ExternalImportDestination
+import com.huangder.lumibooks.util.externalImportFolders
 import com.huangder.lumibooks.ui.components.LiquidGlassDialogHost
 import com.huangder.lumibooks.ui.components.rememberLocalNetworkPermissionGate
 import com.huangder.lumibooks.ui.components.PolicyUpdateDialog
@@ -93,7 +107,6 @@ import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import dagger.hilt.android.AndroidEntryPoint
 import java.io.File
 import java.io.IOException
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -103,6 +116,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
+import kotlin.math.roundToInt
 
 /** 启动时更新检查的待处理结果（用于弹出 Dialog） */
 private data class PendingPolicyUpdate(
@@ -159,8 +173,12 @@ private data class PendingAppUpdate(
     val message: String,
     val changelog: String,
     val releaseUrl: String,
-    val force: Boolean
+    val force: Boolean,
+    val isBeta: Boolean = false
 )
+
+/** Build types driven by the macrobenchmark and Baseline Profile generator. */
+internal val BENCHMARK_BUILD_TYPES = setOf("benchmark", "nonMinifiedRelease")
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
@@ -205,10 +223,7 @@ class MainActivity : ComponentActivity() {
     lateinit var builtinGuideSeeder: BuiltinGuideSeeder
 
     @Inject
-    lateinit var ttsController: TtsController
-
-    @Inject
-    lateinit var floatingSubtitleOverlayController: com.huangder.lumibooks.service.FloatingSubtitleOverlayController
+    lateinit var ttsController: dagger.Lazy<TtsController>
 
     @Inject
     lateinit var authorizedFolderSnapshotStore: AuthorizedFolderSnapshotStore
@@ -239,9 +254,10 @@ class MainActivity : ComponentActivity() {
         if (isVolumeKey && readerVolumeKeyHandler?.invoke(event) == true) return true
         // Some ROMs route headphone events to the Activity rather than MediaSession.
         if (TtsMediaButtons.isSupportedKey(event.keyCode)) {
-            val result = TtsMediaButtons.handleEvent(ttsController, event)
-            logMediaButtonDelivery("activity_window", event, result, ttsController)
-            if (result.consumed && ttsController.playbackState.value != TtsPlaybackState.IDLE) return true
+            val controller = ttsController.get()
+            val result = TtsMediaButtons.handleEvent(controller, event)
+            logMediaButtonDelivery("activity_window", event, result, controller)
+            if (result.consumed && controller.playbackState.value != TtsPlaybackState.IDLE) return true
         }
         return false
     }
@@ -270,7 +286,7 @@ class MainActivity : ComponentActivity() {
 
     /** Externally opened files waiting for a copy/move decision. */
     private var pendingExternalImportUris by mutableStateOf<List<Uri>>(emptyList())
-    private var pendingExternalImportFolders by mutableStateOf<List<ExternalImportFolder>>(emptyList())
+    private var pendingExternalImportFolders by mutableStateOf<List<ExternalImportDestination.Folder>>(emptyList())
     private val externalImportMutex = Mutex()
 
     override fun onNewIntent(intent: Intent) {
@@ -315,13 +331,18 @@ class MainActivity : ComponentActivity() {
         val uris = intent.extractImportUris()
         if (uris.isEmpty()) return
         lifecycleScope.launch {
+            val savedKey = runCatching { dataStoreManager.externalImportDestinationKey.first() }.getOrNull()
+            if (savedKey == ExternalImportDestination.CopyIntoApp.key) {
+                runExternalImport(uris, ExternalImportDestination.CopyIntoApp)
+                return@launch
+            }
             val directories = runCatching { dataStoreManager.authorizedBookDirectories.first() }
                 .getOrDefault(emptyList())
             val folders = if (directories.isNotEmpty()) {
                 withContext(Dispatchers.IO) {
                     val knownBooks = bookRepository.getAllBooks().first()
                     if (uris.any { uri -> needsExternalImportChoice(uri, knownBooks) }) {
-                        resolveAuthorizedFolderChoices(directories)
+                        externalImportFolders(directories)
                     } else {
                         emptyList()
                     }
@@ -329,8 +350,9 @@ class MainActivity : ComponentActivity() {
             } else {
                 emptyList()
             }
-            if (folders.isEmpty()) {
-                runExternalImport(uris, ExternalImportMode.COPY_INTO_APP, targetTreeUri = null)
+            val destination = ExternalImportDestination.resolve(savedKey, folders)
+            if (destination != null || folders.isEmpty()) {
+                runExternalImport(uris, destination ?: ExternalImportDestination.CopyIntoApp)
             } else {
                 pendingExternalImportFolders = folders
                 pendingExternalImportUris = uris
@@ -344,31 +366,10 @@ class MainActivity : ComponentActivity() {
         return findDirectExternalBook(uri, authorizedStorageManager.documentKey(uri), knownBooks) == null
     }
 
-    /** 授权文件夹的展示名，读取失败时退回树 URI 的最后一段路径。 */
-    private fun resolveAuthorizedFolderChoices(directories: List<String>): List<ExternalImportFolder> =
-        directories.map { value ->
-            val name = runCatching {
-                val treeUri = Uri.parse(value)
-                authorizedStorageManager.queryDisplayName(
-                    this,
-                    authorizedStorageManager.treeRootUri(treeUri)
-                )
-            }.getOrNull()?.takeIf { it.isNotBlank() } ?: fallbackAuthorizedFolderName(value)
-            ExternalImportFolder(name = name, treeUri = value)
-        }
-
-    private fun fallbackAuthorizedFolderName(treeUri: String): String = runCatching {
-        DocumentsContract.getTreeDocumentId(Uri.parse(treeUri))
-            .substringAfter(':', missingDelimiterValue = "")
-            .trim('/')
-            .substringAfterLast('/')
-            .ifBlank { treeUri }
-    }.getOrDefault(treeUri)
-
     private fun runExternalImport(
         uris: List<Uri>,
-        mode: ExternalImportMode,
-        targetTreeUri: String?
+        destination: ExternalImportDestination,
+        rememberChoice: Boolean = false
     ) {
         if (uris.isEmpty()) return
         lifecycleScope.launch(Dispatchers.IO) {
@@ -378,7 +379,7 @@ class MainActivity : ComponentActivity() {
             var wordFailure: String? = null
             externalImportMutex.withLock {
                 uris.forEach { uri ->
-                    runCatching { importBookFromUri(uri, mode, targetTreeUri) }
+                    runCatching { importBookFromUri(uri, destination) }
                         .onSuccess { outcome ->
                             when (outcome) {
                                 ImportOutcome.IMPORTED -> imported++
@@ -397,6 +398,13 @@ class MainActivity : ComponentActivity() {
                             Log.e("MainActivity", "Unable to import shared book: $uri", error)
                         }
                 }
+                if (rememberChoice && imported > 0) {
+                    try {
+                        dataStoreManager.saveExternalImportDestination(destination)
+                    } catch (error: java.io.IOException) {
+                        Log.w("MainActivity", "Unable to remember external import destination", error)
+                    }
+                }
             }
             withContext(Dispatchers.Main) {
                 val message = when {
@@ -414,9 +422,6 @@ class MainActivity : ComponentActivity() {
 
     private enum class ImportOutcome { IMPORTED, OPENED, UNSUPPORTED }
     private class WordImportFailed(message: String) : java.io.IOException(message)
-
-    /** 外部文件的保存方式：复制进应用目录，或移动进授权文件夹。 */
-    private enum class ExternalImportMode { COPY_INTO_APP, MOVE_TO_AUTHORIZED }
 
     private fun findDirectExternalBook(uri: Uri, documentKey: String?, books: List<Book>): Book? =
         findAppManagedBook(uri, books) ?: findBookAtExternalLocation(uri, documentKey, books)
@@ -452,8 +457,7 @@ class MainActivity : ComponentActivity() {
 
     private suspend fun importBookFromUri(
         uri: Uri,
-        mode: ExternalImportMode = ExternalImportMode.COPY_INTO_APP,
-        targetTreeUri: String? = null
+        destination: ExternalImportDestination
     ): ImportOutcome {
         val fileName = FileUtils.getBookImportName(this, uri) ?: return ImportOutcome.UNSUPPORTED
         val extension = FileUtils.getFileExtension(fileName)
@@ -468,11 +472,9 @@ class MainActivity : ComponentActivity() {
         }
 
         if (format.isWord) {
-            return if (mode == ExternalImportMode.COPY_INTO_APP) {
-                externalWordOutcome(importExternalWord(uri, fileName, copy = true))
-            } else {
-                val treeUri = targetTreeUri?.let(Uri::parse) ?: return ImportOutcome.UNSUPPORTED
-                importMovedWord(uri, fileName, treeUri)
+            return when (destination) {
+                ExternalImportDestination.CopyIntoApp -> externalDocumentOutcome(importExternalDocument(uri, fileName, copy = true), word = true)
+                is ExternalImportDestination.Folder -> importMovedWord(uri, fileName, Uri.parse(destination.treeUri))
             }
         }
 
@@ -487,29 +489,33 @@ class MainActivity : ComponentActivity() {
         } else null
         if (existing != null) return openExistingBook(existing.id)
 
-        return when (mode) {
-            ExternalImportMode.COPY_INTO_APP -> importCopiedBook(
+        if (sourceHash != null && findCloudBookForImport(sourceHash, format, knownBooks)?.needsBackupFile == true) {
+            return when (destination) {
+                ExternalImportDestination.CopyIntoApp ->
+                    externalDocumentOutcome(importExternalDocument(uri, fileName, copy = true), word = false)
+                is ExternalImportDestination.Folder ->
+                    importVerifiedMove(uri, fileName, Uri.parse(destination.treeUri), sourceHash, word = false)
+            }
+        }
+
+        return when (destination) {
+            ExternalImportDestination.CopyIntoApp -> importCopiedBook(
                 uri = uri,
                 fileName = fileName,
                 extension = extension,
                 sourceKey = sourceKey,
                 sourceHash = sourceHash
             )
-            ExternalImportMode.MOVE_TO_AUTHORIZED -> {
-                val treeUri = targetTreeUri
-                    ?.let { value -> runCatching { Uri.parse(value) }.getOrNull() }
-                    ?: return ImportOutcome.UNSUPPORTED
-                importMovedBook(
-                    uri = uri,
-                    fileName = fileName,
-                    extension = extension,
-                    treeUri = treeUri
-                )
-            }
+            is ExternalImportDestination.Folder -> importMovedBook(
+                uri = uri,
+                fileName = fileName,
+                extension = extension,
+                treeUri = Uri.parse(destination.treeUri)
+            )
         }
     }
 
-    private suspend fun importExternalWord(
+    private suspend fun importExternalDocument(
         uri: Uri,
         name: String,
         copy: Boolean,
@@ -528,11 +534,13 @@ class MainActivity : ComponentActivity() {
         inheritHighlightSwitches = true
     ).outcomes.single()
 
-    private suspend fun externalWordOutcome(outcome: BookImportPipeline.Outcome): ImportOutcome = when (outcome.status) {
+    private suspend fun externalDocumentOutcome(outcome: BookImportPipeline.Outcome, word: Boolean): ImportOutcome = when (outcome.status) {
         BookImportPipeline.Status.IMPORTED -> ImportOutcome.IMPORTED
         BookImportPipeline.Status.DUPLICATE -> openExistingBook(checkNotNull(outcome.bookId))
         BookImportPipeline.Status.UNSUPPORTED -> ImportOutcome.UNSUPPORTED
-        BookImportPipeline.Status.FAILED -> throw WordImportFailed(outcome.failureMessage ?: getString(R.string.word_error_io))
+        BookImportPipeline.Status.FAILED -> if (word) {
+            throw WordImportFailed(outcome.failureMessage ?: getString(R.string.word_error_io))
+        } else ImportOutcome.UNSUPPORTED
     }
 
     private suspend fun openExistingBook(bookId: String): ImportOutcome = withContext(Dispatchers.Main) {
@@ -545,20 +553,27 @@ class MainActivity : ComponentActivity() {
         val hash = runInterruptible { WordEpubCache.sourceHash(this, uri.toString()) }
         bookImportPipeline.findExisting(this, null, authorizedStorageManager.documentKey(uri), hash)
             ?.takeUnless { it.isCloudOnly }?.let { return openExistingBook(it.id) }
+        return importVerifiedMove(uri, name, treeUri, hash, word = true)
+    }
+
+    private suspend fun importVerifiedMove(uri: Uri, name: String, treeUri: Uri, hash: String, word: Boolean): ImportOutcome {
         val root = authorizedStorageManager.treeRootUri(treeUri)
         val move = authorizedStorageManager.copyThenDelete(this, uri.toString(), root, name, deleteSource = false)
         val destination = move.destinationUri
         var keepDestination = false
         try {
-            if (move.sha256 != hash) throw WordImportFailed(getString(R.string.word_error_io))
-            val outcome = importExternalWord(destination, name, copy = false, parent = root)
+            if (move.sha256 != hash) {
+                if (word) throw WordImportFailed(getString(R.string.word_error_io))
+                return ImportOutcome.UNSUPPORTED
+            }
+            val outcome = importExternalDocument(destination, name, copy = false, parent = root)
             if (outcome.status == BookImportPipeline.Status.IMPORTED) {
                 keepDestination = true
                 runCatching { DocumentsContract.deleteDocument(contentResolver, uri) }
                 rememberAuthorizedCopy(treeUri, root, destination, name,
                     authorizedStorageManager.documentKey(destination), authorizedStorageManager.queryLastModified(this, destination))
             }
-            return externalWordOutcome(outcome)
+            return externalDocumentOutcome(outcome, word)
         } finally {
             if (!keepDestination) runCatching { DocumentsContract.deleteDocument(contentResolver, destination) }
         }
@@ -795,41 +810,56 @@ class MainActivity : ComponentActivity() {
         performStartupUpdateCheck()
 
         val isExternalBookOpen = intent.extractImportUris().isNotEmpty()
-        val splashEnabledAtLaunch = if (isExternalBookOpen) {
+        val homeViewModel by lazy {
+            ViewModelProvider(this)[HomeViewModel::class.java].apply {
+                if (!isExternalBookOpen && !requestedOpenHiddenLibrary && requestedOpenBookId == null) {
+                    deferLibraryMaintenanceUntilFirstFrame()
+                } else onStartupFrameDrawn()
+            }
+        }
+        val directDestinationAtLaunch = requestedOpenBookId != null || requestedOpenHiddenLibrary
+        val splashEnabledAtLaunch = if (isExternalBookOpen || directDestinationAtLaunch) {
             false
         } else if (intent.hasExtra(LaunchThemeController.EXTRA_SPLASH_ENABLED)) {
             intent.getBooleanExtra(LaunchThemeController.EXTRA_SPLASH_ENABLED, false)
         } else {
             LaunchThemeController.splashEnabledSnapshot(this)
         }
-        StartupTrace.event("main_splash_decision", mapOf("enabled" to splashEnabledAtLaunch, "source" to if (isExternalBookOpen) "external_book" else if (intent.hasExtra(LaunchThemeController.EXTRA_SPLASH_ENABLED)) "intent" else "cache", "snapshot" to LaunchThemeController.splashEnabledSnapshot(this)))
-        val iconStyleAtLaunch = LaunchThemeController.iconStyleSnapshot(this)
-
-        val appFontLaunchSnapshot = com.huangder.lumibooks.util.LaunchThemeController.themeSnapshot(this)
+        if (BuildConfig.STARTUP_TRACE_ENABLED) StartupTrace.event("main_splash_decision", mapOf("enabled" to splashEnabledAtLaunch, "source" to if (isExternalBookOpen) "external_book" else if (intent.hasExtra(LaunchThemeController.EXTRA_SPLASH_ENABLED)) "intent" else "cache", "snapshot" to LaunchThemeController.splashEnabledSnapshot(this)))
+        val launchTheme = LaunchThemeController.themeSnapshot(this)
+        val startupNavigationAtLaunch: StartupNavigationSnapshot? = LaunchThemeController.startupNavigationSnapshot(this)
         setContent {
-            val appTheme by dataStoreManager.appTheme.collectAsState(initial = LaunchThemeController.themeSnapshot(this).appTheme)
+            val appTheme by dataStoreManager.appTheme.collectAsState(initial = launchTheme.appTheme)
+            val showBottomBarLabels by dataStoreManager.showBottomBarLabels.collectAsState(
+                initial = DataStoreManager.DEFAULT_SHOW_BOTTOM_BAR_LABELS
+            )
+            val animateBottomBarIcons by dataStoreManager.animateBottomBarIcons.collectAsState(
+                initial = DataStoreManager.DEFAULT_ANIMATE_BOTTOM_BAR_ICONS
+            )
             val appUiIconStyle by dataStoreManager.appUiIconStyle.collectAsState(initial = AppUiIconStyle.DEFAULT.storedValue)
-            val startupScreen by produceState<String?>(initialValue = null, dataStoreManager) {
-                value = dataStoreManager.startupScreen.first()
+            // The mirrored value decides this launch; the Application collector refreshes
+            // it from DataStore, so a stale mirror is corrected for the next launch.
+            val startupNavigation by produceState(startupNavigationAtLaunch, dataStoreManager) {
+                if (value == null) value = dataStoreManager.startupNavigationSnapshot.first()
             }
-            val bookshelfLayoutMode by produceState<Int?>(initialValue = null, dataStoreManager) {
-                value = dataStoreManager.bookshelfLayoutMode.first()
-            }
-            val appAccentColor by dataStoreManager.appAccentColor.collectAsState(initial = DEFAULT_APP_ACCENT_HEX)
-            val appFontSize by dataStoreManager.appFontSize.collectAsState(initial = appFontLaunchSnapshot.appFontSize)
-            val globalFontMode by dataStoreManager.globalFontMode.collectAsState(initial = "system")
-            val liquidGlassTransparency by dataStoreManager.liquidGlassTransparency.collectAsState(initial = 0.55f)
-            val liquidGlassHdrHighlightEnabled by dataStoreManager.liquidGlassHdrHighlightEnabled.collectAsState(initial = false)
-            val cardOutlinesEnabled by dataStoreManager.cardOutlinesEnabled.collectAsState(initial = false)
+            val appAccentColor by dataStoreManager.appAccentColor.collectAsState(initial = launchTheme.appAccentColor)
+            val appFontSize by dataStoreManager.appFontSize.collectAsState(initial = launchTheme.appFontSize)
+            val globalFontMode by dataStoreManager.globalFontMode.collectAsState(initial = launchTheme.globalFontMode)
+            val liquidGlassTransparency by dataStoreManager.liquidGlassTransparency.collectAsState(initial = launchTheme.liquidGlassTransparency)
+            val liquidGlassHdrHighlightEnabled by dataStoreManager.liquidGlassHdrHighlightEnabled.collectAsState(initial = launchTheme.liquidGlassHdrHighlightEnabled)
+            val cardOutlinesEnabled by dataStoreManager.cardOutlinesEnabled.collectAsState(initial = launchTheme.cardOutlinesEnabled)
             val coverReadingProgressEnabled by dataStoreManager.coverReadingProgressEnabled.collectAsState(initial = false)
-            val darkMode by dataStoreManager.darkMode.collectAsState(initial = "system")
+            val showReaderStatusBar by dataStoreManager.showReaderStatusBar.collectAsState(initial = false)
+            val darkMode by dataStoreManager.darkMode.collectAsState(initial = launchTheme.darkMode)
             val entranceAnimationsEnabled by dataStoreManager.entranceAnimationsEnabled.collectAsState(initial = true)
-            val motionPreferenceValue by dataStoreManager.motionPreference.collectAsState(initial = "standard")
+            val motionPreferenceValue by dataStoreManager.motionPreference.collectAsState(initial = launchTheme.motionPreference)
+            val motionPreference = MotionPreference.fromStoredValue(motionPreferenceValue)
+            val startupMotion by rememberUpdatedState(motionPreference)
             val bookOpenTransition by dataStoreManager.bookOpenTransition.collectAsState(
                 initial = com.huangder.lumibooks.domain.model.BookOpenTransition.HERO.storedValue
             )
-            val eInkModeEnabled by dataStoreManager.eInkModeEnabled.collectAsState(initial = false)
-            val predictiveBackEnabled by dataStoreManager.predictiveBackEnabled.collectAsState(initial = true)
+            val eInkModeEnabled by dataStoreManager.eInkModeEnabled.collectAsState(initial = launchTheme.eInkModeEnabled)
+            val predictiveBackEnabled by dataStoreManager.predictiveBackEnabled.collectAsState(initial = launchTheme.predictiveBackEnabled)
             val isDark = if (eInkModeEnabled) {
                 false
             } else when (darkMode) {
@@ -844,42 +874,66 @@ class MainActivity : ComponentActivity() {
 
             // 条款/政策更新弹窗状态
             var policyDialog by remember { mutableStateOf<PendingPolicyUpdate?>(null) }
-            var showSplash by remember { mutableStateOf(splashEnabledAtLaunch) }
+            val preloadStartupTabs = splashEnabledAtLaunch && !launchTheme.eInkModeEnabled
+            var splashPending by remember { mutableStateOf(preloadStartupTabs) }
+            var mountStartupContent by remember { mutableStateOf(!preloadStartupTabs) }
+            var splashTransitionRunning by remember { mutableStateOf(false) }
+            var startupContentReady by remember { mutableStateOf(false) }
+            val directDestination = requestedOpenBookId != null || requestedOpenHiddenLibrary
+            val showSplash = splashPending && !eInkModeEnabled && !directDestination
+            val splashProgress = remember { Animatable(0f) }
+            val splashFrame by remember { derivedStateOf { brandedSplashFrame(splashProgress.value) } }
 
             if (BuildConfig.STARTUP_TRACE_ENABLED) {
                 LaunchedEffect(showSplash, eInkModeEnabled) {
-                    StartupTrace.event("splash_visibility_decision", mapOf("showSplash" to showSplash, "eInkMode" to eInkModeEnabled, "visible" to (showSplash && !eInkModeEnabled)))
+                    StartupTrace.event("splash_visibility_decision", mapOf("showSplash" to splashPending, "eInkMode" to eInkModeEnabled, "visible" to showSplash))
                 }
-                LaunchedEffect(startupScreen, bookshelfLayoutMode) {
-                    StartupTrace.event("main_content_readiness", mapOf("startupScreen" to startupScreen, "bookshelfLayoutReady" to (bookshelfLayoutMode != null)))
+                LaunchedEffect(startupNavigation, startupContentReady) {
+                    StartupTrace.event("main_content_readiness", mapOf("startupScreen" to startupNavigation?.screen, "bookshelfLayoutReady" to (startupNavigation != null), "contentPlaced" to startupContentReady))
                 }
             }
-            LaunchedEffect(eInkModeEnabled) {
-                if (eInkModeEnabled) {
-                    showSplash = false
-                } else {
-                    if (splashEnabledAtLaunch) {
-                        delay(1_100)
-                    }
-                    showSplash = false
+            LaunchedEffect(eInkModeEnabled, directDestination) {
+                if (showSplash && !mountStartupContent) {
+                    // Present the animated drawable before composing and laying out the tabs.
+                    withFrameNanos { }
+                    withFrameNanos { }
                 }
+                mountStartupContent = true
+                if (showSplash) {
+                    awaitBrandedSplashExit(snapshotFlow { startupContentReady })
+                    // Allow the settled tab and its controls to render after the hidden
+                    // tabs have stopped drawing and before the splash lets them show.
+                    withFrameNanos { }
+                    withFrameNanos { }
+                    val motion = startupMotion
+                    if (motion.motionEnabled) {
+                        splashTransitionRunning = true
+                        splashProgress.animateTo(
+                            targetValue = 1f,
+                            animationSpec = tween(
+                                durationMillis = (BRANDED_SPLASH_TRANSITION_MS * motion.visualDurationScale).roundToInt(),
+                                easing = LinearEasing
+                            )
+                        )
+                    }
+                }
+                splashPending = false
             }
 
-            val mainContentAlpha by animateFloatAsState(
-                targetValue = if (eInkModeEnabled || !showSplash) 1f else 0f,
-                animationSpec = tween(460),
-                label = "mainContentAlpha"
-            )
-            val mainContentScale by animateFloatAsState(
-                targetValue = if (eInkModeEnabled || !showSplash) 1f else 0.985f,
-                animationSpec = tween(520),
-                label = "mainContentScale"
-            )
-            val mainContentOffset by animateDpAsState(
-                targetValue = if (eInkModeEnabled || !showSplash) 0.dp else 12.dp,
-                animationSpec = tween(520),
-                label = "mainContentOffset"
-            )
+            val startupInteractive = startupContentReady && !showSplash
+            if (!isExternalBookOpen) {
+                ReportDrawnWhen { startupInteractive }
+                LaunchedEffect(startupInteractive) {
+                    if (startupInteractive) {
+                        withFrameNanos { }
+                        withFrameNanos { }
+                        homeViewModel.onStartupFrameDrawn()
+                        if (!preloadStartupTabs) {
+                            com.huangder.lumibooks.util.performance.ReaderClassWarmup.prepare(classLoader)
+                        }
+                    }
+                }
+            }
 
             // 监听后台检查结果
             val pending = pendingPolicyUpdate
@@ -888,14 +942,15 @@ class MainActivity : ComponentActivity() {
                 pendingPolicyUpdate = null
             }
 
-            val menuAnimationStyleValue by dataStoreManager.menuAnimationStyle.collectAsState(initial = com.huangder.lumibooks.util.LaunchThemeController.themeSnapshot(this).menuAnimationStyle)
+            val menuAnimationStyleValue by dataStoreManager.menuAnimationStyle.collectAsState(initial = launchTheme.menuAnimationStyle)
             val liquidGlassStyle by dataStoreManager.liquidGlassStyle
-                .collectAsState(initial = appFontLaunchSnapshot.liquidGlassStyle)
+                .collectAsState(initial = launchTheme.liquidGlassStyle)
             val liquidGlassSamplingQuality by dataStoreManager.liquidGlassSamplingQuality
-                .collectAsState(initial = appFontLaunchSnapshot.liquidGlassSamplingQuality)
+                .collectAsState(initial = launchTheme.liquidGlassSamplingQuality)
             val reduceTransparencyEnabled by dataStoreManager.reduceTransparencyEnabled
-                .collectAsState(initial = appFontLaunchSnapshot.reduceTransparencyEnabled)
+                .collectAsState(initial = launchTheme.reduceTransparencyEnabled)
             EBookReaderTheme(
+                themePageGroup = com.huangder.lumibooks.ui.theme.AppPageGroup.GLOBAL,
                 liquidGlassStyle = liquidGlassStyle,
                 liquidGlassSamplingQuality = liquidGlassSamplingQuality,
                 reduceTransparencyEnabled = reduceTransparencyEnabled,
@@ -903,6 +958,8 @@ class MainActivity : ComponentActivity() {
                 darkTheme = isDark,
                 dynamicColor = effectiveAppTheme == "material3",
                 appTheme = appTheme,
+                showBottomBarLabels = showBottomBarLabels,
+                animateBottomBarIcons = animateBottomBarIcons,
                 appUiIconStyle = AppUiIconStyle.fromStoredValue(appUiIconStyle),
                 appAccentColor = appAccentColor,
                 liquidGlassTransparency = liquidGlassTransparency,
@@ -912,7 +969,7 @@ class MainActivity : ComponentActivity() {
                 eInkMode = eInkModeEnabled,
                 appFontSize = appFontSize,
                 globalFontMode = globalFontMode,
-                motionPreference = MotionPreference.fromStoredValue(motionPreferenceValue)
+                motionPreference = motionPreference
             ) {
                 val requestLocalNetworkPermission = rememberLocalNetworkPermissionGate(
                     accessManager = localNetworkAccessManager,
@@ -953,10 +1010,8 @@ class MainActivity : ComponentActivity() {
                             navCurrentEntry?.destination?.route,
                             navVisibleEntries.map { it.destination.route }
                         )
-                        LaunchedEffect(onReaderRoute) {
-                            floatingSubtitleOverlayController.setReaderVisible(onReaderRoute)
-                        }
-                        val globalGlassDialogVisible = !onReaderRoute && (
+                        val canShowStartupDialog = !onReaderRoute && !showSplash
+                        val globalGlassDialogVisible = canShowStartupDialog && (
                             pendingAppUpdate != null ||
                                 pendingRemoteNotice != null ||
                                 policyDialog != null ||
@@ -967,8 +1022,11 @@ class MainActivity : ComponentActivity() {
                         com.huangder.lumibooks.ui.layout.AdaptiveWindowLayout(
                             modifier = Modifier
                                 .fillMaxSize()
+                                .then(if (BuildConfig.BUILD_TYPE in BENCHMARK_BUILD_TYPES && startupInteractive) {
+                                    Modifier.semantics { testTagsAsResourceId = true }.testTag("startup_content_interactive")
+                                } else Modifier)
                                 .then(com.huangder.lumibooks.util.diagnostics.startupTraceModifier(
-                                    if (startupScreen != null && bookshelfLayoutMode != null) "main_content" else "main_loading"
+                                    if (startupNavigation != null) "main_content" else "main_loading"
                                 ))
                                 .then(
                                     if (isLiquidGlass && globalGlassDialogVisible) {
@@ -978,23 +1036,31 @@ class MainActivity : ComponentActivity() {
                                     }
                                 )
                                 .graphicsLayer {
-                                    alpha = mainContentAlpha
-                                    scaleX = mainContentScale
-                                    scaleY = mainContentScale
-                                    translationY = mainContentOffset.toPx()
+                                    val frame = if (showSplash && splashTransitionRunning) splashFrame else null
+                                    alpha = frame?.let { maxOf(it.contentAlpha, 0.001f) } ?: 1f
+                                    scaleX = frame?.contentScale ?: 1f
+                                    scaleY = scaleX
                                 }
                         ) {
-                            startupScreen?.let { configuredStartupScreen ->
-                                bookshelfLayoutMode?.let { configuredBookshelfLayoutMode ->
-                                val startupRoute = when (configuredStartupScreen) {
+                            startupNavigation?.takeIf { mountStartupContent }?.let { navigation ->
+                                val startupRoute = when (navigation.screen) {
                                     DataStoreManager.STARTUP_SCREEN_BOOKSHELF -> Screen.Bookshelf.route
                                     DataStoreManager.STARTUP_SCREEN_STATISTICS -> Screen.Statistics.route
                                     else -> Screen.Home.route
                                 }
                                 MainNavGraph(
+                                    showReaderStatusBar = showReaderStatusBar,
                                     navController = navController,
                                     startDestination = startupRoute,
-                                    initialBookshelfLayoutMode = configuredBookshelfLayoutMode,
+                                    initialBookshelfLayoutMode = navigation.bookshelfLayoutMode,
+                                    precomposeInactiveTabs = preloadStartupTabs,
+                                    prepareStartupTabs = showSplash,
+                                    homeViewModel = homeViewModel,
+                                    reduceTabSamplingInMotion = BuildConfig.DEBUG &&
+                                        intent.getBooleanExtra("measure_tab_motion_sampling", false),
+                                    onStartupContentDrawn = if (startupContentReady) null else {
+                                        { startupContentReady = true }
+                                    },
                                     entranceAnimationsEnabled = entranceAnimationsEnabled &&
                                         motionPreferenceValue != "reduced" &&
                                         !showSplash && !eInkModeEnabled,
@@ -1020,7 +1086,6 @@ class MainActivity : ComponentActivity() {
                                         requestedOpenFolderId = null
                                     }
                                 )
-                                }
                             }
                         }
 
@@ -1029,7 +1094,7 @@ class MainActivity : ComponentActivity() {
                     val appUpdate = pendingAppUpdate
                     val remoteNotice = pendingRemoteNotice
                     when {
-                        !onReaderRoute && appUpdate != null -> {
+                        canShowStartupDialog && appUpdate != null -> {
                             AppUpdateDialog(
                                 appVersion = appUpdate.appVersion,
                                 downloadUrl = appUpdate.releaseUrl,
@@ -1037,6 +1102,7 @@ class MainActivity : ComponentActivity() {
                                 updateMessage = appUpdate.message,
                                 changelog = appUpdate.changelog,
                                 force = appUpdate.force,
+                                isBeta = appUpdate.isBeta,
                                 onDownloadStarted = {
                                     if (!appUpdate.force) pendingAppUpdate = null
                                 },
@@ -1053,7 +1119,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             )
                         }
-                        !onReaderRoute && remoteNotice != null -> {
+                        canShowStartupDialog && remoteNotice != null -> {
                             RemoteNoticeDialog(
                                 title = remoteNotice.title,
                                 message = remoteNotice.message,
@@ -1061,7 +1127,7 @@ class MainActivity : ComponentActivity() {
                                 onConfirm = { acknowledgeStartupNotice(remoteNotice.id) }
                             )
                         }
-                        !onReaderRoute && policyDialog != null -> {
+                        canShowStartupDialog && policyDialog != null -> {
                             val update = policyDialog
                             if (update != null) {
                                 PolicyUpdateDialog(
@@ -1084,7 +1150,7 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         }
-                        !onReaderRoute && !showSplash && pendingWebdavSyncUpgrade &&
+                        canShowStartupDialog && pendingWebdavSyncUpgrade &&
                             pendingExternalImportUris.isEmpty() -> {
                             WebdavSyncUpgradeDialog(
                                 onOpenSync = {
@@ -1100,30 +1166,16 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    // 外部打开书籍：授权过文件夹时先问用户复制进应用还是移动进授权夹。
+                    // 没有可用的默认目标时，询问本次导入方式。
                     if (pendingExternalImportUris.isNotEmpty()) {
                         ExternalImportChoiceDialog(
                             fileCount = pendingExternalImportUris.size,
                             folders = pendingExternalImportFolders,
-                            onCopyIntoApp = {
+                            onChoose = { destination, rememberChoice ->
                                 val uris = pendingExternalImportUris
                                 pendingExternalImportUris = emptyList()
                                 pendingExternalImportFolders = emptyList()
-                                runExternalImport(
-                                    uris = uris,
-                                    mode = ExternalImportMode.COPY_INTO_APP,
-                                    targetTreeUri = null
-                                )
-                            },
-                            onMoveToFolder = { folder ->
-                                val uris = pendingExternalImportUris
-                                pendingExternalImportUris = emptyList()
-                                pendingExternalImportFolders = emptyList()
-                                runExternalImport(
-                                    uris = uris,
-                                    mode = ExternalImportMode.MOVE_TO_AUTHORIZED,
-                                    targetTreeUri = folder.treeUri
-                                )
+                                runExternalImport(uris, destination, rememberChoice)
                             },
                             onDismiss = {
                                 pendingExternalImportUris = emptyList()
@@ -1132,12 +1184,23 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                        AnimatedVisibility(
-                            visible = showSplash && !eInkModeEnabled,
-                            exit = fadeOut(animationSpec = tween(260)),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            SplashScreen(isDark = isDark, iconStyle = iconStyleAtLaunch)
+                        if (showSplash) {
+                            SplashScreen(
+                                breathing = true,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .pointerInput(Unit) {
+                                        awaitPointerEventScope {
+                                            while (true) awaitPointerEvent().changes.forEach { it.consume() }
+                                        }
+                                    }
+                                    .graphicsLayer {
+                                        val frame = splashFrame
+                                        alpha = frame.splashAlpha
+                                        scaleX = frame.splashScale
+                                        scaleY = frame.splashScale
+                                    }
+                            )
                         }
                     }
                     }

@@ -8,6 +8,7 @@ import com.huangder.lumibooks.data.local.dao.BookDao
 import com.huangder.lumibooks.data.local.dao.BookmarkDao
 import com.huangder.lumibooks.data.local.dao.FolderDao
 import com.huangder.lumibooks.data.local.dao.NoteDao
+import com.huangder.lumibooks.data.local.dao.PersonalDictionaryDao
 import com.huangder.lumibooks.data.local.dao.ReadingRecordDao
 import com.huangder.lumibooks.data.local.dao.TagDao
 import com.huangder.lumibooks.data.local.dao.SyncStateDao
@@ -85,7 +86,12 @@ object AppModule {
             DatabaseMigrations.MIGRATION_24_25,
             DatabaseMigrations.MIGRATION_25_26,
             DatabaseMigrations.MIGRATION_26_27,
-            DatabaseMigrations.MIGRATION_27_28
+            DatabaseMigrations.MIGRATION_27_28,
+            DatabaseMigrations.MIGRATION_28_29,
+            DatabaseMigrations.MIGRATION_29_30,
+            DatabaseMigrations.MIGRATION_30_31,
+            DatabaseMigrations.MIGRATION_31_32,
+            DatabaseMigrations.MIGRATION_32_33
         )
             .build()
     }
@@ -122,6 +128,26 @@ object AppModule {
     @Singleton
     fun provideReadingJournalDao(database: AppDatabase): com.huangder.lumibooks.data.local.dao.ReadingJournalDao =
         database.readingJournalDao()
+
+    @Provides
+    @Singleton
+    fun provideVocabularyDao(database: AppDatabase): com.huangder.lumibooks.data.local.dao.VocabularyDao =
+        database.vocabularyDao()
+
+    @Provides
+    @Singleton
+    fun providePersonalDictionaryDao(database: AppDatabase): PersonalDictionaryDao =
+        database.personalDictionaryDao()
+
+    @Provides
+    @Singleton
+    fun provideSpaceReflectionDao(database: AppDatabase): com.huangder.lumibooks.data.local.dao.SpaceReflectionDao =
+        database.spaceReflectionDao()
+
+    @Provides
+    @Singleton
+    fun provideSpaceWallDao(database: AppDatabase): com.huangder.lumibooks.data.local.dao.SpaceWallDao =
+        database.spaceWallDao()
 
     @Provides
     @Singleton

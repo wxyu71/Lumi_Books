@@ -24,6 +24,14 @@ object UpdateChecker {
 
     private const val TAG = "UpdateChecker"
 
+    /** Community has one release stream: the signed Beta from this fork. */
+    enum class Channel(val storageValue: String) {
+        STABLE("stable"), BETA("beta");
+        companion object {
+            fun fromStorage(@Suppress("UNUSED_PARAMETER") value: String?): Channel = BETA
+        }
+    }
+
     /** GitHub repository Raw config URL. Do not use a custom domain for mobile reliability. */
     private const val CONFIG_URL = "https://raw.githubusercontent.com/wxyu71/Lumi_Books/main/docs/app-config.json"
     private const val BETA_RELEASES_API = "https://api.github.com/repos/wxyu71/Lumi_Books/releases?per_page=100"
@@ -95,7 +103,8 @@ object UpdateChecker {
         val termsVersion: Int = 0,
         val hasPrivacyUpdate: Boolean = false,
         val privacyVersion: Int = 0,
-        val isNetworkError: Boolean = false
+        val isNetworkError: Boolean = false,
+        val isBeta: Boolean = hasAppUpdate
     )
 
     // Public models: keep fields compatible with the old update_config.json and the new app-config.json.
@@ -302,7 +311,8 @@ object UpdateChecker {
         currentVersion: String,
         currentVersionCode: Long = 0L,
         acceptedTerms: Int,
-        acceptedPrivacy: Int
+        acceptedPrivacy: Int,
+        @Suppress("UNUSED_PARAMETER") channel: Channel = Channel.BETA
     ): CheckResult {
         val hasAppUpdate = if (config.latestVersionCode > 0L && currentVersionCode > 0L) {
             config.latestVersionCode > currentVersionCode

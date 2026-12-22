@@ -5,7 +5,9 @@ import com.huangder.lumibooks.data.local.entity.BookTagCrossRefEntity
 import com.huangder.lumibooks.data.local.entity.BookmarkEntity
 import com.huangder.lumibooks.data.local.entity.FolderEntity
 import com.huangder.lumibooks.data.local.entity.NoteEntity
+import com.huangder.lumibooks.data.local.entity.PersonalDictionaryEntryEntity
 import com.huangder.lumibooks.data.local.entity.ReadingJournalEventEntity
+import com.huangder.lumibooks.data.local.entity.VocabularyWordEntity
 import com.huangder.lumibooks.data.local.entity.ReadingRecordEntity
 import com.huangder.lumibooks.data.local.entity.SyncTombstoneEntity
 import com.huangder.lumibooks.data.local.entity.TagEntity
@@ -53,7 +55,9 @@ data class PortableBook(
     /** Null distinguishes an older sender from an explicit restore. */
     val isArchived: Boolean? = null,
     /** Null for older senders; 0 means explicitly not on the to-read list. */
-    val wantToReadAt: Long? = null
+    val wantToReadAt: Long? = null,
+    val sourceSha256: String? = null,
+    val missingLocalFile: Boolean = false
 )
 
 data class PortableSnapshot(
@@ -80,7 +84,11 @@ data class PortableSnapshot(
     val hasTagGroups: Boolean = true,
     val bookTagsWithoutGroupId: Set<String> = emptySet(),
     val annotationTagsWithoutGroupId: Set<String> = emptySet(),
-    val journalEvents: List<ReadingJournalEventEntity> = emptyList()
+    val journalEvents: List<ReadingJournalEventEntity> = emptyList(),
+    val vocabulary: List<VocabularyWordEntity> = emptyList(),
+    val personalDictionary: List<PersonalDictionaryEntryEntity>? = null,
+    val spaceReflections: List<com.huangder.lumibooks.data.local.entity.SpaceReflectionEntity> = emptyList(),
+    val spaceWallItems: List<com.huangder.lumibooks.data.local.entity.SpaceWallItemEntity> = emptyList()
 ) {
     fun toJson(): String = JSONObject().apply {
         put("schemaVersion", schemaVersion)
@@ -113,6 +121,10 @@ data class PortableSnapshot(
         put("bookHighlightSettings", bookHighlightSettings.toJsonArray(::bookHighlightSettingsToJson))
         put("highlightRuleExclusions", highlightRuleExclusions.toJsonArray(::highlightRuleExclusionToJson))
         if (journalEvents.isNotEmpty()) put("journalEvents", journalEvents.toJsonArray(::journalEventToJson))
+        if (vocabulary.isNotEmpty()) put("vocabulary", vocabulary.toJsonArray(::vocabularyToJson))
+        personalDictionary?.let { put("personalDictionary", personalDictionaryToJson(it)) }
+        if (spaceReflections.isNotEmpty()) put("spaceReflections", spaceReflections.toJsonArray(::spaceReflectionToJson))
+        if (spaceWallItems.isNotEmpty()) put("spaceWallItems", spaceWallItems.toJsonArray(::spaceWallItemToJson))
     }.toString()
 
     companion object {
@@ -153,7 +165,13 @@ data class PortableSnapshot(
                 bookHighlightRuleStates = root.array("bookHighlightRuleStates").mapObjects(::bookHighlightRuleStateFromJson),
                 bookHighlightSettings = root.array("bookHighlightSettings").mapObjects(::bookHighlightSettingsFromJson),
                 highlightRuleExclusions = root.array("highlightRuleExclusions").mapObjects(::highlightRuleExclusionFromJson),
-                journalEvents = root.array("journalEvents").mapObjects(::journalEventFromJson)
+                journalEvents = root.array("journalEvents").mapObjects(::journalEventFromJson),
+                vocabulary = root.array("vocabulary").mapObjects(::vocabularyFromJson),
+                personalDictionary = if (root.has("personalDictionary")) {
+                    personalDictionaryFromJson(root.getJSONArray("personalDictionary"))
+                } else null,
+                spaceReflections = root.array("spaceReflections").mapObjects(::spaceReflectionFromJson),
+                spaceWallItems = root.array("spaceWallItems").mapObjects(::spaceWallItemFromJson)
             ).flattenLegacyTagHierarchy()
         }
     }
@@ -181,6 +199,8 @@ private fun bookToJson(book: PortableBook) = JSONObject().apply {
     put("isManuallyMarkedRead", book.isManuallyMarkedRead)
     put("isHidden", book.isHidden)
     book.isArchived?.let { put("isArchived", it) }
+    book.sourceSha256?.let { put("sourceSha256", it) }
+    if (book.missingLocalFile) put("missingLocalFile", true)
     book.wantToReadAt?.let { put("wantToReadAt", it) }
 }
 
@@ -206,6 +226,8 @@ private fun bookFromJson(json: JSONObject) = PortableBook(
     isManuallyMarkedRead = json.optBoolean("isManuallyMarkedRead", json.optDouble("readingProgress") >= 1.0),
     isHidden = json.optBoolean("isHidden", false),
     isArchived = if (json.has("isArchived")) json.optBoolean("isArchived") else null,
+    sourceSha256 = json.nullableString("sourceSha256"),
+    missingLocalFile = json.optBoolean("missingLocalFile"),
     wantToReadAt = if (json.has("wantToReadAt")) json.optLong("wantToReadAt") else null
 )
 
@@ -291,6 +313,7 @@ private fun noteToJson(item: NoteEntity) = JSONObject().apply {
     putNullable("startLocatorJson", item.startLocatorJson); putNullable("endLocatorJson", item.endLocatorJson)
     put("selectedText", item.selectedText); put("note", item.note); put("color", item.color)
     put("isNote", item.isNote)
+    if (item.photoIds.isNotEmpty()) put("photoIds", item.photoIds)
     put("createdAt", item.createdAt); put("type", item.type); put("syncId", item.syncId)
     put("updatedAt", item.updatedAt)
     put("origin", item.origin)
@@ -309,6 +332,7 @@ private fun noteFromJson(json: JSONObject) = NoteEntity(
     endLocatorJson = json.nullableString("endLocatorJson"), selectedText = json.optString("selectedText"),
     note = json.optString("note"), color = json.optString("color"), createdAt = json.optLong("createdAt"),
     type = json.optString("type", "highlight"), syncId = json.optString("syncId"),
+    photoIds = json.optString("photoIds"),
     isNote = json.optBoolean("isNote", json.optString("note").isNotBlank() || json.optString("type") == "note"),
     updatedAt = json.optLong("updatedAt", json.optLong("createdAt")),
     origin = json.optString("origin", "manual"),
@@ -381,6 +405,63 @@ private fun journalEventFromJson(json: JSONObject) = ReadingJournalEventEntity(
     endedAt = json.optLong("endedAt", json.optLong("startedAt")), durationMs = json.optLong("durationMs"),
     listening = json.optBoolean("listening"), sourceDeviceId = json.optString("sourceDeviceId"),
     updatedAt = json.optLong("updatedAt", json.optLong("endedAt"))
+)
+
+private fun vocabularyToJson(item: VocabularyWordEntity) = JSONObject().apply {
+    put("id", item.id); put("normalized", item.normalized); put("displayWord", item.displayWord)
+    put("headword", item.headword); put("pronunciation", item.pronunciation); put("language", item.language)
+    put("gloss", item.gloss); put("glossSource", item.glossSource); putNullable("customGloss", item.customGloss)
+    putNullable("entryJson", item.entryJson); putNullable("firstBookId", item.firstBookId)
+    putNullable("lastBookId", item.lastBookId); putNullable("contextSentence", item.contextSentence)
+    put("chapterIndex", item.chapterIndex); put("charOffset", item.charOffset)
+    putNullable("locatorJson", item.locatorJson); put("lookupCount", item.lookupCount)
+    put("mastered", item.mastered); put("createdAt", item.createdAt); put("updatedAt", item.updatedAt)
+    put("deleted", item.deleted)
+}
+
+private fun vocabularyFromJson(json: JSONObject) = VocabularyWordEntity(
+    id = json.getString("id"), normalized = json.getString("normalized"),
+    displayWord = json.optString("displayWord", json.getString("normalized")),
+    headword = json.optString("headword"), pronunciation = json.optString("pronunciation"),
+    language = json.optString("language"), gloss = json.optString("gloss"),
+    glossSource = json.optString("glossSource"), customGloss = json.nullableString("customGloss"),
+    entryJson = json.nullableString("entryJson"), firstBookId = json.nullableString("firstBookId"),
+    lastBookId = json.nullableString("lastBookId"), contextSentence = json.nullableString("contextSentence"),
+    chapterIndex = json.optInt("chapterIndex", -1), charOffset = json.optInt("charOffset", -1),
+    locatorJson = json.nullableString("locatorJson"), lookupCount = json.optInt("lookupCount", 1),
+    mastered = json.optBoolean("mastered"), createdAt = json.optLong("createdAt"),
+    updatedAt = json.optLong("updatedAt", json.optLong("createdAt")), deleted = json.optBoolean("deleted")
+)
+
+private fun spaceReflectionToJson(item: com.huangder.lumibooks.data.local.entity.SpaceReflectionEntity) = JSONObject().apply {
+    put("id", item.id); put("kind", item.kind); put("text", item.text)
+    putNullable("noteSyncId", item.noteSyncId); putNullable("bookId", item.bookId)
+    put("createdAt", item.createdAt); put("updatedAt", item.updatedAt); put("deleted", item.deleted)
+}
+
+private fun spaceReflectionFromJson(json: JSONObject) = com.huangder.lumibooks.data.local.entity.SpaceReflectionEntity(
+    id = json.getString("id"), kind = json.optString("kind"), text = json.optString("text"),
+    noteSyncId = json.nullableString("noteSyncId"), bookId = json.nullableString("bookId"),
+    createdAt = json.optLong("createdAt"), updatedAt = json.optLong("updatedAt", json.optLong("createdAt")),
+    deleted = json.optBoolean("deleted")
+)
+
+private fun spaceWallItemToJson(item: com.huangder.lumibooks.data.local.entity.SpaceWallItemEntity) = JSONObject().apply {
+    put("id", item.id); put("type", item.type); putNullable("refId", item.refId); putNullable("text", item.text)
+    put("x", item.x.toDouble()); put("y", item.y.toDouble()); put("rotation", item.rotation.toDouble())
+    put("scale", item.scale.toDouble()); put("z", item.z); putNullable("clip", item.clip)
+    put("clipOffset", item.clipOffset.toDouble()); put("styleJson", item.styleJson); put("locked", item.locked)
+    put("createdAt", item.createdAt); put("updatedAt", item.updatedAt); put("deleted", item.deleted)
+}
+
+private fun spaceWallItemFromJson(json: JSONObject) = com.huangder.lumibooks.data.local.entity.SpaceWallItemEntity(
+    id = json.getString("id"), type = json.optString("type"), refId = json.nullableString("refId"),
+    text = json.nullableString("text"), x = json.optDouble("x").toFloat(), y = json.optDouble("y").toFloat(),
+    rotation = json.optDouble("rotation").toFloat(), scale = json.optDouble("scale", 1.0).toFloat(),
+    z = json.optInt("z"), clip = json.nullableString("clip"), clipOffset = json.optDouble("clipOffset", 0.0).toFloat(),
+    styleJson = json.optString("styleJson"), locked = json.optBoolean("locked"),
+    createdAt = json.optLong("createdAt"), updatedAt = json.optLong("updatedAt", json.optLong("createdAt")),
+    deleted = json.optBoolean("deleted")
 )
 
 private fun tombstoneToJson(item: SyncTombstoneEntity) = JSONObject().apply {

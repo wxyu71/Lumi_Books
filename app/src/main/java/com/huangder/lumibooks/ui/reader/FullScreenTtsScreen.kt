@@ -68,7 +68,8 @@ internal data class ListeningScreenState(
     val provider: TtsProviderSelection = TtsProviderSelection.SystemDefault,
     val engines: List<InstalledTtsEngine> = emptyList(), val aiAvailable: Boolean = false,
     val chapterBusy: Boolean = false, val engineBusy: Boolean = false,
-    val seekGesture: SubtitleSeekGesture = SubtitleSeekGesture.DOUBLE_TAP
+    val seekGesture: SubtitleSeekGesture = SubtitleSeekGesture.DOUBLE_TAP,
+    val pauseDuration: TtsPauseDuration = TtsPauseDuration.STANDARD
 )
 
 internal data class ListeningActions(
@@ -77,7 +78,8 @@ internal data class ListeningActions(
     val progress: (Float) -> Unit = {}, val rate: (Float) -> Unit = {}, val pitch: (Float) -> Unit = {},
     val rateMode: (TtsProsodyMode) -> Unit = {}, val pitchMode: (TtsProsodyMode) -> Unit = {},
     val timer: (Int) -> Unit = {}, val cancelTimer: () -> Unit = {},
-    val engine: (TtsProviderSelection) -> Unit = {}, val openSettings: () -> Unit = {}
+    val engine: (TtsProviderSelection) -> Unit = {}, val openSettings: () -> Unit = {},
+    val pauseDuration: (TtsPauseDuration) -> Unit = {}
 )
 
 @Composable
@@ -93,6 +95,7 @@ internal fun FullScreenTtsRoute(model: FullScreenTtsViewModel, background: Reade
     val pitchMode by model.controller.pitchMode.collectAsState()
     val androidEngine by model.controller.usesAndroidTts.collectAsState()
     val timer by model.controller.sleepTimerRemainingMs.collectAsState()
+    val pauseDuration by model.controller.pauseDuration.collectAsState()
     val provider by model.controller.providerSelection.collectAsState()
     val external by model.settings.externalTtsSettings.collectAsState(ExternalTtsSettings())
     val chapterBusy by model.chapterBusy.collectAsState()
@@ -104,11 +107,12 @@ internal fun FullScreenTtsRoute(model: FullScreenTtsViewModel, background: Reade
             book?.format == BookFormat.PDF, playback, text, subtitles, rate, pitch, rateMode, pitchMode,
             androidEngine, timer, provider, model.engines,
             external.enabled && external.hasRequiredFields && external.consentVersion >= ExternalTtsConfig.CONSENT_VERSION,
-            chapterBusy, engineBusy, pageSettings.seekGesture),
+            chapterBusy, engineBusy, pageSettings.seekGesture, pauseDuration),
         ListeningActions(model::toggleMode, model::togglePlayback, model::chapter, model::seek,
             model::seekProgress, model::rate, model::pitch, model::rateMode, model::pitchMode,
             model.controller::setSleepTimer, model.controller::cancelSleepTimer, model::engine,
-            openSettings = { context.startActivity(Intent(context, com.huangder.lumibooks.ui.settings.ListeningPageSettingsActivity::class.java)) }),
+            openSettings = { context.startActivity(Intent(context, com.huangder.lumibooks.ui.settings.ListeningPageSettingsActivity::class.java)) },
+            pauseDuration = model.controller::setPauseDuration),
         background = background, entered = model.entered, onEntered = { model.entered = true },
         sessionEnded = activeBook != model.bookId || playback == TtsPlaybackState.IDLE || !model.isCurrentSession(),
         onExit = onExit
@@ -125,6 +129,7 @@ internal fun FullScreenTtsScreen(
     onExit: () -> Unit
 ) {
     val eInk = LocalEInkMode.current
+    val dark = LocalIsDarkTheme.current
     val animated = LocalMotionEnabled.current && !eInk
     val reduce = LocalReduceTransparency.current || eInk
     val paper = if (eInk) Color.White else Color(background.color)
@@ -287,6 +292,11 @@ internal fun FullScreenTtsScreen(
                 val coverH = coverW * 1.342f
                 val coverX = lerpDp((w - largeW) / 2, w * .0925f, mode)
                 val coverY = lerpDp(h * .12f, h * .055f, mode)
+                val coverPlaceholder = when {
+                    eInk -> AppColors.BgGray
+                    dark -> Color(0xFF334456)
+                    else -> Color(0xFF44596F)
+                }
                 Box(Modifier.offset(x = xInset + coverX, y = coverY).size(coverW, coverH)
                     .then(layer(0)).zIndex(1f).testTag("listening-cover").onGloballyPositioned { coverBounds = it.boundsInRoot() }
                     .shadow(if (eInk || state.cover == null) 0.dp else 24.dp, AppRoundedCornerShape(8.dp))
@@ -459,10 +469,8 @@ private fun ListeningSettings(
                     host?.toggle(LiquidGlassMenuSpec(Rect.Zero, 180.dp, options, sourceId = ids[index],
                         preferAbove = true, surfaceColor = paper, contentColor = menuContent, forceSolid = solid))
                 }) {
-                Crossfade(labels[index], animationSpec = if (animated) tween(120) else snap(), label = "setting value") { value ->
-                    Text(value, color = foreground, fontSize = AppType.Caption, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 5.dp))
-                }
+                com.huangder.lumibooks.ui.components.LumiMorphText(labels[index], color = foreground,
+                    fontSize = AppType.Caption, modifier = Modifier.padding(horizontal = 5.dp))
             }
         }
     }
@@ -503,6 +511,7 @@ private fun ListeningMoreSettings(
                 actions.engine(TtsProviderSelection.AiModel)
             }) else emptyList()
             val items = buildList {
+                add(ttsPauseDurationMenu(state.pauseDuration, actions.pauseDuration))
                 add(LiquidGlassMenuItem(engineTitle, subtitle = engineLabel, enabled = !state.engineBusy,
                     submenuItems = engineOptions))
                 if (state.androidEngine) {
@@ -615,7 +624,7 @@ private fun ListeningSubtitleChapter(
     enabled: Boolean, focusInset: Dp, onScrolling: (Boolean) -> Unit,
     seekGesture: SubtitleSeekGesture, onTouch: () -> Unit, onSeek: (ListeningSentence) -> Unit
 ) {
-    val list = rememberLazyListState(initialFirstVisibleItemIndex = text.focus)
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = text.focus.coerceAtLeast(0))
     var browsing by remember { mutableStateOf(false) }
     var returningFromBrowse by remember { mutableStateOf(false) }
     val latestTouch by rememberUpdatedState(onTouch)
@@ -631,7 +640,7 @@ private fun ListeningSubtitleChapter(
     DisposableEffect(Unit) { onDispose { latestScrolling(false) } }
     val focusId = text.sentences.getOrNull(text.focus)?.id
     LaunchedEffect(focusId) {
-        // Browsing alone never seeks. The next whole sentence brings the list back.
+        // Browsing alone never seeks. The next spoken clause brings the list back.
         val slowReturn = browsing || returningFromBrowse
         browsing = false
         returningFromBrowse = slowReturn

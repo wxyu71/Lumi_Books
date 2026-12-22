@@ -131,6 +131,9 @@ android {
                 if (premiumEdition) java.srcDir("src/premium/nonDebug/java")
             }
         }
+        getByName("benchmark") {
+            baselineProfiles.srcDir("src/release/generated/baselineProfiles")
+        }
         getByName("testDebug") {
             if (premiumEdition) java.srcDir("src/premium/debug/test")
         }
@@ -180,6 +183,9 @@ android {
 }
 
 androidComponents {
+    onVariants(selector().withBuildType("debug")) { variant ->
+        variant.packaging.dex.useLegacyPackaging.set(false)
+    }
     onVariants { variant ->
         if (premiumEdition) variant.sources.manifests.addStaticManifestFile("src/premium/AndroidManifest.xml")
     }
@@ -188,6 +194,17 @@ androidComponents {
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_17)
+    }
+}
+
+// Baseline Profile generation runs against the plugin-created nonMinifiedRelease variant.
+// It needs the benchmark receiver that skips onboarding and prepares fixtures; the variant
+// is never shipped. The plugin rewrites that build type's source set, so add per variant.
+androidComponents {
+    onVariants(selector().withBuildType("nonMinifiedRelease")) { variant ->
+        variant.sources.java?.addStaticSourceDirectory("src/benchmark/java")
+        variant.sources.kotlin?.addStaticSourceDirectory("src/benchmark/java")
+        variant.sources.manifests.addStaticManifestFile("src/benchmark/AndroidManifest.xml")
     }
 }
 
@@ -206,6 +223,7 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.ui:ui-tooling-preview")
+    implementation("androidx.graphics:graphics-shapes:1.0.1")
     implementation("androidx.compose.material3:material3")
     // Vendored subset of Fluent UI System Icons containing only vectors used by AppIcons.
     implementation(files("libs/fluentui-system-icons-used.jar"))
@@ -292,6 +310,7 @@ dependencies {
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+    implementation("androidx.profileinstaller:profileinstaller:1.4.0")
     baselineProfile(project(":benchmark"))
 }
 

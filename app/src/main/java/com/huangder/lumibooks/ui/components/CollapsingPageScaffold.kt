@@ -145,6 +145,8 @@ internal fun CollapsingPageScaffold(
     bottomBarOverlay: Boolean = false,
     /** Draw a blur or fallback scrim behind an overlaid bottom bar. */
     bottomBarOverlayBackground: Boolean = true,
+    /** Move a native surface such as WebView without resizing it or replaying it into a blur layer. */
+    nativeSurfaceContent: Boolean = false,
     state: CollapsingPageState = rememberCollapsingPageState(),
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -173,8 +175,9 @@ internal fun CollapsingPageScaffold(
     val backdrop = rememberLayerBackdrop()
     val capability = LocalLiquidGlassCapability.current
     val eInkMode = LocalEInkMode.current
-    val glassBackdropEnabled = LocalAppTheme.current == "liquid_glass" && capability.supported && !eInkMode
-    val blurEnabled = progressiveBlurEnabled(capability.supported, eInkMode, LocalReduceTransparency.current)
+    val canSampleContent = !nativeSurfaceContent && capability.supported
+    val glassBackdropEnabled = LocalAppTheme.current == "liquid_glass" && canSampleContent && !eInkMode
+    val blurEnabled = progressiveBlurEnabled(canSampleContent, eInkMode, LocalReduceTransparency.current)
     val remainingTitleHeight = with(density) { (state.titleHeightPx * (1f - state.progress)).toDp() }
     val pinnedHeight = with(density) { pinnedHeightPx.toDp() }
     val dynamicTopPadding = remember(state, density, toolbarHeight, pinnedHeightPx, drawContentBehindHeader) {
@@ -190,11 +193,19 @@ internal fun CollapsingPageScaffold(
     Box(modifier.fillMaxSize().background(AppColors.PageBg)) {
         Column(Modifier.fillMaxSize().then(if (blurEnabled || glassBackdropEnabled) Modifier.layerBackdrop(backdrop) else Modifier)) {
             val topInset = toolbarHeight + remainingTitleHeight + pinnedHeight
-            if (!drawContentBehindHeader) Spacer(Modifier.height(topInset))
+            val moveViewport = nativeSurfaceContent && !drawContentBehindHeader
+            if (!drawContentBehindHeader) {
+                Spacer(Modifier.height(if (moveViewport) toolbarHeight + pinnedHeight else topInset))
+            }
             CompositionLocalProvider(LocalCollapsingPageTopInset provides if (drawContentBehindHeader) topInset else 0.dp,
                 LocalCollapsingPageTopPaddingValues provides dynamicTopPadding,
                 LocalCollapsingPageBottomInset provides if (bottomBarOverlay && bottomBar != null) bottomBarHeight else 0.dp) {
-                Column(Modifier.weight(1f).fillMaxWidth().nestedScroll(connection), content = content)
+                Column(
+                    Modifier.weight(1f).fillMaxWidth()
+                        .then(if (moveViewport) Modifier.offset(y = remainingTitleHeight) else Modifier)
+                        .nestedScroll(connection),
+                    content = content
+                )
             }
             if (!bottomBarOverlay) bottomBar?.invoke()
         }
@@ -206,11 +217,12 @@ internal fun CollapsingPageScaffold(
                     val band = bottomBarHeight * .8f
                     if (blurEnabled) {
                         ProgressiveBottomBlur(backdrop = backdrop, bandHeight = band, modifier = Modifier.align(Alignment.BottomCenter),
-                            tint = AppColors.WindowBg.copy(alpha = 4f * if (LocalIsDarkTheme.current) PROGRESSIVE_BLUR_TINT_ALPHA_DARK else PROGRESSIVE_BLUR_TINT_ALPHA))
-                    } else if (progressiveTopScrimEnabled(capability.supported, eInkMode, LocalReduceTransparency.current)) {
-                        ProgressiveBottomScrim(bandHeight = band, tint = AppColors.WindowBg, modifier = Modifier.align(Alignment.BottomCenter))
+                            tint = AppColors.ChromeTint.copy(alpha = 4f * if (LocalIsDarkTheme.current) PROGRESSIVE_BLUR_TINT_ALPHA_DARK else PROGRESSIVE_BLUR_TINT_ALPHA),
+                            sampleBlurOverLiveContent = glassBackdropEnabled)
+                    } else if (progressiveTopScrimEnabled(canSampleContent, eInkMode, LocalReduceTransparency.current)) {
+                        ProgressiveBottomScrim(bandHeight = band, tint = AppColors.ChromeTint, modifier = Modifier.align(Alignment.BottomCenter))
                     } else if (eInkMode) {
-                        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(bottomBarHeight).background(AppColors.WindowBg))
+                        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(bottomBarHeight).background(AppColors.ChromeTint))
                     }
                 }
                 Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged { bottomBarHeightPx = it.height }) { bottomBar() }
@@ -220,17 +232,18 @@ internal fun CollapsingPageScaffold(
         if (blurEnabled) {
             ProgressiveTopBlur(backdrop = backdrop, strength = strength,
                 bandHeight = toolbarHeight + remainingTitleHeight + pinnedHeight + 56.dp,
-                tint = AppColors.WindowBg.copy(alpha = if (LocalIsDarkTheme.current) PROGRESSIVE_BLUR_TINT_ALPHA_DARK else PROGRESSIVE_BLUR_TINT_ALPHA))
+                tint = AppColors.ChromeTint.copy(alpha = if (LocalIsDarkTheme.current) PROGRESSIVE_BLUR_TINT_ALPHA_DARK else PROGRESSIVE_BLUR_TINT_ALPHA),
+                sampleBlurOverLiveContent = glassBackdropEnabled)
         } else {
             val headerHeight = toolbarHeight + remainingTitleHeight + pinnedHeight
             val bandHeight = headerHeight + if (eInkMode) 0.dp else 56.dp
             if (eInkMode) {
                 Box(Modifier.fillMaxWidth().height(bandHeight)
                     .graphicsLayer { alpha = if (state.progress > 0f) 1f else strength }
-                    .background(AppColors.WindowBg))
+                    .background(AppColors.ChromeTint))
             } else {
                 ProgressiveTopScrim(strength = strength, bandHeight = bandHeight,
-                    tint = AppColors.WindowBg,
+                    tint = AppColors.ChromeTint,
                     solidFraction = (headerHeight / bandHeight).coerceIn(0f, 1f))
             }
         }

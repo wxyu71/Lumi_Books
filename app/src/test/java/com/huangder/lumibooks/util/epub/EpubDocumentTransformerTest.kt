@@ -4,11 +4,21 @@ import org.jsoup.Jsoup
 import org.jsoup.parser.Parser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EpubDocumentTransformerTest {
+    @Test fun legacyDomOffsetCountsSourceWhitespaceAndSurrogatePairs() {
+        val source = EpubResource("chap.xhtml", "application/xhtml+xml",
+            "<html><head/><body><p>章 🌱 </p><p><b>第二段</b></p></body></html>".toByteArray())
+        val path = listOf(1, 1, 0, 0)
+        assertEquals("章 🌱 第".length, EpubDocumentTransformer.domTextPosition(source, path, 1))
+        assertEquals("章 🌱 第二段".length, EpubDocumentTransformer.domTextPosition(source, path, 99))
+        assertNull(EpubDocumentTransformer.domTextPosition(source, listOf(1, 22), 1))
+    }
+
     @Test fun unclassedDuokanAnswerImagesKeepTheirAuthoredWidth() {
         val source = """<html><body><p>Text</p>
             <a class="duokan-footnote" epub:type="noteref" href="#footnote_1">
@@ -557,7 +567,7 @@ class EpubDocumentTransformerTest {
         assertTrue(output.contains("var publisherHorizontalInset = state.fixed ? Math.max(0,"))
         assertEquals(2, Regex("clearPublisherRootHorizontalInset\\(\\);").findAll(output).count())
         assertTrue(output.contains("function fitReflowableTextOverflow(inset, availableWidth, tolerance)"))
-        assertTrue(output.contains("textNodeOverflowsReaderBox(node, inset, availableWidth, tolerance)"))
+        assertTrue(output.contains("textNodeOverflowsReaderBox(node, inset, availableWidth, tolerance, range)"))
         assertTrue(output.contains("target.style.setProperty('overflow-wrap', 'anywhere', 'important')"))
         assertTrue(output.contains("target.style.setProperty('white-space', 'normal', 'important')"))
         assertTrue(output.contains("current.hasAttribute('data-lumi-bleed')"))
@@ -695,8 +705,9 @@ class EpubDocumentTransformerTest {
         assertTrue(output.contains("CSS.highlights"))
         assertTrue(output.contains("::highlight("))
         assertTrue(output.contains("data-lumi-rule-style"))
-        assertTrue(output.contains("applyChineseConversion(config)"))
+        assertTrue(output.contains("applyReaderTextConversion(config)"))
         assertTrue(output.contains("config.chineseSource"))
+        assertTrue(output.contains("config.punctuationWidth"))
         assertTrue(output.contains("convertChineseText(String(value || ''), state.chineseMap)"))
         assertTrue(output.contains("quoteRange(target)"))
         assertTrue(output.contains("post('searchResult'"))

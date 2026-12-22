@@ -7,7 +7,9 @@ import android.graphics.Canvas
 import java.io.File
 import java.io.FileOutputStream
 import android.text.StaticLayout
+import android.text.SpannableString
 import android.text.TextPaint
+import com.huangder.lumibooks.tts.TtsHighlightStyle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -105,6 +107,44 @@ class ReaderLineGuideTest {
         val edgeReds = (20..30).map { Color.red(bitmap.getPixel(100, it)) }
         org.junit.Assert.assertTrue("inner edge reds=$edgeReds", edgeReds.any { it in 220..254 })
         assertEquals(Color.WHITE, bitmap.getPixel(100, 18))
+    }
+
+    @Test
+    fun listeningBandEnclosesWrappedLinesInOneFrameWithoutShadingThePage() {
+        val text = SpannableString("First line\nSecond line\nThird line")
+        val layout = StaticLayout.Builder.obtain(text, 0, text.length, TextPaint().apply {
+            textSize = 20f
+        }, 160).setAlignment(android.text.Layout.Alignment.ALIGN_CENTER).setLineSpacing(10f, 1f).build()
+        val bitmap = Bitmap.createBitmap(200, 150, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(Color.WHITE)
+        val canvas = Canvas(bitmap)
+        val offsetX = 23
+        val offsetY = 12
+        canvas.translate(offsetX.toFloat(), offsetY.toFloat())
+        val painter = ReaderHighlightPainter(android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG), 1f)
+        val geometry = ReaderLineGeometry(layout, text)
+        painter.drawTts(canvas, layout, text, geometry, 2, 15,
+            TtsHighlightAppearance.onPaper(Color.WHITE, TtsHighlightStyle.LINE_BAND))
+
+        val firstGlyphs = requireNotNull(geometry.horizontalRange(0, 2, 10))
+        val secondGlyphs = requireNotNull(geometry.horizontalRange(1, 11, 15))
+        val left = minOf(firstGlyphs.left, secondGlyphs.left).toInt() + offsetX
+        val right = maxOf(firstGlyphs.right, secondGlyphs.right).toInt() + offsetX
+        val center = (left + right) / 2
+        val (first, second, third) = readableGuideLines(text, layout, 0f, 160f, offsetY.toFloat())
+        val betweenLines = ((first.bounds.bottom + second.bounds.top) / 2f).toInt()
+        val beforeLineBreak = first.bounds.bottom.toInt() - 2
+        org.junit.Assert.assertNotEquals("outer side continues between the two lines",
+            Color.WHITE, bitmap.getPixel(left - 4, betweenLines))
+        org.junit.Assert.assertNotEquals("right edge follows the text",
+            Color.WHITE, bitmap.getPixel(right + 4, betweenLines))
+        assertEquals("no bottom border on the first line", Color.WHITE, bitmap.getPixel(center, beforeLineBreak))
+        assertEquals("inside of the frame keeps its original color",
+            Color.WHITE, bitmap.getPixel(center, second.bounds.centerY().toInt()))
+        assertEquals("outside of the frame keeps its original color",
+            Color.WHITE, bitmap.getPixel(left - 10, betweenLines))
+        assertEquals("the next sentence stays outside the frame",
+            Color.WHITE, bitmap.getPixel(left - 4, third.bounds.centerY().toInt()))
     }
 
     @Test

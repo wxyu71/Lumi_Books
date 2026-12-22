@@ -1,5 +1,7 @@
 package com.huangder.lumibooks.ui.bookshelf
 
+import com.huangder.lumibooks.ui.NewFeature
+
 import com.huangder.lumibooks.ui.icons.ControlIcon
 
 import com.huangder.lumibooks.ui.components.liquidGlassMenuAnchor
@@ -62,7 +64,8 @@ internal data class CoverFlowBookActions(
     val move: (Book) -> Unit,
     val delete: (Book) -> Unit,
     val hide: ((Book) -> Unit)? = null,
-    val archive: ((Book) -> Unit)? = null
+    val archive: ((Book) -> Unit)? = null,
+    val export: ((Book) -> Unit)? = null
 )
 
 @Composable
@@ -79,6 +82,7 @@ internal fun CoverFlowActionBar(
     val removeCoverLabel = stringResource(R.string.remove_custom_cover)
     val tagsLabel = stringResource(R.string.add_tag)
     val notesLabel = stringResource(R.string.bookmarks_notes)
+    val exportLabel = stringResource(R.string.book_export_action)
     val moveLabel = stringResource(R.string.move_to_folder)
     val archiveLabel = stringResource(R.string.archive_book)
     val hideLabel = stringResource(R.string.hidden_library_hide)
@@ -125,6 +129,9 @@ internal fun CoverFlowActionBar(
                     }
                     add(LiquidGlassMenuItem(tagsLabel, AppIcons.Tag) { run(actions.tags) })
                     add(LiquidGlassMenuItem(notesLabel, AppIcons.Bookmark.regular) { run(actions.notes) })
+                    actions.export?.let { export ->
+                        add(LiquidGlassMenuItem(exportLabel, AppIcons.DownloadSimple, newFeature = NewFeature.BOOK_EXPORT) { run(export) })
+                    }
                     add(LiquidGlassMenuItem(moveLabel, AppIcons.FolderSimple) { run(actions.move) })
                     actions.archive?.let { archive ->
                         add(LiquidGlassMenuItem(archiveLabel, AppIcons.Archive) { run(archive) })
@@ -141,7 +148,7 @@ internal fun CoverFlowActionBar(
 }
 
 @Composable
-private fun CoverFlowAction(
+internal fun CoverFlowAction(
     icon: ImageVector,
     label: String,
     onClick: () -> Unit,

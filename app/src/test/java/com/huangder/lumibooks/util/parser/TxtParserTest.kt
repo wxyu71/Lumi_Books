@@ -17,6 +17,18 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
 
 class TxtParserTest {
+    @Test fun customRulesWinInDisplayOrderAndIgnoreDenseMatches() {
+        val file = writeText("order.txt", "第一章 开始\n@@ A\n正文\n第二章 继续\n@@ B\n内容", Charsets.UTF_8)
+        val parser = TxtParser().apply {
+            customTocRules = listOf(
+                TxtTocRule(id = "second", name = "second", chapterRegex = "^第.*", order = 3),
+                TxtTocRule(id = "dense", name = "dense", chapterRegex = ".+", order = 0),
+                TxtTocRule(id = "first", name = "first", chapterRegex = "^@@ .*", order = 1))
+        }
+        parser.parse(file.absolutePath)
+        assertEquals("first", parser.lastTocDiagnostics.single().ruleId)
+    }
+
     @get:Rule
     val temporaryFolder = TemporaryFolder()
 
@@ -865,6 +877,38 @@ class TxtParserTest {
 
         assertEquals("X done beta", applyTxtEditOperations(0, "original", operations))
         assertEquals("original", applyTxtEditOperations(2, "original", operations))
+    }
+
+    @Test
+    fun rewriteRestoresReadingTextAfterChapterInsertionAndMultipleReplacements() {
+        val file = writeText(
+            "rewrite-reading-position.txt",
+            "第1章 开始\n第一段正文\n\n第2章 继续\n前文甲\n正在阅读的句子\n尾声甲",
+            Charsets.UTF_8
+        )
+        val parser = TxtParser().apply { selectedEncoding = TxtEncoding.UTF_8 }
+        parser.parse(file.absolutePath)
+        val firstChapter = parser.getChapterContent(0).toString()
+        val original = parser.getChapterContent(1).toString()
+        val originalOffset = original.indexOf("正在阅读的句子")
+        assertTrue(originalOffset > 0)
+
+        val result = parser.rewriteWithOperations(
+            listOf(
+                TxtSetChapterText(0, "$firstChapter\n\n第3章 插入\n新增正文"),
+                TxtReplaceText(1, "甲", "😊新增内容", false)
+            ),
+            reparseAfterWrite = false,
+            readingPosition = 1 to originalOffset
+        )
+
+        assertTrue(result.success)
+        parser.parse(file.absolutePath)
+        val (chapter, offset) = requireNotNull(
+            parser.byteToCharacterPosition(requireNotNull(result.readingByteOffset))
+        )
+        assertEquals(2, chapter)
+        assertEquals("正在阅读的句子", parser.getChapterContent(chapter).substring(offset).lineSequence().first())
     }
 
     @Test

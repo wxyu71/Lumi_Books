@@ -217,21 +217,6 @@ class JustifiedTextView @JvmOverloads constructor(
         return matchingSource ?: local
     }
 
-    /** TTS 褰撳墠鍙ラ珮浜壒ange锛?start, end, color锛夛紝鍦?onDraw 缁樺埗鏁翠綋鍦嗚搴?*/
-    private var ttsHighlight: Triple<Int, Int, Int>? = null
-
-    fun setTtsHighlight(start: Int, end: Int, color: Int) {
-        if (ttsHighlight?.first == start && ttsHighlight?.second == end && ttsHighlight?.third == color) return
-        ttsHighlight = Triple(start, end, color)
-        invalidate()
-    }
-
-    fun clearTtsHighlight() {
-        if (ttsHighlight == null) return
-        ttsHighlight = null
-        invalidate()
-    }
-
     var justifyLastLine: Boolean = false
         set(value) {
             if (field == value) return
@@ -376,39 +361,6 @@ class JustifiedTextView @JvmOverloads constructor(
         canvas.restoreToCount(save)
     }
 
-    private fun drawTtsHighlightBackground(canvas: Canvas) {
-        val tts = ttsHighlight ?: return
-        val sl = currentLayout() ?: return
-        val s = spannable ?: return
-        if (s.isEmpty()) return
-        val start = tts.first.coerceIn(0, s.length)
-        val end = tts.second.coerceIn(start, s.length)
-        if (start >= end) return
-        val firstLine = sl.getLineForOffset(start)
-        val lastLine = sl.getLineForOffset(end - 1)
-        val density = resources.displayMetrics.density
-        val gap = 1.5f * density
-        val radius = 12f * density
-        val top = sl.getLineTop(firstLine).toFloat() + gap
-        val glyphBottom = sl.getLineBaseline(lastLine).toFloat() +
-            sl.paint.fontMetrics.descent + 2f * density
-        val bottom = minOf(glyphBottom, sl.getLineBottom(lastLine).toFloat() - gap)
-        if (bottom <= top) return
-        val save = canvas.save()
-        canvas.translate(paddingLeft.toFloat(), paddingTop.toFloat())
-        val oldColor = textPaint.color
-        val oldStyle = textPaint.style
-        textPaint.style = Paint.Style.FILL
-        textPaint.color = tts.third
-        canvas.drawRoundRect(
-            android.graphics.RectF(0f, top, (width - paddingLeft - paddingRight).toFloat(), bottom),
-            radius, radius, textPaint
-        )
-        textPaint.color = oldColor
-        textPaint.style = oldStyle
-        canvas.restoreToCount(save)
-    }
-
     /** Maps offsets through the same per-character spacing used by [onDraw]. */
     private fun justifiedHorizontalRange(
         sl: Layout,
@@ -426,9 +378,14 @@ class JustifiedTextView @JvmOverloads constructor(
         return geometry.horizontalRange(line, segmentStart, segmentEnd)?.let { it.left to it.right }
     }
     private val readerTextPainter = ReaderTextPainter()
+    private val glossPainter = ReaderGlossPainter()
+
+    /** Foreign-language mode glosses; display only, the band is already in the line spacing. */
+    fun setGloss(style: ReaderGlossStyle, index: com.huangder.lumibooks.vocabulary.GlossIndex) {
+        if (glossPainter.update(style, index)) invalidate()
+    }
 
     override fun onDraw(canvas: Canvas) {
-        drawTtsHighlightBackground(canvas)
         drawWaveUnderlines(canvas)
         val sl = currentLayout() ?: return
         val s = spannable ?: return
@@ -448,11 +405,32 @@ class JustifiedTextView @JvmOverloads constructor(
             justificationMode = readerJustificationMode,
             forceLastLineJustification = justifyLastLine
         )
-        // 高亮按行画圆角矩形（与选中态、已保存高亮同一套样式），
-        // 逐字方块会在字与字之间留下缝隙、相邻行又贴在一起。
+        val sentences = s.getSpans(0, s.length, TtsSentenceHighlightSpan::class.java)
+        sentences.forEach { span ->
+            readerHighlightPainter.drawTts(canvas, sl, s, geometry, s.getSpanStart(span), s.getSpanEnd(span),
+                span.appearance)
+        }
         drawHighlightBackgrounds(canvas, sl, s, geometry)
 
         readerTextPainter.draw(canvas, sl, s, geometry)
+        if (glossPainter.isActive) {
+            // Drawn outside the text painter's clip: a gloss may run into the right margin
+            // and the page's last line keeps its gloss below the layout's height.
+            glossPainter.draw(canvas, sl, s, geometry, textPaint.fontMetrics.descent,
+                sl.width + paddingRight * 0.6f)
+        }
+
+        // The selectable TextView draws only selection handles on paginated pages.
+        sentences.forEach { span ->
+            if (span.appearance.style.focus) {
+                val bounds = android.graphics.RectF()
+                addListeningGuideBounds(bounds, sl, geometry, s.getSpanStart(span) until s.getSpanEnd(span),
+                    resources.displayMetrics.density)
+                drawListeningFocus(canvas, bounds, span.appearance.shade)
+            }
+        }
+        noteMarkers = ReaderNoteMarkers.collect(sl, s, geometry)
+        noteMarkers.forEach { ReaderNoteMarkers.draw(canvas, it.rect, textPaint.color) }
 
         noteMarkers = ReaderNoteMarkers.collect(sl, s, geometry)
         noteMarkers.forEach { ReaderNoteMarkers.draw(canvas, it.rect, textPaint.color) }
@@ -539,6 +517,7 @@ class JustifiedTextView @JvmOverloads constructor(
         val ty = y - paddingTop
         if (tx < 0f || ty < 0f || ty >= sl.height) return null
 
+        text.floatHit(sl, tx, ty, paddingLeft.toFloat(), paddingTop.toFloat())?.let { return it }
         val line = sl.getLineForVertical(ty.toInt())
         val lineStart = sl.getLineStart(line)
         val lineEnd = readerLineContentEnd(text, lineStart, sl.getLineEnd(line))
@@ -548,7 +527,7 @@ class JustifiedTextView @JvmOverloads constructor(
         var index = lineStart
         while (index < lineEnd) {
             val image = text.getSpans(index, index + 1, ImageSpan::class.java).firstOrNull()
-            if (image == null) {
+            if (image == null || text.isFloatingAnchor(image)) {
                 index++
                 continue
             }

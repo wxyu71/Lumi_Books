@@ -1,6 +1,9 @@
 package com.huangder.lumibooks.ui.navigation
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.View
 import androidx.activity.OnBackPressedDispatcher
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
@@ -26,16 +29,19 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
@@ -51,10 +57,13 @@ import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.huangder.lumibooks.ui.components.ConfigurableNavigationBack
 import com.huangder.lumibooks.ui.animation.mainTabEntrance
 import com.huangder.lumibooks.ui.animation.LocalMainTabItemMotion
 import com.huangder.lumibooks.ui.animation.MainTabItemMotion
+import com.huangder.lumibooks.ui.theme.LocalPageVisible
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
@@ -64,6 +73,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], application = Application::class, qualifiers = "w400dp-h850dp")
@@ -105,6 +115,120 @@ class MainTabsPagerTest {
                     Text(route, Modifier.clickable { scope.launch { selection.select(state, index, true) } }.testTag("tab-$index"))
                 }
             }
+        }
+    }
+
+    @Test
+    fun startupCanDeferInactivePagesWithoutBlockingFirstSelection() {
+        val composed = BooleanArray(3)
+        var ready by mutableStateOf(false)
+        compose.setContent {
+            state = rememberPagerState(initialPage = 1) { mainTabRoutes.size }
+            selection = remember { MainTabSelection() }
+            val scope = rememberCoroutineScope()
+            Column {
+                MainTabsPager(state, true, Modifier.weight(1f), selection, precomposeInactivePages = ready) { page ->
+                    SideEffect { composed[page] = true }
+                    Text("page-$page", Modifier.testTag("page-$page"))
+                }
+                Text("Statistics", Modifier.testTag("statistics").clickable {
+                    scope.launch { selection.select(state, 2, motionEnabled = false) }
+                })
+            }
+        }
+        compose.runOnIdle {
+            assertTrue(booleanArrayOf(false, true, false).contentEquals(composed))
+        }
+        compose.onNodeWithTag("statistics").performClick()
+        compose.onNodeWithTag("page-2").assertExists()
+        compose.runOnIdle {
+            assertTrue(booleanArrayOf(false, true, true).contentEquals(composed))
+            ready = true
+        }
+        compose.runOnIdle { assertTrue(composed.all { it }) }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun startupRendersAllPagesAndRetainsThemBeforeTheFirstTabSwitch() {
+        lateinit var view: View
+        var startupPages by mutableStateOf(mainTabRoutes.indices.toSet())
+        val drawn = BooleanArray(mainTabRoutes.size)
+        val initialCompositions = IntArray(mainTabRoutes.size)
+        val lifecycles = arrayOfNulls<Lifecycle>(mainTabRoutes.size)
+        compose.setContent {
+            view = LocalView.current
+            state = rememberPagerState { mainTabRoutes.size }
+            MainTabsPager(state, true, startupPagesToDraw = startupPages) { page ->
+                val owner = LocalLifecycleOwner.current
+                SideEffect { lifecycles[page] = owner.lifecycle }
+                val text = remember {
+                    initialCompositions[page]++
+                    "page-$page"
+                }
+                Text(text, Modifier.drawWithContent {
+                    drawContent()
+                    drawn[page] = true
+                })
+            }
+        }
+        compose.runOnIdle {
+            val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            try {
+                view.draw(Canvas(bitmap))
+            } finally {
+                bitmap.recycle()
+            }
+            assertTrue(drawn.all { it })
+            assertEquals(Lifecycle.State.STARTED, lifecycles[2]?.currentState)
+            assertEquals(0, state.settledPage)
+            startupPages = emptySet()
+        }
+        compose.runOnIdle {
+            assertEquals(Lifecycle.State.CREATED, lifecycles[2]?.currentState)
+            state.requestScrollToPage(2)
+        }
+        compose.onNodeWithText("page-2").assertIsDisplayed()
+        compose.runOnIdle { assertTrue(initialCompositions.all { it == 1 }) }
+    }
+
+    @Test
+    fun startupKeepsOnlyTheRequestedTabVisibleUntilTheFirstRealSelection() {
+        var startupPages by mutableStateOf(mainTabRoutes.indices.toSet())
+        val visiblePages = mutableSetOf<Int>()
+        compose.setContent {
+            state = rememberPagerState(initialPage = 1) { mainTabRoutes.size }
+            selection = remember { MainTabSelection() }
+            MainTabsPager(
+                state = state,
+                userScrollEnabled = startupPages.isEmpty(),
+                modifier = Modifier.testTag("pager"),
+                selection = selection,
+                startupPagesToDraw = startupPages
+            ) { page ->
+                if (LocalPageVisible.current) SideEffect { visiblePages += page }
+                Text("page-$page")
+            }
+        }
+
+        compose.runOnIdle { startupPages = emptySet() }
+        compose.runOnIdle {
+            assertEquals(setOf(1), visiblePages)
+            assertEquals(1, state.settledPage)
+            assertTrue(!selection.running)
+        }
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithTag("pager").performScrollToIndex(2)
+        compose.mainClock.advanceTimeByFrame()
+        compose.runOnIdle {
+            assertTrue(selection.running)
+            assertEquals(1, selection.fromPage)
+            assertEquals(2, selection.toPage)
+        }
+        compose.mainClock.advanceTimeBy(750)
+        compose.runOnIdle {
+            assertTrue(!selection.running)
+            assertEquals(2, state.settledPage)
         }
     }
 

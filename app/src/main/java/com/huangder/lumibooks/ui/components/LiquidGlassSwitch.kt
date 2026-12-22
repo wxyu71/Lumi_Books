@@ -95,6 +95,11 @@ fun LiquidGlassSwitch(
         return
     }
 
+    com.huangder.lumibooks.ui.theme.LocalAppSurfaceCustomization.current?.switchRenderer()?.let { renderer ->
+        renderer.Switch(checked, onCheckedChange, modifier, enabled)
+        return
+    }
+
     if (!isLiquidGlass) {
         Switch(
             checked = checked,
@@ -299,7 +304,7 @@ fun LiquidGlassSwitch(
                     scaleX = motionState.scale
                     scaleY = motionState.scale
                     if (motionEnabled) {
-                        val velocity = motionState.velocity / 50f
+                        val velocity = kotlin.math.abs(motionState.velocity) / 50f
                         scaleX /= 1f - (velocity * 0.75f).coerceIn(-0.2f, 0.2f)
                         scaleY *= 1f - (velocity * 0.25f).coerceIn(-0.2f, 0.2f)
                     }

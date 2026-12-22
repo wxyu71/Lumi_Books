@@ -1,7 +1,9 @@
 package com.huangder.lumibooks.ui.reader.engine
+import com.huangder.lumibooks.util.readerLetterSpacingEm
 import com.huangder.lumibooks.domain.model.ReaderImageAdjustments
 import com.huangder.lumibooks.domain.model.LongPressSelectionRange
 import com.huangder.lumibooks.domain.model.selectionRangeAt
+import com.huangder.lumibooks.tts.TtsHighlightStyle
 import com.huangder.lumibooks.ui.reader.adjustedReaderImages
 import com.huangder.lumibooks.ui.reader.AdjustedReaderDrawable
 import kotlinx.coroutines.*
@@ -98,6 +100,7 @@ class PageContentView(context: Context) : FrameLayout(context) {
         internal const val UNDERLINE_FLAG = 0xFE
         internal const val STRAIGHT_UNDERLINE_FLAG = 0xFD
         internal const val DOUBLE_UNDERLINE_FLAG = 0xFC
+        internal const val FRAME_FLAG = 0xFA
         internal const val DASHED_UNDERLINE_FLAG = 0xFB
         /** buildHighlights 用 alpha 字节标记「ReadView 自持的瞬态选区」。 */
         internal const val READER_SELECTION_FLAG = 0xFD
@@ -178,6 +181,7 @@ class PageContentView(context: Context) : FrameLayout(context) {
     private var currentBgColor: Int = 0
     private var showingCoverPage = false
     private var coverImageSpan: ImageSpan? = null
+    private var coverColorJob: Job? = null
 
     fun setReaderBackground(
         color: Int,
@@ -185,7 +189,9 @@ class PageContentView(context: Context) : FrameLayout(context) {
         imageOpacity: Float = 1f,
         imageBlurDp: Float = 0f
     ) {
+        val changed = currentBgColor != color
         currentBgColor = color
+        if (changed) coverImageSpan?.let(::updateCoverColor)
         setBackgroundColor(color)
         backgroundImageView.setBackgroundColor(color)
         val opacity = imageOpacity.coerceIn(0f, 1f)
@@ -359,6 +365,7 @@ class PageContentView(context: Context) : FrameLayout(context) {
         super.onAttachedToWindow()
         if (!imageScope.isActive) {
             imageScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+            coverImageSpan?.let(::updateCoverColor)
             originalSpannable?.let {
                 adjustedReaderImages(it, imageSettings, imageScope) { invalidateRenderers(); coverImageView.invalidate() }
             }
@@ -392,6 +399,7 @@ class PageContentView(context: Context) : FrameLayout(context) {
     private var verticalGeometry: VerticalPageGeometry? = null
     /** User switch: stretch full pages to the bottom margin. */
     private var bottomAligned = false
+    private var glossBandPx = 0f
     // Vertical placement is defined solely by the configured padding. The page
     // itself may still move during a page-turn animation, but its text layers
     // must not receive a page-specific offset.
@@ -448,41 +456,24 @@ class PageContentView(context: Context) : FrameLayout(context) {
         (textView as? RoundedHighlightTextView)?.readerForceLastLineJustification = justifyLastLine
         justifiedView.justifyLastLine = justifyLastLine
 
-        val subText = fullText.subSequence(actualStart, endChar)
-
-        // 简繁转换（在切片后、应用高亮前）
-        // 🔥 使用 convertPreservingSpans 保留所有 span（ImageSpan/LeadingMarginSpan 等）
-        val pageText = if (chineseMode != "original") {
-            com.huangder.lumibooks.util.ChineseConverter.convertPreservingSpans(subText, chineseMode)
+        // Slice directly into the editable page. subSequence on a styled chapter
+        // would copy every bionic and rule span into an intermediate builder.
+        val spannable = if (chineseMode == "original") {
+            SpannableStringBuilder(fullText, actualStart, endChar)
         } else {
-            subText
+            SpannableStringBuilder(com.huangder.lumibooks.util.ChineseConverter.convertPreservingSpans(
+                fullText.subSequence(actualStart, endChar), chineseMode
+            ))
         }
-
-        // 🔥 保留 span：直接用 SpannableStringBuilder(Spanned) 保留所有 span（含 ImageSpan）
-        // toString() 会把 ImageSpan 变成 U+FFFC "obj" 字符，图片丢失
-        val spannable = if (pageText is android.text.Spanned) {
-            SpannableStringBuilder(pageText)
-        } else {
-            SpannableStringBuilder(pageText)
-        }
-        if (subText is android.text.Spanned) {
-            // SpannableStringBuilder(pageText) 已复制原段落的 LeadingMarginSpan。
-            // 必须先移除，再按页面是否从段落中间开始重新挂载。
-            spannable.getSpans(0, spannable.length, android.text.style.LeadingMarginSpan::class.java)
-                .forEach(spannable::removeSpan)
-            spannable.getSpans(
-                0,
-                spannable.length,
-                com.huangder.lumibooks.util.parser.EpubParser.ParagraphLineHeightSpan::class.java
-            ).forEach(spannable::removeSpan)
-
+        if (fullText is Spanned) {
             // 恢复 LeadingMarginSpan（首行缩进）
             // 如果页面从段落中间开始（前一个字符不是 \n），跳过开头到第一个 \n 的缩进
             val startsMidParagraph = pageStartsMidParagraph(fullText, actualStart)
-            val lms = subText.getSpans(0, subText.length, android.text.style.LeadingMarginSpan::class.java)
+            val lms = spannable.getSpans(0, spannable.length, android.text.style.LeadingMarginSpan::class.java)
             for (lm in lms) {
-                val start = subText.getSpanStart(lm).coerceIn(0, spannable.length)
-                val end = subText.getSpanEnd(lm).coerceIn(0, spannable.length)
+                val start = spannable.getSpanStart(lm)
+                val end = spannable.getSpanEnd(lm)
+                spannable.removeSpan(lm)
                 if (start < end) {
                     if (startsMidParagraph && start == 0) {
                         // 段落跨页续行：去掉开头到第一个 \n 的缩进
@@ -497,10 +488,11 @@ class PageContentView(context: Context) : FrameLayout(context) {
                 }
             }
             // 恢复 ParagraphLineHeightSpan（段间距）
-            val lhs = subText.getSpans(0, subText.length, com.huangder.lumibooks.util.parser.EpubParser.ParagraphLineHeightSpan::class.java)
+            val lhs = spannable.getSpans(0, spannable.length, com.huangder.lumibooks.util.parser.EpubParser.ParagraphLineHeightSpan::class.java)
             for (lh in lhs) {
-                val start = subText.getSpanStart(lh).coerceIn(0, spannable.length)
-                val end = subText.getSpanEnd(lh).coerceIn(0, spannable.length)
+                val start = spannable.getSpanStart(lh)
+                val end = spannable.getSpanEnd(lh)
+                spannable.removeSpan(lh)
                 val coversOnlySpacerLine = start < end &&
                     (start until end).all { index ->
                         spannable[index] == '\n' || spannable[index] == '\r'
@@ -512,7 +504,6 @@ class PageContentView(context: Context) : FrameLayout(context) {
         }
 
         // 应用高亮（将全局偏移转换为页内偏移，基于 actualStart 而非 startChar）
-        var ttsHighlightInfo: Triple<Int, Int, Int>? = null
         for ((hStart, hEnd, hColor) in highlights) {
             if (hColor == NOTE_MARKER_SENTINEL) {
                 // 图标挂在笔记最后一个可见字上，且只在该字所在的页显示；
@@ -538,13 +529,11 @@ class PageContentView(context: Context) : FrameLayout(context) {
                         Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
                     )
                 } else if ((hColor and 0x00FFFFFF) == TTS_HIGHLIGHT_RGB) {
-                    val ttsColor = TtsSentenceHighlightSpan.computeHighlightColor(currentBgColor)
                     spannable.setSpan(
-                        TtsSentenceHighlightSpan(ttsColor),
+                        TtsSentenceHighlightSpan(TtsHighlightAppearance.onPaper(currentBgColor, ttsHighlightStyle)),
                         localStart, localEnd,
                         Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
                     )
-                    ttsHighlightInfo = Triple(localStart, localEnd, ttsColor)
                 } else if (hColor ushr 24 in DASHED_UNDERLINE_FLAG..UNDERLINE_FLAG) {
                     // 涓嬪垝绾匡細浣跨敤鏂囧瓧棰滆壊 + 涓嬪垝绾匡紝涓嶇敾鑳屾櫙
                     val underlineColor = 0xFF000000.toInt() or (hColor and 0x00FFFFFF)
@@ -566,7 +555,7 @@ class PageContentView(context: Context) : FrameLayout(context) {
                     )
                 } else {
                     spannable.setSpan(
-                        ReaderHighlightSpan(hColor),
+                        ReaderHighlightSpan(hColor, frame = hColor ushr 24 == FRAME_FLAG),
                         localStart, localEnd,
                         Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
                     )
@@ -599,17 +588,19 @@ class PageContentView(context: Context) : FrameLayout(context) {
         configureTextBreaking(adjusted)
         // Full pages end on the same bottom edge; the chapter's last page keeps
         // its natural length.
-        if (bottomAligned && !writingMode.isVertical && verticalGeometry == null && endChar < fullText.length) {
+        if ((bottomAligned || glossBandPx > 0f) && !writingMode.isVertical &&
+            verticalGeometry == null && endChar < fullText.length
+        ) {
             applyReaderPageBottomAlignment(adjusted, ReaderPageTextMetrics(
                 paint = textView.paint,
                 width = textView.width - textView.paddingLeft - textView.paddingRight,
-                height = textView.height - textView.paddingTop - textView.paddingBottom,
+                height = textView.height - textView.paddingTop - textView.paddingBottom - kotlin.math.ceil(glossBandPx).toInt(),
                 lineSpacingExtra = textView.lineSpacingExtra,
                 lineSpacingMultiplier = textView.lineSpacingMultiplier,
                 breakStrategy = textView.breakStrategy,
                 hyphenationFrequency = textView.hyphenationFrequency,
                 justificationMode = textView.justificationMode
-            ))
+            ), onlyExcessGap = !bottomAligned)
         }
         textView.text = adjusted
         textView.scrollTo(0, 0)
@@ -626,25 +617,26 @@ class PageContentView(context: Context) : FrameLayout(context) {
         // drawn by the visible renderers, and the selection uses the same hardware-safe painter.
         // A software layer only cost a full-page CPU bitmap per slot and a re-upload per change.
         ensureHardwareSelectionLayer()
-        val tts = ttsHighlightInfo
-        if (tts != null) {
-            justifiedView.setTtsHighlight(tts.first, tts.second, tts.third)
-            verticalTextView.setTtsHighlight(tts.first, tts.second, tts.third)
-        } else {
-            justifiedView.clearTtsHighlight()
-            verticalTextView.clearTtsHighlight()
-        }
         verticalTextView.setPage(actualSpannable, verticalGeometry, actualStart)
         onTextSet?.invoke(actualSpannable)
         invalidateRenderers()
     }
 
+    internal var ttsHighlightStyle = TtsHighlightStyle.TEXT
+
     /** Update the sentence overlay without rebuilding text, images, or pagination. */
+    /** Foreign-language glosses: redraw only, the page text and layout are untouched. */
+    fun setGloss(style: ReaderGlossStyle, index: com.huangder.lumibooks.vocabulary.GlossIndex) {
+        justifiedView.setGloss(style, index)
+    }
+
     fun updateTtsHighlight(chapterStart: Int?, chapterEnd: Int?) {
         val actualSpannable = textView.text as? Spannable
         val sourceSpannable = originalSpannable
         val targets = buildList {
             actualSpannable?.let(::add)
+            val visible = justifiedView.text as? Spannable
+            if (visible != null && visible !== actualSpannable && visible !== sourceSpannable) add(visible)
             if (sourceSpannable != null && sourceSpannable !== actualSpannable) add(sourceSpannable)
         }
         targets.forEach { text ->
@@ -655,20 +647,15 @@ class PageContentView(context: Context) : FrameLayout(context) {
         val localStart = chapterStart?.minus(chapterStartOffset)?.coerceIn(0, actualSpannable?.length ?: 0)
         val localEnd = chapterEnd?.minus(chapterStartOffset)?.coerceIn(0, actualSpannable?.length ?: 0)
         if (localStart != null && localEnd != null && localStart < localEnd) {
-            val color = TtsSentenceHighlightSpan.computeHighlightColor(currentBgColor)
+            val appearance = TtsHighlightAppearance.onPaper(currentBgColor, ttsHighlightStyle)
             targets.forEach { text ->
                 text.setSpan(
-                    TtsSentenceHighlightSpan(color),
+                    TtsSentenceHighlightSpan(appearance),
                     localStart.coerceAtMost(text.length),
                     localEnd.coerceAtMost(text.length),
                     Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
                 )
             }
-            justifiedView.setTtsHighlight(localStart, localEnd, color)
-            verticalTextView.setTtsHighlight(localStart, localEnd, color)
-        } else {
-            justifiedView.clearTtsHighlight()
-            verticalTextView.clearTtsHighlight()
         }
         textView.invalidate()
         justifiedView.invalidate()
@@ -695,6 +682,8 @@ class PageContentView(context: Context) : FrameLayout(context) {
         val sourceSpannable = originalSpannable
         val targets = buildList {
             actualSpannable?.let(::add)
+            val visible = justifiedView.text as? Spannable
+            if (visible != null && visible !== actualSpannable && visible !== sourceSpannable) add(visible)
             if (sourceSpannable != null && sourceSpannable !== actualSpannable) add(sourceSpannable)
         }
         targets.forEach { text ->
@@ -786,7 +775,7 @@ class PageContentView(context: Context) : FrameLayout(context) {
 
         showingCoverPage = true
         coverImageSpan = image
-        coverImageView.setBackgroundColor(readerCoverEdgeColor(image.drawable, currentBgColor))
+        updateCoverColor(image)
         // ImageView sizes its drawable to intrinsic dimensions. Keep those
         // display bounds separate from the ImageSpan's fixed layout bounds.
         coverImageView.setImageDrawable(AdjustedReaderDrawable(image.drawable))
@@ -794,7 +783,27 @@ class PageContentView(context: Context) : FrameLayout(context) {
         updateContentRendererVisibility()
     }
 
+    private fun updateCoverColor(image: ImageSpan) {
+        coverColorJob?.cancel()
+        val fallback = currentBgColor
+        val drawable = image.drawable
+        val original = (drawable as? AdjustedReaderDrawable)?.source ?: drawable
+        if (original !is com.huangder.lumibooks.util.parser.ReaderImagePixelSource) {
+            coverImageView.setBackgroundColor(readerCoverEdgeColor(drawable, fallback))
+            return
+        }
+        // An image-only page can be a high-resolution poster. Never block a slot
+        // rotation on its ZIP stream or apply a stale result to a recycled view.
+        coverImageView.setBackgroundColor(fallback)
+        coverColorJob = imageScope.launch {
+            val color = withContext(Dispatchers.IO) { readerCoverEdgeColor(drawable, fallback) }
+            if (coverImageSpan === image && currentBgColor == fallback) coverImageView.setBackgroundColor(color)
+        }
+    }
+
     private fun clearCoverPage() {
+        coverColorJob?.cancel()
+        coverColorJob = null
         showingCoverPage = false
         coverImageSpan = null
         coverImageView.setBackgroundColor(Color.TRANSPARENT)
@@ -850,12 +859,14 @@ class PageContentView(context: Context) : FrameLayout(context) {
         textAlignment: ReaderTextAlignment = ReaderTextAlignment.NATURAL,
         writingMode: ReaderWritingMode = ReaderWritingMode.HORIZONTAL,
         boldText: Boolean = false,
-        bottomAligned: Boolean = false
+        bottomAligned: Boolean = false,
+        glossBandPx: Float = 0f
     ) {
         this.writingMode = writingMode
         this.bottomAligned = bottomAligned
+        this.glossBandPx = glossBandPx
         configuredTextAlignment = textAlignment
-        val spacingRatio = if (fontSizePx > 0) letterSpacingPx / fontSizePx else 0f
+        val spacingRatio = readerLetterSpacingEm(letterSpacingPx, fontSizePx)
 
         // Native TextView is the visible renderer as well as the selection owner.
         if (textView.paint.textSize != fontSizePx) {
@@ -1021,6 +1032,9 @@ class PageContentView(context: Context) : FrameLayout(context) {
         val localX = x - textView.totalPaddingLeft + textView.scrollX
         val localY = y - textView.totalPaddingTop + textView.scrollY
         if (localX < 0f || localY < 0f || localY >= textLayout.height) return null
+        spannable.floatHit(textLayout, localX, localY,
+            (textView.totalPaddingLeft - textView.scrollX).toFloat(),
+            (textView.totalPaddingTop - textView.scrollY).toFloat())?.let { return it }
 
         val line = textLayout.getLineForVertical(localY.toInt())
         val lineStart = textLayout.getLineStart(line)
@@ -1032,6 +1046,7 @@ class PageContentView(context: Context) : FrameLayout(context) {
         }
 
         for (image in images) {
+            if (spannable.isFloatingAnchor(image)) continue
             val spanStart = spannable.getSpanStart(image).coerceAtLeast(0)
             val spanEnd = spannable.getSpanEnd(image).coerceAtLeast(spanStart + 1)
             val drawable = image.drawable

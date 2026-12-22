@@ -44,7 +44,8 @@ internal fun SearchSheet(
     onResultClick: (ReaderViewModel.SearchResult) -> Unit,
     onDismiss: () -> Unit,
     statusMessage: Int? = null,
-    onCancel: () -> Unit = {}
+    onCancel: () -> Unit = {},
+    selectedIndex: Int = -1
 ) {
     if (!visible) return
 
@@ -197,6 +198,7 @@ internal fun SearchSheet(
                         Row(
                             modifier = Modifier.fillMaxWidth()
                                 .heightIn(min = LumiRowMinHeight)
+                                .background(if (idx == selectedIndex) AppColors.Accent.copy(alpha = .12f) else androidx.compose.ui.graphics.Color.Transparent)
                                 .lumiRowClickable { onResultClick(r) }
                                 .padding(horizontal = AppSpace.sm, vertical = AppSpace.sm),
                             verticalAlignment = Alignment.CenterVertically,

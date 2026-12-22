@@ -46,7 +46,7 @@ class ReadingJournalRecorder @Inject constructor(
     private val settings: ReadingJournalSettings,
     private val identity: SyncIdentityStore
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private val mutex = Mutex()
     private val openSessions = mutableMapOf<Boolean, ReadingJournalEventEntity>()
     private var openSessionsConsentEpoch = 0L
@@ -57,7 +57,14 @@ class ReadingJournalRecorder @Inject constructor(
     private var state = ReadingJournalState()
 
     init {
-        scope.launch { settings.state.collect { state = it } }
+        scope.launch {
+            settings.state.collect { updated ->
+                mutex.withLock {
+                    if (!updated.enabled || updated.enabledAt != state.enabledAt) openSessions.clear()
+                    state = updated
+                }
+            }
+        }
     }
 
     /** Starts milestone detection and the daily retention cleanup. Safe to call repeatedly. */

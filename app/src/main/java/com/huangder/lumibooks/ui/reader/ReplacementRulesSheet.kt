@@ -1,5 +1,6 @@
 package com.huangder.lumibooks.ui.reader
 
+import com.huangder.lumibooks.ui.components.GlassActionRow
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -107,18 +108,29 @@ private fun rememberSheetMotion(): SheetMotion {
 private val RegexFont = FontFamily.Monospace
 
 @Composable
-internal fun ReplacementRulesSheet(viewModel: ReaderViewModel, chapter: Int, onDismiss: () -> Unit) {
+internal fun ReplacementRulesPane(
+    viewModel: ReaderViewModel,
+    chapter: Int,
+    modifier: Modifier = Modifier,
+    onEditingChange: (Boolean) -> Unit = {}
+) {
     val settings by viewModel.replacementRules.collectAsState()
-    ReplacementRulesSheet(settings, chapter, viewModel::updateReplacementRules, viewModel::previewReplacement, onDismiss)
+    ReplacementRulesPane(settings, chapter, viewModel::updateReplacementRules, viewModel::previewReplacement,
+        modifier, onEditingChange)
 }
 
+/**
+ * Purification rules inside the reader's rule sheet. The list uses the sheet's header; the editor
+ * brings its own Back/Save row so Save stays reachable above the keyboard.
+ */
 @Composable
-internal fun ReplacementRulesSheet(
+internal fun ReplacementRulesPane(
     settings: BookReplacementRules,
     chapter: Int,
     updateRules: suspend ((BookReplacementRules) -> BookReplacementRules) -> Unit,
     previewChapter: suspend (Int, BookReplacementRules, ReplacementRule) -> ReplacementPreview?,
-    onDismiss: () -> Unit
+    modifier: Modifier = Modifier,
+    onEditingChange: (Boolean) -> Unit = {}
 ) {
     var draft by remember { mutableStateOf<ReplacementRule?>(null) }
     var pendingDelete by remember { mutableStateOf<ReplacementRule?>(null) }
@@ -153,7 +165,7 @@ internal fun ReplacementRulesSheet(
         if (!saving) {
             val current = draft
             when {
-                current == null -> onDismiss()
+                current == null -> Unit
                 current != (original ?: ReplacementRule(current.id, enabled = false)) -> confirmDiscard = true
                 else -> draft = null
             }
@@ -172,22 +184,17 @@ internal fun ReplacementRulesSheet(
     if (editor != null) lastDraft = editor
     val motion = rememberSheetMotion()
 
-    // Scrim taps and sheet swipes close the whole task; the back gesture steps back from the editor.
-    AppBottomSheet(onDismissRequest = onDismiss) {
-        BackHandler(enabled = editor != null, onBack = goBack)
-        // Children carry their own top gap so that collapsing rows animate their spacing too.
-        Column(
-            Modifier.fillMaxWidth().heightIn(max = appSheetMaxHeight())
-                .imePadding().padding(appSheetPadding())
-        ) {
+    val editing = editor != null
+    LaunchedEffect(editing) { onEditingChange(editing) }
+    // The back gesture steps back from the editor; otherwise the sheet handles it.
+    BackHandler(enabled = editing, onBack = goBack)
+    // Children carry their own top gap so that collapsing rows animate their spacing too.
+    Column(modifier.fillMaxWidth()) {
+        AnimatedVisibility(editing, enter = motion.expand, exit = motion.collapse) {
             AppSheetHeader(
-                title = stringResource(when {
-                    editor == null -> R.string.replacement_title
-                    isNew -> R.string.replacement_new
-                    else -> R.string.replacement_edit
-                }),
+                title = stringResource(if (isNew) R.string.replacement_new else R.string.replacement_edit),
                 onClose = goBack,
-                onBack = if (editor != null) goBack else null,
+                onBack = goBack,
                 // Save lives in the header so it stays reachable while the keyboard covers the sheet.
                 onConfirm = if (editor != null) save else null,
                 confirmEnabled = error == null && !saving,
@@ -203,9 +210,10 @@ internal fun ReplacementRulesSheet(
                         iconSize = 20.dp,
                         normalContainerColor = AppColors.BgGray
                     )
-                    if (editor != null) Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(8.dp))
                 }
             )
+        }
             AnimatedVisibility(saveFailed, enter = motion.expand, exit = motion.collapse) {
                 Text(stringResource(R.string.replacement_save_failed), color = AppColors.Destructive,
                     fontSize = AppType.Footnote,
@@ -228,15 +236,12 @@ internal fun ReplacementRulesSheet(
                     ) {
                         val rule = if (id == null) null else draft?.takeIf { it.id == id } ?: lastDraft?.takeIf { it.id == id }
                         if (rule == null) {
-                            ReplacementRuleList(
-                                settings = settings,
-                                enabled = !saving && draft == null,
-                                onBookToggle = { checked -> update({ it.copy(enabled = checked) }) },
-                                onRuleToggle = { item, checked -> update({ it.upsert(item.copy(enabled = checked)) }) },
-                                onEdit = { draft = it },
-                                onMove = { item, delta -> update({ it.move(item.id, delta) }) },
-                                onDelete = { pendingDelete = it }
-                            )
+                            val export = com.huangder.lumibooks.ui.settings.rememberRuleExporter("application/json")
+                            PurificationList(settings, { action -> update(action) }, { draft = it }) { ids ->
+                                val json = com.huangder.lumibooks.replacement.ReplacementRuleTransfer.encode(
+                                    settings.rules.filter { it.id in ids })
+                                export("Lumi-rules.json", json.toByteArray())
+                            }
                         } else {
                             val active = draft?.id == id
                             val ruleError = remember(rule) { ReplacementProgram.validate(rule) }
@@ -263,7 +268,6 @@ internal fun ReplacementRulesSheet(
                     }
                 }
             }
-        }
     }
     pendingDelete?.let { rule ->
         LiquidGlassAlertDialog(
@@ -450,7 +454,7 @@ private fun ReplacementRuleCard(
                     enabled = enabled
                 )
             }
-            Row(
+            GlassActionRow(
                 Modifier.fillMaxWidth().padding(top = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End)
             ) {
@@ -464,7 +468,7 @@ private fun ReplacementRuleCard(
 }
 
 @Composable
-private fun mappingDescription(rule: ReplacementRule): String =
+internal fun mappingDescription(rule: ReplacementRule): String =
     if (rule.replacement.isEmpty()) stringResource(R.string.replacement_mapping_delete, rule.find)
     else stringResource(R.string.replacement_mapping_replace, rule.find, rule.replacement)
 
@@ -558,9 +562,30 @@ internal fun ReplacementRuleEditor(
     chapter: Int,
     previewChapter: suspend () -> ReplacementPreview?
 ) {
-    val codeStyle = TextStyle(fontSize = AppType.BodySmall, fontFamily = RegexFont)
     Text(stringResource(R.string.replacement_shared_edit_hint), color = AppColors.TextSecondary,
         fontSize = AppType.Footnote, modifier = Modifier.padding(horizontal = 4.dp))
+    ReplacementRuleFields(draft, error, enabled, onChange) {
+        ReplacementPreviewCard(draft, error, settings, chapter, previewChapter)
+    }
+}
+
+@Composable
+internal fun ReplacementRuleFields(
+    draft: ReplacementRule,
+    error: ReplacementError?,
+    enabled: Boolean,
+    onChange: (ReplacementRule) -> Unit,
+    preview: (@Composable () -> Unit)? = null
+) {
+    if (draft.nestedQuotes) {
+        Text(stringResource(R.string.pur_quotes), fontWeight = FontWeight.SemiBold, color = AppColors.TextPrimary)
+        val sample = "他说“我可不是“坏”人”"
+        PreviewComparison(ReplacementProgram(listOf(draft.copy(enabled = true))).apply(sample, previewRule = draft.id).preview)
+        preview?.invoke()
+        DefaultRuleSwitch(draft, enabled, onChange)
+        return
+    }
+    val codeStyle = TextStyle(fontSize = AppType.BodySmall, fontFamily = RegexFont)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val modes = listOf(stringResource(R.string.replacement_plain), stringResource(R.string.replacement_regex))
         LiquidGlassSegmentedControl(
@@ -618,13 +643,22 @@ internal fun ReplacementRuleEditor(
         ReplacementDeleteNotice()
     }
 
-    ReplacementPreviewCard(draft, error, settings, chapter, previewChapter)
+    preview?.invoke()
 
     LumiTextField(
         draft.name, { onChange(draft.copy(name = it)) }, Modifier.fillMaxWidth(),
         label = { Text(stringResource(R.string.replacement_name)) },
         singleLine = true, enabled = enabled
     )
+    DefaultRuleSwitch(draft, enabled, onChange)
+}
+
+@Composable
+private fun DefaultRuleSwitch(draft: ReplacementRule, enabled: Boolean, onChange: (ReplacementRule) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(R.string.pur_default_rule), Modifier.weight(1f), color = AppColors.TextPrimary)
+        LiquidGlassSwitch(draft.defaultOn, { onChange(draft.copy(defaultOn = it)) }, enabled = enabled)
+    }
 }
 
 @Composable

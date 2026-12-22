@@ -8,12 +8,15 @@ import androidx.lifecycle.viewModelScope
 import coil.Coil
 import com.huangder.lumibooks.R
 import com.huangder.lumibooks.data.local.DataStoreManager
+import com.huangder.lumibooks.util.ExternalImportDestination
+import com.huangder.lumibooks.util.externalImportFolders
 import com.huangder.lumibooks.domain.repository.BookRepository
 import com.huangder.lumibooks.domain.model.normalizeAppAccentHex
 import com.huangder.lumibooks.domain.model.AppFontSize
 import com.huangder.lumibooks.domain.model.AppIconStyle
 import com.huangder.lumibooks.domain.model.AppUiIconStyle
 import com.huangder.lumibooks.domain.model.BookOpenTransition
+import com.huangder.lumibooks.domain.model.CatalogProgressScope
 import com.huangder.lumibooks.domain.model.LongPressSelectionRange
 import com.huangder.lumibooks.domain.model.LiquidGlassStyle
 import com.huangder.lumibooks.domain.model.LiquidGlassSamplingQuality
@@ -26,14 +29,19 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import com.huangder.lumibooks.domain.model.ReaderControlSettings
 import com.huangder.lumibooks.domain.model.SelectionMenuSettings
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -67,6 +75,9 @@ import com.huangder.lumibooks.mineru.MineruTokenStore
 import com.huangder.lumibooks.data.backup.BackupArchiveManager
 import com.huangder.lumibooks.util.parser.TxtTocRule
 import com.huangder.lumibooks.util.parser.TxtTocRuleImportResult
+import com.huangder.lumibooks.util.parser.TxtTocRuleKey
+import com.huangder.lumibooks.replacement.ReplacementRule
+import com.huangder.lumibooks.domain.model.HighlightRule
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
@@ -84,7 +95,10 @@ class SettingsViewModel @Inject constructor(
     private val webdavAutoSyncScheduler: com.huangder.lumibooks.data.sync.WebdavAutoSyncScheduler,
     private val floatingSubtitleOverlayController: FloatingSubtitleOverlayController,
     private val backupArchiveManager: BackupArchiveManager,
+    internal val backupSchedule: com.huangder.lumibooks.data.backup.BackupSchedule,
     private val dictionaryRepository: com.huangder.lumibooks.dictionary.DictionaryRepository,
+    private val highlightRuleRepository: com.huangder.lumibooks.domain.repository.HighlightRuleRepository,
+    private val openingSnapshotStore: com.huangder.lumibooks.ui.reader.ReaderOpeningSnapshotStore,
     @ApplicationContext private val context: Context
 ) : ViewModel() {
 
@@ -98,9 +112,120 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { dataStoreManager.saveSelectionMenuItems(settings) }
     }
 
+    /**
+     * Reader menu and tap-zone customization, edited from the customization pages. Null until the
+     * stored value is read, so an editor never starts from defaults and overwrites it.
+     */
+    val readerControlSettings: StateFlow<ReaderControlSettings?> =
+        dataStoreManager.readerControlSettings
+            .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    fun saveReaderControlSettings(settings: ReaderControlSettings) {
+        viewModelScope.launch { dataStoreManager.saveReaderControlSettings(settings) }
+    }
+
+    internal val importFolders = dataStoreManager.authorizedBookDirectories
+        .distinctUntilChanged()
+        .map { directories -> withContext(Dispatchers.IO) { context.externalImportFolders(directories) } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), emptyList())
+
+    internal val externalImportDestinationKey = dataStoreManager.externalImportDestinationKey
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(), null)
+
+    internal fun saveExternalImportDestination(destination: ExternalImportDestination?) {
+        viewModelScope.launch { dataStoreManager.saveExternalImportDestination(destination) }
+    }
+
+    internal val catalogProgressScope = dataStoreManager.catalogProgressScope
+        .stateIn(viewModelScope, SharingStarted.Eagerly, CatalogProgressScope.BOOK)
+
+    internal fun saveCatalogProgressScope(scope: CatalogProgressScope) {
+        viewModelScope.launch { dataStoreManager.saveCatalogProgressScope(scope) }
+    }
+
     fun saveLongPressSelectionRange(range: LongPressSelectionRange) {
         _uiState.update { it.copy(longPressSelectionRange = range) }
         viewModelScope.launch { dataStoreManager.saveLongPressSelectionRange(range) }
+    }
+
+    // ---- Rule management pages ----------------------------------------------------------
+
+    internal val replacementDefaults = dataStoreManager.replacementDefaults()
+    internal suspend fun changeDefaults(change: (com.huangder.lumibooks.replacement.BookReplacementRules) ->
+        com.huangder.lumibooks.replacement.BookReplacementRules) = dataStoreManager.changeReplacementDefaults(change)
+
+    internal val replacementLibrary = dataStoreManager.replacementLibrary()
+    internal val ruleEditorFonts = dataStoreManager.customFonts
+
+    internal suspend fun updateReplacementRule(rule: ReplacementRule) =
+        dataStoreManager.updateReplacementDefinition(rule)
+
+    internal suspend fun moveReplacementRule(id: String, delta: Int) =
+        dataStoreManager.moveReplacementDefinition(id, delta)
+
+    internal suspend fun deleteReplacementRules(ids: Set<String>) = dataStoreManager.deleteReplacementDefinitions(ids)
+
+    internal fun importReplacementRules(
+        payload: String,
+        onResult: (Result<com.huangder.lumibooks.replacement.ReplacementImportCounts>) -> Unit
+    ) {
+        viewModelScope.launch { onResult(runCatching { dataStoreManager.importReplacementRules(payload) }) }
+    }
+
+    internal fun exportReplacementRules(ids: Set<String>?, onResult: (String) -> Unit) {
+        viewModelScope.launch { onResult(dataStoreManager.exportReplacementRules(ids)) }
+    }
+
+    internal fun exportTxtTocRules(keys: Set<TxtTocRuleKey>?, onResult: (String) -> Unit) {
+        viewModelScope.launch { onResult(dataStoreManager.exportTxtTocRules(keys)) }
+    }
+
+    internal suspend fun deleteTxtTocRules(keys: Set<TxtTocRuleKey>) =
+        dataStoreManager.deleteTxtTocRules(keys)
+
+    internal suspend fun updateTxtTocRule(rule: TxtTocRule) = dataStoreManager.updateTxtTocRule(rule)
+
+    internal suspend fun moveTxtTocRule(rule: TxtTocRule, delta: Int) =
+        dataStoreManager.moveTxtTocRule(rule.id, rule.dialect, delta)
+
+    val highlightRules: kotlinx.coroutines.flow.Flow<List<HighlightRule>> =
+        highlightRuleRepository.observeAllRules()
+
+    suspend fun deleteHighlightRules(ids: Set<String>) = highlightRuleRepository.deleteRules(ids)
+
+    internal suspend fun updateHighlightRule(rule: HighlightRule) =
+        highlightRuleRepository.updateRuleDefinition(rule)
+
+    internal suspend fun moveHighlightRule(id: String, delta: Int) = highlightRuleRepository.moveDefaultRule(id, delta)
+
+    suspend fun analyzeHighlightImport(bytes: ByteArray): com.huangder.lumibooks.highlight.HighlightRuleImportAnalysis =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            com.huangder.lumibooks.highlight.HighlightRuleImportPlanner.analyze(
+                highlightRuleRepository.observeAllRules().first(),
+                com.huangder.lumibooks.highlight.HighlightRuleCodec.decode(bytes)
+            )
+        }
+
+    suspend fun importHighlightRules(bytes: ByteArray, replaceConflicts: Boolean): com.huangder.lumibooks.ui.reader.HighlightRuleImportResult {
+        val incoming = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            com.huangder.lumibooks.highlight.HighlightRuleCodec.decode(bytes)
+        }
+        val plan = com.huangder.lumibooks.highlight.HighlightRuleImportPlanner.plan(
+            current = highlightRuleRepository.observeAllRules().first(),
+            incoming = incoming,
+            replaceConflicts = replaceConflicts,
+            importedName = { context.getString(R.string.highlight_rule_imported_name, it) }
+        )
+        highlightRuleRepository.saveRules(plan.rulesToSave)
+        return com.huangder.lumibooks.ui.reader.HighlightRuleImportResult(plan.rulesToSave.size, plan.skipped, plan.conflicts)
+    }
+
+    suspend fun exportHighlightRules(ids: Set<String>?, asZip: Boolean): ByteArray {
+        val rules = highlightRuleRepository.observeAllRules().first().filter { ids == null || it.id in ids }
+        return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            if (asZip) com.huangder.lumibooks.highlight.HighlightRuleCodec.encodeZip(rules)
+            else com.huangder.lumibooks.highlight.HighlightRuleCodec.encodeJson(rules)
+        }
     }
 
     fun saveTxtTocCustomRules(rules: List<TxtTocRule>) {
@@ -224,6 +349,16 @@ class SettingsViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
+            dataStoreManager.showBottomBarLabels.collectLatest { show ->
+                _uiState.update { it.copy(showBottomBarLabels = show) }
+            }
+        }
+        viewModelScope.launch {
+            dataStoreManager.animateBottomBarIcons.collectLatest { enabled ->
+                _uiState.update { it.copy(animateBottomBarIcons = enabled) }
+            }
+        }
+        viewModelScope.launch {
             dataStoreManager.appUiIconStyle.collectLatest { style ->
                 _uiState.update { it.copy(appUiIconStyle = style) }
             }
@@ -324,6 +459,17 @@ class SettingsViewModel @Inject constructor(
             }
         }
         viewModelScope.launch {
+            dataStoreManager.spaceHomeEnabled.collectLatest { enabled ->
+                _uiState.update { it.copy(spaceHomeEnabled = enabled) }
+            }
+        }
+
+        viewModelScope.launch {
+            dataStoreManager.spaceHapticsEnabled.collectLatest { enabled ->
+                _uiState.update { it.copy(spaceHapticsEnabled = enabled) }
+            }
+        }
+        viewModelScope.launch {
             dataStoreManager.twoPageSpreadEnabled.collectLatest { enabled ->
                 _uiState.value = _uiState.value.copy(twoPageSpreadEnabled = enabled)
             }
@@ -374,6 +520,13 @@ class SettingsViewModel @Inject constructor(
             dataStoreManager.acceptedPrivacyVersion.collectLatest { version ->
                 _uiState.value = _uiState.value.copy(
                     updateCheck = _uiState.value.updateCheck.copy(acceptedPrivacyVersion = version)
+                )
+            }
+        }
+        viewModelScope.launch {
+            dataStoreManager.appUpdateChannel.collectLatest { channel ->
+                _uiState.value = _uiState.value.copy(
+                    updateCheck = _uiState.value.updateCheck.copy(channel = channel)
                 )
             }
         }
@@ -439,6 +592,11 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             dataStoreManager.ttsStartChoice.collectLatest { choice ->
                 _uiState.value = _uiState.value.copy(ttsStartChoice = choice)
+            }
+        }
+        viewModelScope.launch {
+            dataStoreManager.ttsAllowConcurrentPlayback.collectLatest { allow ->
+                _uiState.value = _uiState.value.copy(ttsAllowConcurrentPlayback = allow)
             }
         }
         viewModelScope.launch {
@@ -585,6 +743,18 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun saveShowBottomBarLabels(show: Boolean) {
+        if (_uiState.value.showBottomBarLabels == show) return
+        _uiState.update { it.copy(showBottomBarLabels = show) }
+        viewModelScope.launch { dataStoreManager.saveShowBottomBarLabels(show) }
+    }
+
+    fun saveAnimateBottomBarIcons(enabled: Boolean) {
+        if (_uiState.value.animateBottomBarIcons == enabled) return
+        _uiState.update { it.copy(animateBottomBarIcons = enabled) }
+        viewModelScope.launch { dataStoreManager.saveAnimateBottomBarIcons(enabled) }
+    }
+
     fun saveAppUiIconStyle(style: String) {
         val normalized = AppUiIconStyle.normalize(style)
         if (_uiState.value.appUiIconStyle == normalized) return
@@ -616,7 +786,7 @@ class SettingsViewModel @Inject constructor(
     fun saveTtsProviderSelection(selection: TtsProviderSelection) {
         viewModelScope.launch {
             if (_uiState.value.ttsProviderSelection != selection) {
-                ttsController.stop()
+                ttsController.interrupt()
                 dataStoreManager.saveTtsProviderSelection(selection)
             }
         }
@@ -624,6 +794,10 @@ class SettingsViewModel @Inject constructor(
 
     fun saveTtsStartChoice(choice: com.huangder.lumibooks.tts.TtsStartChoice?) {
         viewModelScope.launch { dataStoreManager.saveTtsStartChoice(choice) }
+    }
+
+    fun saveTtsAllowConcurrentPlayback(allow: Boolean) {
+        viewModelScope.launch { dataStoreManager.saveTtsAllowConcurrentPlayback(allow) }
     }
 
     fun saveTtsContinueOnReaderExit(choice: Boolean?) {
@@ -793,6 +967,16 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun saveSpaceHomeEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(spaceHomeEnabled = enabled) }
+        viewModelScope.launch { dataStoreManager.saveSpaceHomeEnabled(enabled) }
+    }
+
+    fun saveSpaceHapticsEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(spaceHapticsEnabled = enabled) }
+        viewModelScope.launch { dataStoreManager.saveSpaceHapticsEnabled(enabled) }
+    }
+
     fun saveCoverReadingProgressEnabled(enabled: Boolean) {
         _uiState.update { it.copy(coverReadingProgressEnabled = enabled) }
         viewModelScope.launch {
@@ -953,7 +1137,7 @@ class SettingsViewModel @Inject constructor(
                 consentVersion = ExternalTtsConfig.CONSENT_VERSION,
                 consentAcceptedAt = System.currentTimeMillis()
             )
-            ttsController.stop()
+            ttsController.interrupt()
             dataStoreManager.saveExternalTtsSettings(finalSettings)
             withContext(Dispatchers.Main) {
                 _uiState.value = _uiState.value.copy(
@@ -968,7 +1152,7 @@ class SettingsViewModel @Inject constructor(
     fun disableExternalTts(clearKey: Boolean) {
         viewModelScope.launch(Dispatchers.IO) {
             if (_uiState.value.ttsProviderSelection == TtsProviderSelection.AiModel) {
-                ttsController.stop()
+                ttsController.interrupt()
             }
             if (clearKey) externalTtsTokenStore.clear()
             dataStoreManager.disableExternalTts()
@@ -983,7 +1167,7 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             val wasEnabled = _uiState.value.externalTtsSettings.enabled
             if (_uiState.value.ttsProviderSelection == TtsProviderSelection.AiModel) {
-                ttsController.stop()
+                ttsController.interrupt()
             }
             externalTtsTokenStore.clear()
             if (wasEnabled) {
@@ -1071,6 +1255,7 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 com.huangder.lumibooks.util.cache.ReaderCacheStore.get(context).clear()
+                openingSnapshotStore.clear()
                 com.huangder.lumibooks.util.kindle.KindleEpubCache.clear(context)
                 com.huangder.lumibooks.util.word.WordEpubCache.clear(context)
                 context.cacheDir.listFiles()?.forEach { entry ->
@@ -1119,6 +1304,7 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 dictionaryRepository.clearAll()
+                openingSnapshotStore.clear()
                 // 清除缓存
                 context.cacheDir.deleteRecursively()
                 // 清除内部存储（保留头像）
@@ -1169,7 +1355,7 @@ class SettingsViewModel @Inject constructor(
                 File(appInfo.applicationInfo?.sourceDir ?: "").length()
             } catch (_: Exception) { 0L }
 
-            val cacheSize = getDirSize(context.cacheDir)
+            val cacheSize = getDirSize(context.cacheDir) + openingSnapshotStore.diskSizeBytes()
             val filesSize = getDirSize(context.filesDir)
             val dictionarySize = dictionaryRepository.sizeBytes()
             val externalTtsCacheSize = externalTtsAudioCache.sizeBytes()
@@ -1229,6 +1415,8 @@ class SettingsViewModel @Inject constructor(
     }
 
     // ─── 备份 ───
+
+    suspend fun backupCatalog() = backupArchiveManager.catalog()
 
     suspend fun backup(outputUri: Uri): String {
         _uiState.value = _uiState.value.copy(
@@ -1321,7 +1509,8 @@ class SettingsViewModel @Inject constructor(
                 currentVersion = currentVersion,
                 currentVersionCode = currentVersionCode,
                 acceptedTerms = state.acceptedTermsVersion,
-                acceptedPrivacy = state.acceptedPrivacyVersion
+                acceptedPrivacy = state.acceptedPrivacyVersion,
+                channel = state.channel
             )
 
             // 决定弹出哪个 Dialog（条款/政策优先于App更新）
@@ -1338,6 +1527,7 @@ class SettingsViewModel @Inject constructor(
                     updateTitle = result.updateTitle,
                     updateMessage = result.updateMessage,
                     changelog = result.changelog,
+                    isBeta = result.isBeta,
                     hasTermsUpdate = result.hasTermsUpdate,
                     termsVersion = result.termsVersion,
                     hasPrivacyUpdate = result.hasPrivacyUpdate,
@@ -1369,6 +1559,15 @@ class SettingsViewModel @Inject constructor(
             dataStoreManager.saveAcceptedPrivacyVersion(version)
             dismissPolicyUpdateDialog()
         }
+    }
+
+    /** Switch between stable-only and stable + beta update pushes. */
+    fun setAppUpdateChannel(channel: UpdateChecker.Channel) {
+        if (channel == _uiState.value.updateCheck.channel) return
+        _uiState.value = _uiState.value.copy(
+            updateCheck = _uiState.value.updateCheck.copy(channel = channel)
+        )
+        viewModelScope.launch { dataStoreManager.saveAppUpdateChannel(channel) }
     }
 
     /** 关闭条款/政策更新 Dialog */

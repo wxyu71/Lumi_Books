@@ -8,7 +8,6 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
-import android.graphics.RectF
 import android.graphics.ColorFilter
 import android.graphics.PixelFormat
 import android.graphics.drawable.Drawable
@@ -38,16 +37,16 @@ internal class ReaderSearchHighlightSpan(var alpha: Int) : CharacterStyle(), Upd
 }
 
 /** A saved highlight rendered by [RoundedHighlightTextView] instead of a square background span. */
-internal class ReaderHighlightSpan(val color: Int, val outline: Boolean = false) : CharacterStyle(), UpdateAppearance {
+internal class ReaderHighlightSpan(val color: Int, val outline: Boolean = false, val frame: Boolean = false) : CharacterStyle(), UpdateAppearance {
     override fun updateDrawState(textPaint: TextPaint) = Unit
 }
 
-internal class TtsSentenceHighlightSpan(val color: Int) : CharacterStyle(), UpdateAppearance {
+internal class TtsSentenceHighlightSpan(val appearance: TtsHighlightAppearance) : CharacterStyle(), UpdateAppearance {
     override fun updateDrawState(textPaint: TextPaint) = Unit
 
     companion object {
         /** Small theme-aware contrast boost used by every TTS renderer. */
-        const val DEFAULT_CONTRAST_DELTA = 0.13f
+        const val DEFAULT_CONTRAST_DELTA = 0.16f
 
         fun computeHighlightColor(bgColor: Int, delta: Float = DEFAULT_CONTRAST_DELTA): Int {
             val r = android.graphics.Color.red(bgColor)
@@ -139,7 +138,6 @@ internal open class RoundedHighlightTextView(context: Context) : ReaderGeometryT
         density = resources.displayMetrics.density
     )
     private val selectionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-    private val highlightBounds = RectF()
     private val selectionPath = Path()
     private var leftSelectionHandle: OffsetSelectionHandleDrawable? = null
     private var rightSelectionHandle: OffsetSelectionHandleDrawable? = null
@@ -507,6 +505,17 @@ internal open class RoundedHighlightTextView(context: Context) : ReaderGeometryT
     }
 
     private val readerTextPainter = ReaderTextPainter()
+
+    private val glossPainter = ReaderGlossPainter()
+
+
+    /** Foreign-language glosses (continuous scroll); display only. */
+
+    fun setGloss(style: ReaderGlossStyle, index: com.huangder.lumibooks.vocabulary.GlossIndex) {
+
+        if (glossPainter.update(style, index)) invalidate()
+
+    }
     protected open val readerImageBleed: Boolean get() = false
 
     protected open fun readerDrawingGeometry(textLayout: Layout, spanned: Spanned): ReaderLineGeometry =
@@ -560,6 +569,20 @@ internal open class RoundedHighlightTextView(context: Context) : ReaderGeometryT
                 frameworkImagePlacement = true,
                 imageBleedLeft = if (readerImageBleed) totalPaddingLeft else 0,
                 imageBleedRight = if (readerImageBleed) totalPaddingRight else 0)
+            if (glossPainter.isActive) {
+                glossPainter.draw(canvas, textLayout, spanned, geometry, paint.fontMetrics.descent,
+                    textLayout.width + totalPaddingRight * 0.6f, readerVisibleLines(canvas, textLayout))
+            }
+            val lines = readerVisibleLines(canvas, textLayout)
+            if (!lines.isEmpty()) spanned.getSpans(textLayout.getLineStart(lines.first),
+                textLayout.getLineEnd(lines.last), TtsSentenceHighlightSpan::class.java).forEach { span ->
+                if (span.appearance.style.focus) {
+                    val bounds = android.graphics.RectF()
+                    addListeningGuideBounds(bounds, textLayout, geometry,
+                        spanned.getSpanStart(span) until spanned.getSpanEnd(span), resources.displayMetrics.density)
+                    drawListeningFocus(canvas, bounds, span.appearance.shade)
+                }
+            }
             readerNoteMarkers = ReaderNoteMarkers.collect(textLayout, spanned, geometry,
                 readerVisibleLines(canvas, textLayout))
             readerNoteMarkers.forEach { ReaderNoteMarkers.draw(canvas, it.rect, currentTextColor) }
@@ -634,6 +657,14 @@ internal open class RoundedHighlightTextView(context: Context) : ReaderGeometryT
     ) {
         val anchor = readerHandleAnchor(geometry, textLayout, offset, trailing) ?: return
         val radius = resources.displayMetrics.density * 8f
+        if (selectionMagnifier?.isShowing == true) {
+            val line = readerHandleLine(textLayout, offset, trailing)
+            val center = lensTextCenter(textLayout, line)
+            val half = paint.textSize * .5f
+            val edge = resources.displayMetrics.density * .8f
+            canvas.drawRect(anchor.x - edge, center - half, anchor.x + edge, center + half, handlePaint)
+            return
+        }
         canvas.drawRect(anchor.x - 1.5f, anchor.cornerY - 1f, anchor.x + 1.5f, anchor.circleY, handlePaint)
         canvas.drawCircle(anchor.x, anchor.circleY, radius, handlePaint)
     }
@@ -1034,7 +1065,7 @@ internal open class RoundedHighlightTextView(context: Context) : ReaderGeometryT
         val lineBottom = textLayout.getLineBottom(line).toFloat()
         val anchorX = x + totalPaddingLeft - scrollX
         if (!anchorX.isFinite()) return null
-        val anchorY = (lineTop + lineBottom) / 2f + totalPaddingTop - scrollY
+        val anchorY = lensTextCenter(textLayout, line) + totalPaddingTop - scrollY
         return MagnifierAnchor(anchorX, anchorY, (lineBottom - lineTop).coerceAtLeast(0f))
     }
 
@@ -1087,7 +1118,7 @@ internal open class RoundedHighlightTextView(context: Context) : ReaderGeometryT
         val anchorX = if (maxX - minX < 1f) minX else x.coerceIn(minX, maxX)
         val lineTop = textLayout.getLineTop(line).toFloat()
         val lineBottom = textLayout.getLineBottom(line).toFloat()
-        val anchorY = (lineTop + lineBottom) / 2f + totalPaddingTop - scrollY
+        val anchorY = lensTextCenter(textLayout, line) + totalPaddingTop - scrollY
         return MagnifierAnchor(anchorX, anchorY, (lineBottom - lineTop).coerceAtLeast(0f))
     }
 
@@ -1112,7 +1143,7 @@ internal open class RoundedHighlightTextView(context: Context) : ReaderGeometryT
         val lineBottom = textLayout.getLineBottom(line).toFloat()
         val anchorX = x + totalPaddingLeft - scrollX
         if (!anchorX.isFinite()) return null
-        val anchorY = (lineTop + lineBottom) / 2f + totalPaddingTop - scrollY
+        val anchorY = lensTextCenter(textLayout, line) + totalPaddingTop - scrollY
         return MagnifierAnchor(anchorX, anchorY, (lineBottom - lineTop).coerceAtLeast(0f))
     }
 
@@ -1323,7 +1354,9 @@ internal open class RoundedHighlightTextView(context: Context) : ReaderGeometryT
             drawRoundedHighlight(canvas, spanned, textLayout, span, span.color)
         }
         spanned.getSpans(visibleStart, visibleEnd, TtsSentenceHighlightSpan::class.java).forEach { span ->
-            drawTtsSentenceHighlight(canvas, textLayout, span, span.color)
+            readerHighlightPainter.drawTts(canvas, textLayout, spanned,
+                readerDrawingGeometry(textLayout, spanned),
+                spanned.getSpanStart(span), spanned.getSpanEnd(span), span.appearance)
         }
         canvas.restoreToCount(saveCount)
     }
@@ -1351,43 +1384,8 @@ internal open class RoundedHighlightTextView(context: Context) : ReaderGeometryT
             end = spanEnd,
             color = color,
             outline = (span as? ReaderHighlightSpan)?.outline == true,
+            frame = (span as? ReaderHighlightSpan)?.frame == true,
             style = if (span is ReaderHighlightSpan) annotationStyle else ReaderAnnotationStyle.DEFAULT
         )
-    }
-
-    /** 褰撳墠鍙ュ彞 TTS 楂樹寒锛氭暣涓彞瀛愬潡鍏辩敤涓€涓ぇ鍦嗚鐭╁舰锛堣法琛屾暣浣?*/
-    private fun drawTtsSentenceHighlight(
-        canvas: Canvas,
-        textLayout: Layout,
-        span: TtsSentenceHighlightSpan,
-        color: Int
-    ) {
-        if (color ushr 24 == 0) return
-        val spanned = text as? Spanned ?: return
-        val spanStart = spanned.getSpanStart(span).coerceIn(0, spanned.length)
-        val spanEnd = spanned.getSpanEnd(span).coerceIn(spanStart, spanned.length)
-        if (spanStart >= spanEnd) return
-
-        val density = resources.displayMetrics.density
-        val horizontalPadding = 3f * density
-        val cornerRadius = 12f * density
-        val minimumLineGap = 1.5f * density
-        val firstLine = textLayout.getLineForOffset(spanStart)
-        val lastLine = textLayout.getLineForOffset(spanEnd - 1)
-        val top = textLayout.getLineTop(firstLine).toFloat() + minimumLineGap
-        val glyphBottom = textLayout.getLineBaseline(lastLine).toFloat() +
-            textLayout.paint.fontMetrics.descent + 2f * density
-        val bottom = minOf(glyphBottom, textLayout.getLineBottom(lastLine).toFloat() - minimumLineGap)
-        if (bottom <= top) return
-
-        highlightPaint.color = color
-        highlightBounds.set(
-            -horizontalPadding,
-            top,
-            textLayout.width + horizontalPadding,
-            bottom
-        )
-        val radius = minOf(cornerRadius, highlightBounds.height() / 2f)
-        canvas.drawRoundRect(highlightBounds, radius, radius, highlightPaint)
     }
 }

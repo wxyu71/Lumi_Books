@@ -123,7 +123,7 @@ import com.huangder.lumibooks.ui.components.LiquidGlassSwitch
 
 @Composable
 fun TxtEditorScreen(
-    onNavigateBack: (saved: Boolean) -> Unit,
+    onNavigateBack: (saved: Boolean, readingByteOffset: Long?) -> Unit,
     backdrop: Backdrop? = null,
     viewModel: TxtEditorViewModel = hiltViewModel()
 ) {
@@ -334,7 +334,7 @@ fun TxtEditorScreen(
     val hasChanges = viewModel.hasPendingChanges(textFieldValue.text)
     val handleBack: () -> Unit = {
         viewModel.updatePosition(currentCursor(), currentScrollPosition())
-        if (hasChanges) showDiscardDialog = true else onNavigateBack(false)
+        if (hasChanges) showDiscardDialog = true else onNavigateBack(false, null)
     }
     BackHandler(enabled = uiState.sheetMode == null) { handleBack() }
 
@@ -479,7 +479,7 @@ fun TxtEditorScreen(
                         textFieldValue.text,
                         currentCursor(),
                         currentScrollPosition()
-                    ) { structureChanged ->
+                    ) { structureChanged, result ->
                         if (structureChanged) {
                             Toast.makeText(
                                 context,
@@ -487,7 +487,7 @@ fun TxtEditorScreen(
                                 Toast.LENGTH_LONG
                             ).show()
                         }
-                        onNavigateBack(true)
+                        onNavigateBack(result != null, result?.readingByteOffset)
                     }
                 },
                 size = 40.dp,
@@ -661,7 +661,7 @@ fun TxtEditorScreen(
                         Text(stringResource(R.string.cancel))
                     }
                     Button(
-                        onClick = { showDiscardDialog = false; onNavigateBack(false) },
+                        onClick = { showDiscardDialog = false; onNavigateBack(false, null) },
                         modifier = Modifier.weight(1f),
                         shape = AppRoundedCornerShape(50),
                         colors = ButtonDefaults.buttonColors(containerColor = AppColors.Accent)

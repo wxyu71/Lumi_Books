@@ -44,19 +44,108 @@ import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 
+/**
+ * Foreign-language mode hooks of the dictionary sheet. [autoRecord] adds every looked-up word
+ * to the vocabulary book; otherwise the sheet offers a manual "add" action behind [requireAccess].
+ */
+class DictionaryVocabularyOptions(
+    val autoRecord: Boolean,
+    val lookupContext: () -> com.huangder.lumibooks.vocabulary.VocabularyLookupContext,
+    val requireAccess: ((() -> Unit) -> Unit),
+    val onOpenVocabulary: () -> Unit
+)
+
 @Composable
 fun LocalDictionarySheet(query: String?, glassBackdrop: Backdrop?, forceSolid: Boolean,
     onDismiss: () -> Unit, onExternal: () -> Unit, onWebSearch: () -> Unit,
+    vocabulary: DictionaryVocabularyOptions? = null,
     viewModel: DictionaryViewModel = hiltViewModel()) {
     if (query == null) return
     val result by viewModel.lookup.collectAsState()
     val translation by viewModel.translation.collectAsState()
+    val personalEntries by viewModel.personalEntries.collectAsState(initial = emptyList())
+    val personalKey = remember(query) { personalDictionaryKey(query) }
+    val personalEntry = personalEntries.firstOrNull { it.normalized == personalKey }
+    var personalEditor by remember(query) { mutableStateOf<Pair<String, String?>?>(null) }
     LaunchedEffect(query) { viewModel.search(query) }
     DisposableEffect(Unit) { onDispose { viewModel.stopSearch() } }
+    val vocabularyBar: (@Composable () -> Unit)? = vocabulary?.let { options ->
+        rememberDictionaryVocabularyBar(query, result, translation, options)
+    }
+    val editPersonalEntry = if (personalKey == null) null else {
+        {
+            personalEditor = (personalEntry?.headword ?: query.trim().replace(Regex("\\s+"), " ")) to personalEntry?.definition
+        }
+    }
     LocalDictionarySheetContent(query, result, glassBackdrop, forceSolid, onDismiss, onExternal, onWebSearch,
-        translation = translation, onRetryTranslation = viewModel::retryTranslation) { descriptors, popupBackdrop, dismiss ->
+        translation = translation, onRetryTranslation = viewModel::retryTranslation,
+        vocabularyBar = vocabularyBar, editPersonalEntry = editPersonalEntry,
+        showingPersonalEditor = personalEditor != null) { descriptors, popupBackdrop, dismiss ->
         DictionarySourceDialog(descriptors, viewModel.repository, backdrop = popupBackdrop ?: glassBackdrop, onDismiss = dismiss)
     }
+    personalEditor?.let { (headword, definition) ->
+        PersonalDictionaryEditor(headword, definition, onDismiss = { personalEditor = null }, onSave = viewModel::savePersonalEntry)
+    }
+}
+
+/** Records the lookup once per query (re-searches after dictionary changes must not count twice). */
+@Composable
+private fun rememberDictionaryVocabularyBar(
+    query: String,
+    result: DictionaryLookupResult?,
+    translation: com.huangder.lumibooks.translation.TranslationState,
+    options: DictionaryVocabularyOptions
+): (@Composable () -> Unit)? {
+    val vocabularyViewModel: com.huangder.lumibooks.vocabulary.VocabularyReaderViewModel = hiltViewModel()
+    val receipt by vocabularyViewModel.receipt.collectAsState()
+    val key = remember(query) { com.huangder.lumibooks.vocabulary.WordMatcher.vocabularyKey(query) }
+    var recordedQuery by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(query) { if (recordedQuery != query) vocabularyViewModel.clearReceipt() }
+    LaunchedEffect(query, result, options.autoRecord) {
+        val lookup = result ?: return@LaunchedEffect
+        val hasPersonalResult = lookup.results.any { it.dictionary.id == PERSONAL_DICTIONARY_ID }
+        if (options.autoRecord && key != null && recordedQuery != query && (!lookup.queryBlocked || hasPersonalResult)) {
+            recordedQuery = query
+            vocabularyViewModel.record(query, lookup, options.lookupContext())
+        }
+    }
+    val current = receipt?.takeIf { it.normalized == key }
+    LaunchedEffect(translation, current) {
+        val text = (translation as? com.huangder.lumibooks.translation.TranslationState.Success)?.text
+        if (text != null && current != null) vocabularyViewModel.applyAiFallback(current.normalized, text)
+    }
+    if (key == null) return null
+    return {
+        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (current != null) {
+                ControlIcon(AppIcons.Check, null, Modifier.size(16.dp), tint = AppColors.Accent)
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.dictionary_vocabulary_added), fontSize = AppType.BodySmall,
+                    color = AppColors.TextSecondary, modifier = Modifier.weight(1f))
+                // recordedQuery stays set: a later re-search of the same query must not re-add the word.
+                DictionaryVocabularyChip(stringResource(R.string.dictionary_vocabulary_undo)) {
+                    vocabularyViewModel.undo(current)
+                }
+                Spacer(Modifier.width(8.dp))
+                DictionaryVocabularyChip(stringResource(R.string.dictionary_vocabulary_open), options.onOpenVocabulary)
+            } else if (!options.autoRecord && result != null) {
+                Spacer(Modifier.weight(1f))
+                DictionaryVocabularyChip(stringResource(R.string.dictionary_vocabulary_add)) {
+                    options.requireAccess {
+                        recordedQuery = query
+                        vocabularyViewModel.record(query, result, options.lookupContext())
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DictionaryVocabularyChip(label: String, onClick: () -> Unit) {
+    Text(label, fontSize = AppType.BodySmall, fontWeight = FontWeight.SemiBold, color = AppColors.Accent,
+        modifier = Modifier.clip(AppRoundedCornerShape(12.dp)).background(AppColors.Accent.copy(alpha = 0.12f))
+            .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 6.dp))
 }
 
 @Composable
@@ -64,6 +153,9 @@ internal fun LocalDictionarySheetContent(query: String, result: DictionaryLookup
     onDismiss: () -> Unit, onExternal: () -> Unit, onWebSearch: () -> Unit,
     translation: com.huangder.lumibooks.translation.TranslationState = com.huangder.lumibooks.translation.TranslationState.Hidden,
     onRetryTranslation: () -> Unit = {},
+    vocabularyBar: (@Composable () -> Unit)? = null,
+    editPersonalEntry: (() -> Unit)? = null,
+    showingPersonalEditor: Boolean = false,
     sourceDialog: @Composable (List<DictionaryDescriptor>, Backdrop?, () -> Unit) -> Unit) {
     val context = LocalContext.current
     var detailId by remember(query) { mutableStateOf<String?>(null) }
@@ -84,7 +176,7 @@ internal fun LocalDictionarySheetContent(query: String, result: DictionaryLookup
     // back keeps progress at 1 until its UI is removed; level two stays in the
     // same sheet, so the level-one container must receive a fresh progress value.
     val backProgress = key(detailId) {
-        ConfigurableBottomSheetBackHandler(enabled = !showSource) {
+        ConfigurableBottomSheetBackHandler(enabled = !showSource && !showingPersonalEditor) {
             if (detailId != null) detailId = null else closing = true
         }
     }
@@ -110,12 +202,30 @@ internal fun LocalDictionarySheetContent(query: String, result: DictionaryLookup
                         onClose = { closing = true }, onBack = if (pageId != null) ({ detailId = null }) else null,
                         backContentDescription = stringResource(R.string.dictionary_back_results),
                         actions = {
-                            if (pageId != null) LiquidGlassIconButton(imageVector = AppIcons.X,
-                                contentDescription = stringResource(R.string.close), onClick = { closing = true }, size = 44.dp)
+                            if (result != null && editPersonalEntry != null &&
+                                (pageId == null || pageId == PERSONAL_DICTIONARY_ID)) {
+                                LiquidGlassButton(
+                                    onClick = editPersonalEntry,
+                                    modifier = Modifier.height(44.dp),
+                                    tintedColor = if (LocalAppTheme.current == "liquid_glass") null else AppColors.BgGray,
+                                    contentColor = AppColors.TextPrimary
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.personal_dictionary_add_entry),
+                                        fontSize = AppType.BodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                }
+                            } else if (pageId != null) {
+                                LiquidGlassIconButton(imageVector = AppIcons.X, size = 44.dp,
+                                    contentDescription = stringResource(R.string.close), onClick = { closing = true })
+                            }
                         }
                     )
                 }
             Spacer(Modifier.height(12.dp))
+            if (detailId == null) vocabularyBar?.invoke()
             if (result == null) LinearProgressIndicator(Modifier.fillMaxWidth())
             AnimatedContent(targetState = detailId, modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds(),
                 transitionSpec = { dictionaryPageTransition(initialState != null, targetState != null, motion).using(null) },
@@ -166,14 +276,17 @@ internal fun LocalDictionarySheetContent(query: String, result: DictionaryLookup
                 } else {
                     val selected = result?.results?.firstOrNull { it.dictionary.id == pageId }
                     LazyColumn(Modifier.fillMaxSize(), state = detailState, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(selected?.entries.orEmpty(), key = { it.id }) { entry -> DictionaryEntryContent(entry) }
+                        val isPersonal = pageId == PERSONAL_DICTIONARY_ID
+                        items(selected?.entries.orEmpty(), key = { it.id }) { entry ->
+                            DictionaryEntryContent(entry, numberSenses = !isPersonal)
+                        }
                         if (selected?.partiallyFiltered == true && selected.entries.none { it.partiallyFiltered }) item {
                             Text(stringResource(R.string.dictionary_partial_filtered), fontSize = AppType.Caption, color = AppColors.TextSecondary)
                         }
                         if (result != null && selected == null) item {
                             Text(stringResource(R.string.dictionary_all_filtered), color = AppColors.TextSecondary)
                         }
-                        item { DictionaryDisclaimerFooter { showSource = true } }
+                        if (!isPersonal) item { DictionaryDisclaimerFooter { showSource = true } }
                     }
                 }
             }
@@ -181,7 +294,7 @@ internal fun LocalDictionarySheetContent(query: String, result: DictionaryLookup
     }
     if (showSource) {
         val descriptors = detail?.let { listOf(it.dictionary) }
-            ?: result?.results?.map { it.dictionary }.orEmpty()
+            ?: result?.results?.map { it.dictionary }?.filter { it.id != PERSONAL_DICTIONARY_ID }.orEmpty()
         sourceDialog(descriptors, popupBackdrop.takeIf { capturePopupBackdrop }) { showSource = false }
     }
 }
@@ -211,7 +324,7 @@ private fun DictionaryAction(text: String, icon: ImageVector, action: () -> Unit
 }
 
 @Composable
-private fun DictionaryEntryContent(entry: DictionaryEntry) {
+internal fun DictionaryEntryContent(entry: DictionaryEntry, numberSenses: Boolean = true) {
     val context = LocalContext.current
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(entry.headword, fontSize = AppType.Section, fontWeight = FontWeight.Bold, color = AppColors.TextPrimary)
@@ -219,7 +332,8 @@ private fun DictionaryEntryContent(entry: DictionaryEntry) {
         if (entry.kind.isNotBlank()) Text(entry.kind, color = AppColors.TextSecondary, fontSize = AppType.Caption)
         entry.senses.forEachIndexed { index, sense ->
             if (sense.partOfSpeech.isNotBlank()) Text(sense.partOfSpeech, color = AppColors.TextSecondary, fontSize = AppType.BodySmall)
-            Text("${index + 1}. ${sense.definition}", color = AppColors.TextPrimary, fontSize = AppType.Body)
+            Text(if (numberSenses) "${index + 1}. ${sense.definition}" else sense.definition,
+                color = AppColors.TextPrimary, fontSize = AppType.Body)
             sense.examples.forEach { example ->
                 Column(Modifier.padding(start = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(example.text, color = AppColors.TextPrimary, fontSize = AppType.BodySmall)

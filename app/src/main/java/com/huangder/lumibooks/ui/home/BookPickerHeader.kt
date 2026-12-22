@@ -1,5 +1,6 @@
 package com.huangder.lumibooks.ui.home
 
+import com.huangder.lumibooks.ui.components.GlassActionRow
 import com.huangder.lumibooks.ui.icons.ControlIcon
 
 import androidx.compose.foundation.background
@@ -10,7 +11,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -31,6 +31,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.huangder.lumibooks.R
+import com.huangder.lumibooks.ui.components.AppLoadingIndicator
 import com.huangder.lumibooks.ui.components.LiquidGlassIconButton
 import com.huangder.lumibooks.ui.components.LiquidGlassSurface
 import com.huangder.lumibooks.ui.icons.AppIcons
@@ -82,7 +83,7 @@ internal fun BookPickerHeader(
                     .height(44.dp)
             )
             Spacer(Modifier.width(AppSpace.sm))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            GlassActionRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 sortControl()
                 LiquidGlassIconButton(
                     imageVector = if (layoutMode == 1) AppIcons.List else AppIcons.SquaresFour,
@@ -97,11 +98,7 @@ internal fun BookPickerHeader(
                 if (isScanning) {
                     Box(modifier = Modifier.size(44.dp).clip(CircleShape).background(AppColors.BgGray),
                         contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            color = AppColors.Accent,
-                            strokeWidth = 2.dp
-                        )
+                        AppLoadingIndicator(size = 28.dp, background = AppColors.BgGray)
                     }
                 } else {
                     LiquidGlassIconButton(

@@ -12,7 +12,6 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.animation.DecelerateInterpolator
-import android.view.animation.LinearInterpolator
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.TextView
@@ -53,16 +52,18 @@ import kotlin.math.abs
 class FloatingSubtitleOverlayController @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val dataStoreManager: DataStoreManager,
-    private val ttsController: TtsController,
+    private val lazyTtsController: dagger.Lazy<TtsController>,
     private val bookRepository: BookRepository,
     private val notificationManager: TtsNotificationManager
 ) {
+    private val ttsController: TtsController
+        get() = lazyTtsController.get()
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val windowManager = context.getSystemService(WindowManager::class.java)
 
     private var started = false
     private var appInForeground = false
-    private var readerVisible = false
     private var previewActive = false
     private var persistedSettings = FloatingSubtitleSettings()
     private var previewSettings: FloatingSubtitleSettings? = null
@@ -71,15 +72,12 @@ class FloatingSubtitleOverlayController @Inject constructor(
     private var subtitleText: String? = null
     private var upcomingText: String? = null
     private var spokenRange: TtsTextSegment? = null
-    private var speechRate = 1f
     private var motionReduced = false
     private var scrollRestartPending = false
     /** Advances the visible part of the sentence at an estimated pace until the engine reports ranges. */
-    private var estimateAnimator: ValueAnimator? = null
     private var scrollAnimator: ValueAnimator? = null
     private var scrollTarget = -1
     /** True once the engine reported a range inside the displayed sentence. */
-    private var progressDriven = false
 
     private val _overlayLocked = MutableStateFlow(false)
     /** True while a locked (touch-through) overlay is on screen; the notification offers to unlock it. */
@@ -130,20 +128,18 @@ class FloatingSubtitleOverlayController @Inject constructor(
             }
         }
         scope.launch {
-            // Whole sentences follow the engine's start callback, so the text can no longer lag
-            // behind or skip the way word-range driven clauses did with coarse engine callbacks.
             combine(
                 dataStoreManager.floatingSubtitleSettings,
                 ttsController.playbackState,
-                ttsController.currentUtterance,
-                ttsController.upcomingUtterance,
+                ttsController.subtitleFrame,
                 dataStoreManager.motionPreference
-            ) { settings, state, utterance, upcoming, motionPreference ->
+            ) { settings, state, subtitle, motionPreference ->
                 OverlaySnapshot(
                     settings = settings,
                     playbackState = state,
-                    utterance = utterance,
-                    upcoming = upcoming,
+                    position = subtitle.position,
+                    utterance = subtitle.current,
+                    upcoming = subtitle.next,
                     motionReduced = motionPreference == REDUCED_MOTION_VALUE
                 )
             }
@@ -151,27 +147,17 @@ class FloatingSubtitleOverlayController @Inject constructor(
                 .collect { snapshot ->
                     val textChanged = snapshot.utterance != subtitleSegment
                     val motionChanged = snapshot.motionReduced != motionReduced
-                    val stateChanged = snapshot.playbackState != playbackState
                     persistedSettings = snapshot.settings
                     playbackState = snapshot.playbackState
                     subtitleSegment = snapshot.utterance
                     subtitleText = snapshot.utterance?.text
                     upcomingText = snapshot.upcoming?.text
                     motionReduced = snapshot.motionReduced
-                    if (textChanged) progressDriven = false
                     if (textChanged || motionChanged) scrollRestartPending = true
+                    spokenPosition = snapshot.position
                     reconcile(animateText = textChanged)
-                    if (stateChanged && !scrollRestartPending) syncEstimateWithPlayback()
+                    if (!scrollRestartPending) applySpokenProgress()
                 }
-        }
-        scope.launch {
-            ttsController.currentSentence.collect { range ->
-                spokenRange = range
-                applySpokenProgress()
-            }
-        }
-        scope.launch {
-            ttsController.speechRate.collect { speechRate = it }
         }
         scope.launch {
             // Locked overlays ignore every touch; keep a way back out in the notification shade.
@@ -181,7 +167,9 @@ class FloatingSubtitleOverlayController @Inject constructor(
         }
     }
 
+    private var spokenPosition = 0
     private data class OverlaySnapshot(
+        val position: Int,
         val settings: FloatingSubtitleSettings,
         val playbackState: TtsPlaybackState,
         val utterance: TtsTextSegment?,
@@ -205,12 +193,8 @@ class FloatingSubtitleOverlayController @Inject constructor(
         reconcile()
     }
 
-    fun setReaderVisible(visible: Boolean) {
-        readerVisible = visible
-        reconcile()
-    }
-
     fun setPreviewActive(active: Boolean) {
+        if (active) start()
         previewActive = active
         if (!active) previewSettings = null
         reconcile()
@@ -234,12 +218,15 @@ class FloatingSubtitleOverlayController @Inject constructor(
     }
 
     private fun reconcile(animateText: Boolean = false) {
+        if (!started) return
         val settings = effectiveSettings()
-        val canDraw = Settings.canDrawOverlays(context)
-        val shouldShowForPlayback = (!appInForeground || !readerVisible) &&
-            settings.enabled &&
-            playbackState != TtsPlaybackState.IDLE
-        val shouldShow = canDraw && (previewActive || shouldShowForPlayback)
+        val shouldShow = shouldShowFloatingSubtitle(
+            canDrawOverlays = Settings.canDrawOverlays(context),
+            previewActive = previewActive,
+            appInForeground = appInForeground,
+            enabled = settings.enabled,
+            playbackState = playbackState
+        )
         if (!shouldShow) {
             removeOverlay()
             return
@@ -552,17 +539,15 @@ class FloatingSubtitleOverlayController @Inject constructor(
 
     private fun safeDisplayBounds(): Rect {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val metrics = windowManager.maximumWindowMetrics
+            val metrics = windowManager.currentWindowMetrics
             val bounds = Rect(metrics.bounds)
             val insets = metrics.windowInsets.getInsetsIgnoringVisibility(
                 WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
             )
-            return Rect(
-                bounds.left + insets.left,
-                bounds.top + insets.top,
-                bounds.right - insets.right,
-                bounds.bottom - insets.bottom
-            )
+            // TOP/START offsets are relative to the frame already fitted by WindowManager.
+            return Rect(0, 0,
+                (bounds.width() - insets.left - insets.right).coerceAtLeast(1),
+                (bounds.height() - insets.top - insets.bottom).coerceAtLeast(1))
         }
         @Suppress("DEPRECATION")
         val metrics = context.resources.displayMetrics
@@ -592,7 +577,7 @@ class FloatingSubtitleOverlayController @Inject constructor(
         cancelSubtitleScroll(reset = true)
         view.doOnLayout { laidOutView ->
             if (overlayRegistered && subtitleView === laidOutView) {
-                if (progressDriven) applySpokenProgress() else startEstimate(laidOutView as TextView)
+                applySpokenProgress()
             }
         }
     }
@@ -600,60 +585,8 @@ class FloatingSubtitleOverlayController @Inject constructor(
     /** Keeps the position the engine reports in view (line paging in lyrics, sideways in the bar). */
     private fun applySpokenProgress() {
         val view = overlayView ?: return
-        val position = subtitleSpokenPosition(subtitleSegment, spokenRange) ?: return
-        if (!progressDriven) {
-            progressDriven = true
-            estimateAnimator?.cancel()
-            estimateAnimator = null
-        }
+        val position = spokenPosition
         followPosition(view.subtitle, position, animate = true)
-    }
-
-    /**
-     * Engines without range callbacks still need long sentences to advance. Move through the text
-     * at the speech rate's estimated pace; real ranges take over as soon as they arrive.
-     */
-    private fun startEstimate(view: TextView) {
-        estimateAnimator?.cancel()
-        estimateAnimator = null
-        if (progressDriven || subtitleSegment == null || playbackState == TtsPlaybackState.IDLE) return
-        val overlay = overlayView ?: return
-        if (motionReduced && overlay.currentStyle == FloatingSubtitleStyle.BAR) return
-        val length = view.text?.length ?: 0
-        val duration = subtitleEstimatedDurationMs(view.text?.toString().orEmpty(), speechRate)
-        if (length <= 0 || duration <= 0L || !needsFollowing(view)) return
-        estimateAnimator = ValueAnimator.ofInt(0, length).apply {
-            this.duration = duration
-            interpolator = LinearInterpolator()
-            addUpdateListener { animator ->
-                if (subtitleView === view) {
-                    followPosition(view, animator.animatedValue as Int,
-                        animate = overlay.currentStyle == FloatingSubtitleStyle.LYRICS)
-                }
-            }
-            start()
-            if (playbackState != TtsPlaybackState.PLAYING) pause()
-        }
-    }
-
-    private fun syncEstimateWithPlayback() {
-        val animator = estimateAnimator ?: return
-        when (playbackState) {
-            TtsPlaybackState.PLAYING -> if (animator.isPaused) animator.resume()
-            TtsPlaybackState.IDLE -> { animator.cancel(); estimateAnimator = null }
-            else -> if (!animator.isPaused) animator.pause()
-        }
-    }
-
-    private fun needsFollowing(view: TextView): Boolean {
-        val textLayout = view.layout ?: return false
-        return if (overlayView?.currentStyle == FloatingSubtitleStyle.LYRICS) {
-            textLayout.lineCount > FloatingSubtitleView.LYRICS_VISIBLE_LINES
-        } else textLayout.lineCount > 0 && subtitleScrollDistancePx(
-            textWidthPx = kotlin.math.ceil(textLayout.getLineWidth(0).toDouble()).toInt(),
-            viewWidthPx = view.width,
-            horizontalPaddingPx = view.paddingLeft + view.paddingRight
-        ) > 0
     }
 
     /** Scrolls so the character at [position] is visible: by line in lyrics, sideways in the bar. */
@@ -696,8 +629,6 @@ class FloatingSubtitleOverlayController @Inject constructor(
     }
 
     private fun cancelSubtitleScroll(reset: Boolean) {
-        estimateAnimator?.cancel()
-        estimateAnimator = null
         scrollAnimator?.cancel()
         scrollAnimator = null
         scrollTarget = -1
@@ -715,6 +646,22 @@ class FloatingSubtitleOverlayController @Inject constructor(
         /** Below Android 12's default maximum obscuring opacity, so touches pass through. */
         const val LOCKED_ALPHA = 0.8f
     }
+}
+
+/**
+ * Inside the app, listening is surfaced by the home mini player (and the reader itself), so the
+ * cross-app subtitle window only appears once the user leaves the app. Settings previews always show.
+ */
+internal fun shouldShowFloatingSubtitle(
+    canDrawOverlays: Boolean,
+    previewActive: Boolean,
+    appInForeground: Boolean,
+    enabled: Boolean,
+    playbackState: TtsPlaybackState
+): Boolean {
+    if (!canDrawOverlays) return false
+    if (previewActive) return true
+    return !appInForeground && enabled && playbackState != TtsPlaybackState.IDLE
 }
 
 /** Position of the spoken sentence within its chapter (or PDF page), matching the full-screen player. */
