@@ -163,6 +163,51 @@ class UpdateCheckerTest {
     }
 
     @Test
+    fun `legacy channel values cannot switch the Community release stream`() {
+        for (stored in listOf(null, "stable", "beta", "nightly")) {
+            assertEquals(UpdateChecker.Channel.BETA, UpdateChecker.Channel.fromStorage(stored))
+        }
+        val published = UpdateChecker.selectLatestPublishedBeta(
+            JSONArray().put(betaRelease("v2.3.12-beta.8"))
+        )!!
+        val config = UpdateChecker.UpdateConfig(
+            latestVersion = published.version,
+            latestVersionCode = 0,
+            releaseUrl = published.releaseUrl,
+            updateTitle = "", updateMessage = "", changelog = published.notes,
+            forceUpdateBelowVersionCode = 0, termsVersion = 0, privacyVersion = 0, notice = null
+        )
+        for (channel in UpdateChecker.Channel.entries) {
+            val available = UpdateChecker.evaluate(config, "2.3.12-beta.7", 25, 0, 0, channel)
+            assertTrue(available.hasAppUpdate)
+            assertTrue(available.isBeta)
+            assertEquals("2.3.12-beta.8", available.appVersion)
+            assertEquals(published.releaseUrl, available.releaseUrl)
+            assertFalse(UpdateChecker.evaluate(config, "2.3.12-beta.8", 26, 0, 0, channel).hasAppUpdate)
+            assertFalse(UpdateChecker.evaluate(config, "2.3.12-beta.9", 27, 0, 0, channel).hasAppUpdate)
+        }
+    }
+
+    @Test
+    fun `official manifest or incomplete release cannot advertise a Community download`() {
+        val validTag = "v2.3.12-beta.8"
+        val officialAsset = JSONObject().put("name", "app-universal-release.apk")
+            .put("state", "uploaded").put("size", 1000)
+        val incorrect = betaRelease(validTag, withApk = false)
+        incorrect.getJSONArray("assets").put(officialAsset)
+        assertNull(UpdateChecker.selectLatestPublishedBeta(JSONArray().put(incorrect)))
+        val valid = betaRelease(validTag)
+        val asset = valid.getJSONArray("assets").getJSONObject(0)
+        asset.put("state", "new")
+        assertNull(UpdateChecker.selectLatestPublishedBeta(JSONArray().put(valid)))
+        asset.put("state", "uploaded").put("size", 0)
+        assertNull(UpdateChecker.selectLatestPublishedBeta(JSONArray().put(valid)))
+        assertNull(UpdateChecker.selectLatestPublishedBeta(JSONArray().put(betaRelease("Glow-beta1"))))
+        assertNull(UpdateChecker.selectLatestPublishedBeta(JSONArray().put(betaRelease(validTag, draft = true))))
+        assertNull(UpdateChecker.selectLatestPublishedBeta(JSONArray().put(betaRelease(validTag, prerelease = false))))
+    }
+
+    @Test
     fun `published beta requires correct signed community asset and is numerically ordered`() {
         val releases = JSONArray()
             .put(betaRelease("v2.3.12-beta.2", withApk = false))
@@ -188,6 +233,30 @@ class UpdateCheckerTest {
         assertTrue(evaluateAppUpdate("2.3.12", "2.3.12-beta.2"))
         assertFalse(evaluateAppUpdate("2.3.12-beta.2", "2.3.12"))
         assertTrue(evaluateAppUpdate("2.3.13-beta.1", "2.3.12"))
+    }
+
+    @Test
+    fun `selects matching ARM asset and rejects incomplete ARM publication`() {
+        val tag = "v2.3.12-beta.8"
+        val release = betaRelease(tag, withApk = false)
+        val assets = release.getJSONArray("assets")
+        fun add(name: String) {
+            assets.put(JSONObject().put("name", name).put("state", "uploaded").put("size", 1000))
+        }
+        add("Lumi-Community-$tag-arm64-v8a.apk")
+        val releases = JSONArray().put(release)
+        assertNull(UpdateChecker.selectLatestPublishedBeta(releases, listOf("arm64-v8a")))
+        add("Lumi-Community-$tag-armeabi-v7a.apk")
+        add("SHA256SUMS.txt")
+        val base = "https://github.com/wxyu71/Lumi_Books/releases"
+        for (abi in listOf("arm64-v8a", "armeabi-v7a")) {
+            assertEquals("$base/download/$tag/Lumi-Community-$tag-$abi.apk",
+                UpdateChecker.selectLatestPublishedBeta(releases, listOf(abi))!!.releaseUrl)
+        }
+        assertEquals("$base/tag/$tag",
+            UpdateChecker.selectLatestPublishedBeta(releases, listOf("x86_64"))!!.releaseUrl)
+        assertEquals("$base/download/$tag/Lumi-Community-$tag-arm64-v8a.apk",
+            UpdateChecker.selectLatestPublishedBeta(releases, listOf("arm64-v8a", "armeabi-v7a"))!!.releaseUrl)
     }
 
     private fun betaRelease(

@@ -9,8 +9,10 @@ import com.huangder.lumibooks.util.localDateChanges
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import java.time.LocalDate
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
 
 data class DailyReading(val date: String, val duration: Long, val dayOfWeek: String)
 
@@ -18,7 +20,8 @@ internal data class StatisticsUiState(
     val selection: StatisticsSelection = StatisticsSelection(),
     val insights: ReadingInsights? = null,
     val comparison: PeriodComparison? = null,
-    val error: String? = null
+    val error: String? = null,
+    val charts: StatisticsCharts? = null
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -47,6 +50,7 @@ internal class StatisticsViewModel private constructor(
     }
 
     private val selection = MutableStateFlow(StatisticsSelection())
+    private var publishedSelection = selection.value
     val uiState: StateFlow<StatisticsUiState> = combine(selection, dates, dailyGoals) { selected, today, goal ->
         Triple(selected, today, goal)
     }.flatMapLatest { (selected, today, goal) ->
@@ -55,17 +59,24 @@ internal class StatisticsViewModel private constructor(
             readingRepository.getTotalDurationBetweenDates(pairs.first.start.readingDate(), pairs.first.endInclusive.readingDate()),
             readingRepository.getTotalDurationBetweenDates(pairs.second.start.readingDate(), pairs.second.endInclusive.readingDate())
         ) { current, previous -> PeriodComparison(pairs.first, pairs.second, current ?: 0, previous ?: 0) }
-        // A slow/empty comparison query must never block the main reading
-        // insights. Show the primary statistics first; enrich when ready.
-        combineStatisticsResults(
-            selected,
-            observeReadingInsights(readingRepository, bookRepository, selected.range(today), today, goal,
-                selected.scope == StatisticsScope.ALL),
-            comparison
-        )
-            .onStart { emit(StatisticsUiState(selected)) }
+        val insights = observeReadingInsights(readingRepository, bookRepository, selected.range(today), today, goal,
+            selected.scope == StatisticsScope.ALL)
+        val prepared = insights.map { it to prepareStatisticsCharts(selected, it, today) }
+            .flowOn(Dispatchers.Default)
+        combine(prepared, comparison.onStart { emit(null) }) { (data, charts), compared ->
+            StatisticsUiState(selected, data, compared, charts = charts)
+        }
+            // Reopening the same period can use the retained snapshot while Room reconnects.
+            .onStart { if (selected != publishedSelection) emit(StatisticsUiState(selected)) }
             .catch { emit(StatisticsUiState(selected, error = it.message ?: "")) }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), StatisticsUiState())
+    }.onEach { publishedSelection = it.selection }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), StatisticsUiState())
+
+    fun prepare() {
+        viewModelScope.launch { uiState.first { it.insights != null || it.error != null } }
+    }
+
+    fun selectedReportPeriod(today: LocalDate = LocalDate.now()) = selection.value.reportPeriod(today)
 
     fun selectScope(scope: StatisticsScope) { selection.update { it.copy(scope = scope) } }
     fun shift(delta: Int) { selection.update { it.shift(delta, LocalDate.now()) } }

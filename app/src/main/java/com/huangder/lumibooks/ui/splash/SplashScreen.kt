@@ -18,7 +18,11 @@ private val NeutralLight = Color(0xFFF6F7FA)
 private val NeutralDark = Color(0xFF0E1014)
 
 @Composable
-fun SplashScreen(isDark: Boolean, @Suppress("UNUSED_PARAMETER") iconStyle: String) {
+fun SplashScreen(
+    isDark: Boolean,
+    @Suppress("UNUSED_PARAMETER") iconStyle: String,
+    modifier: Modifier = Modifier
+) {
     val trace = com.huangder.lumibooks.util.diagnostics.startupTraceModifier("app_splash")
 
     // Community builds never use the legacy Classic splash artwork because its baked-in
@@ -26,7 +30,7 @@ fun SplashScreen(isDark: Boolean, @Suppress("UNUSED_PARAMETER") iconStyle: Strin
     // same live wordmark, so the first rendered app frame is always "LUMI Community".
     CompositionLocalProvider(LocalIsDarkTheme provides isDark) {
         Box(
-            modifier = Modifier
+            modifier = modifier
                 .fillMaxSize()
                 .then(trace)
                 .background(if (isDark) NeutralDark else NeutralLight),

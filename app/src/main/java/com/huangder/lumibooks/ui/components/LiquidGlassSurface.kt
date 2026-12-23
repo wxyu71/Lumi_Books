@@ -41,6 +41,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.shadow
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -161,6 +162,8 @@ internal fun Modifier.liquidGlassBackdrop(
     controlEdge: Boolean = false,
     controlEdgeColor: Color = tintColor ?: contentScrimColor,
     controlEdgeForceCanvas: Boolean = false,
+    floatingGlass: FloatingGlass? = null,
+    nestedControl: Boolean = false,
     blurBoostPxProvider: (() -> Float)? = null
 ): Modifier {
     val lensSupported = Build.VERSION.SDK_INT >= 33 && !reduceTransparency && supportsLiquidGlassLens(lensShape)
@@ -170,6 +173,7 @@ internal fun Modifier.liquidGlassBackdrop(
     } else {
         Color.White.copy(alpha = 0.32f - transparency * 0.28f)
     }
+    val wash = floatingGlass?.wash(transparency, isDark)
     val glassModifier = drawBackdrop(
         backdrop = backdrop,
         // The lens library only accepts rounded rectangular/corner-based shapes. A G2
@@ -186,12 +190,15 @@ internal fun Modifier.liquidGlassBackdrop(
             val basePadding = padding
             refractionState.render(
                 supported = lensSupported,
-                normalBlurPx = liquidGlassBlurRadius(transparency).dp.toPx() + effectiveBlurBoostPx,
+                normalBlurPx = (floatingGlass?.blurRadius(transparency)
+                    ?: liquidGlassBlurRadius(transparency).dp).toPx() + effectiveBlurBoostPx,
                 fallbackBlurPx = fallbackBlurRadius.toPx() + effectiveBlurBoostPx,
                 resetEffects = { renderEffect = baseEffect; padding = basePadding },
                 blur = { radius -> blur(radius) },
                 refract = {
-                    if (buttonInteraction) {
+                    if (floatingGlass != null) {
+                        lens(floatingGlass.lensHeight.toPx(), floatingGlass.lensAmount.toPx())
+                    } else if (buttonInteraction) {
                         lens(12.dp.toPx(), 24.dp.toPx())
                     } else {
                         lens(
@@ -232,26 +239,29 @@ internal fun Modifier.liquidGlassBackdrop(
         } else {
             null
         },
-        shadow = {
-            Shadow(
-                radius = shadowRadius + 4.dp * pressProgress,
-                alpha = if (buttonInteraction) 0f else {
-                    shadowAlpha + pressProgress * pressedShadowAlpha
-                }
-            )
+        // The outer surface already casts the shadow for embedded controls.
+        shadow = if (floatingGlass != null && nestedControl) null else {
+            {
+                floatingGlass?.shadow ?: Shadow(
+                    radius = shadowRadius + 4.dp * pressProgress,
+                    alpha = if (buttonInteraction) 0f else shadowAlpha + pressProgress * pressedShadowAlpha
+                )
+            }
         },
-        innerShadow = {
-            InnerShadow(
-                radius = 4.dp + 2.dp * pressProgress,
-                alpha = if (buttonInteraction) 0f else 0.04f + pressProgress * 0.08f
-            )
+        innerShadow = if (floatingGlass != null) null else {
+            {
+                InnerShadow(
+                    radius = 4.dp + 2.dp * pressProgress,
+                    alpha = if (buttonInteraction) 0f else 0.04f + pressProgress * 0.08f
+                )
+            }
         },
         onDrawSurface = {
-            drawRect(surfaceColor)
+            if (wash != null) drawRect(wash) else drawRect(surfaceColor)
             if (tintColor != null) {
                 drawRect(tintColor, blendMode = BlendMode.Hue)
                 drawRect(tintColor.copy(alpha = 0.75f))
-            } else if (contentScrimColor.alpha > 0f) {
+            } else if (wash == null && contentScrimColor.alpha > 0f) {
                 drawRect(
                     Brush.verticalGradient(
                         colors = listOf(
@@ -269,7 +279,7 @@ internal fun Modifier.liquidGlassBackdrop(
     // Kyant's highlight shader only understands CornerBasedShape. Keep custom G2 paths on
     // the same single 0.5dp outline without layering a second border over normal shapes.
     return if (controlEdge) {
-        glassModifier.liquidGlassControlEdge(shape, controlEdgeColor, isDark, controlEdgeForceCanvas)
+        glassModifier.liquidGlassControlEdge(shape, controlEdgeColor, isDark, controlEdgeForceCanvas, floatingGlass != null)
     } else if (nativeOutlineSupported) {
         glassModifier
     } else {
@@ -318,17 +328,27 @@ fun Modifier.liquidGlassSheetSurface(
             )
 
         if (activeBackdrop != null && !forceFallback) {
-            floatingSurface.liquidGlassBackdrop(
-                backdrop = activeBackdrop,
-                shape = floatingShape,
-                isDark = isDark,
-                transparency = sheetTransparency,
-                reduceTransparency = LocalReduceTransparency.current,
-                fallbackBlurRadius = AppPresentation.OverlayFallbackBlur,
-                refractionState = refractionState,
-                contentScrimColor = fallbackColor.copy(alpha = scrimAlpha),
-                contrastScrimColor = contrastScrim,
-                scaleOnPress = false
+            val reduceTransparency = LocalReduceTransparency.current
+            // Same inputs must yield the same modifier: a fresh element makes the backdrop
+            // node rebuild its whole RenderEffect chain on every recomposition.
+            floatingSurface.then(
+                remember(
+                    activeBackdrop, floatingShape, isDark, sheetTransparency, reduceTransparency,
+                    refractionState, fallbackColor, scrimAlpha, contrastScrim
+                ) {
+                    Modifier.liquidGlassBackdrop(
+                        backdrop = activeBackdrop,
+                        shape = floatingShape,
+                        isDark = isDark,
+                        transparency = sheetTransparency,
+                        reduceTransparency = reduceTransparency,
+                        fallbackBlurRadius = AppPresentation.OverlayFallbackBlur,
+                        refractionState = refractionState,
+                        contentScrimColor = fallbackColor.copy(alpha = scrimAlpha),
+                        contrastScrimColor = contrastScrim,
+                        scaleOnPress = false
+                    )
+                }
             )
         } else {
             floatingSurface
@@ -370,7 +390,8 @@ fun LiquidGlassSheetContainer(
 ) {
     val isLiquidGlass = LocalAppTheme.current == "liquid_glass"
     val parentBackdrop = backdrop ?: LocalLiquidGlassBackdrop.current
-    val containerBackdrop = rememberLayerBackdrop()
+    // The export layer is only recorded for a visible glass surface.
+    val containerBackdrop = if (isLiquidGlass && surfaceVisible) rememberLayerBackdrop() else null
     val contentShape = if (isLiquidGlass || cardSheet) AppRoundedCornerShape(AppPresentation.SheetCorner) else shape
 
     // 弹层保持手机端宽度（平板不拉长，避免内容排版被拉伸）。
@@ -382,7 +403,7 @@ fun LiquidGlassSheetContainer(
                 modifier = Modifier
                     .matchParentSize()
                     .then(
-                        if (isLiquidGlass && surfaceVisible) Modifier.layerBackdrop(containerBackdrop) else Modifier
+                        if (containerBackdrop != null) Modifier.layerBackdrop(containerBackdrop) else Modifier
                     )
                     .then(
                         if (surfaceVisible) {
@@ -398,7 +419,7 @@ fun LiquidGlassSheetContainer(
                         }
                      )
             )
-            ProvideLiquidGlassBackdrop(containerBackdrop.takeIf { isLiquidGlass && surfaceVisible }) {
+            ProvideLiquidGlassBackdrop(containerBackdrop) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -481,6 +502,7 @@ fun LiquidGlassSurface(
     blurBoostProvider: (() -> Dp)? = null,
     /** Animated clipping outline, resolved in the layer instead of composition. */
     shapeProvider: (() -> Shape)? = null,
+    floatingGlass: FloatingGlass? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
     val glassLayer = LocalLiquidGlassLayer.current + if (role == AppSurfaceRole.Content) 0 else 1
@@ -508,7 +530,7 @@ fun LiquidGlassSurface(
     // actual page. The global Lumi artwork is only the final fallback.
     val activeBackdrop = resolveGlassBackdrop(backdrop, inheritedBackdrop, globalBackdrop)
     val refractionState = remember { GlassRefractionState() }
-    val surfaceBackdrop = rememberLayerBackdrop()
+    val surfaceBackdrop = if (provideSurfaceBackdrop && isLiquidGlass) rememberLayerBackdrop() else null
     val density = LocalDensity.current
     val surfaceClip = if (shapeProvider == null) Modifier.clip(shape) else Modifier.graphicsLayer {
         this.shape = shapeProvider()
@@ -565,35 +587,68 @@ fun LiquidGlassSurface(
     } else {
         Modifier
     }
-    val surfaceModifier = if (isLiquidGlass && activeBackdrop != null) {
-        Modifier.liquidGlassBackdrop(
-            backdrop = activeBackdrop,
-            shape = shape,
-            lensShape = lensShape,
-            isDark = isDark,
-            transparency = transparency,
-            reduceTransparency = LocalReduceTransparency.current,
-            contentScrimColor = contentScrimColor,
-            contrastScrimColor = contrastScrim,
-            tintColor = tintColor,
-            scaleOnPress = false,
-            buttonInteractionState = interactionState,
-            buttonInteraction = handlesButtonGesture,
-            applyButtonTransform = false,
-            motionEnabled = motionEnabled,
-            blurBoostPx = with(density) { blurBoost.toPx() },
-            blurBoostPxProvider = blurBoostProvider?.let { provider ->
-                { with(density) { provider().toPx() } }
-            },
-            fallbackBlurRadius = liquidGlassFallbackBlurRadius(role, fallbackBlurRadius?.value).dp,
-            refractionState = refractionState,
-            shadowRadius = 24.dp,
-            shadowAlpha = 0f,
-            pressedShadowAlpha = 0.02f,
-            controlEdge = useControlEdge,
-            controlEdgeColor = edgeColor,
-            controlEdgeForceCanvas = forceCanvasEdge
-        )
+    // Callers usually pass a fresh provider lambda. Reading it through state keeps the
+    // glass modifier itself stable; the effect block observes the read, so a replaced
+    // provider still re-resolves the blur without rebuilding the modifier chain.
+    val latestBlurBoostProvider = rememberUpdatedState(blurBoostProvider)
+    val hasBlurBoostProvider = blurBoostProvider != null
+    val reduceTransparency = LocalReduceTransparency.current
+    val nestedControl = glassLayer > 1
+    val floating = if (!isLiquidGlass) null else resolveFloatingGlass(
+        requested = floatingGlass,
+        role = role,
+        controlEdge = controlEdge,
+        roundButton = shape == CircleShape && onClick != null,
+        fallback = fallbackColor,
+        scrim = contentScrimColor,
+        dark = isDark,
+        protectedSurface = reduceTransparency || tintColor != null || LocalLiquidGlassContrastEnabled.current
+    )
+    val fusionProfile = floating ?: floatingGlass.takeIf { tintColor != null && isLiquidGlass }
+    val (registration, fused) = fusionMember(
+        fusionProfile.takeIf { enabled && activeBackdrop != null && role == AppSurfaceRole.Control },
+        tintColor
+    )
+    val surfaceModifier = if (fused) Modifier else if (isLiquidGlass && activeBackdrop != null) {
+        // Same inputs must yield the same modifier: a fresh element makes the backdrop
+        // node rebuild its whole RenderEffect chain on every recomposition.
+        remember(
+            activeBackdrop, shape, lensShape, isDark, transparency, reduceTransparency,
+            contentScrimColor, contrastScrim, tintColor, interactionState, handlesButtonGesture,
+            motionEnabled, density, blurBoost, hasBlurBoostProvider, role, fallbackBlurRadius,
+            refractionState, useControlEdge, edgeColor, forceCanvasEdge, floating, nestedControl
+        ) {
+            Modifier.liquidGlassBackdrop(
+                backdrop = activeBackdrop,
+                shape = shape,
+                lensShape = lensShape,
+                isDark = isDark,
+                transparency = transparency,
+                reduceTransparency = reduceTransparency,
+                contentScrimColor = contentScrimColor,
+                contrastScrimColor = contrastScrim,
+                tintColor = tintColor,
+                scaleOnPress = false,
+                buttonInteractionState = interactionState,
+                buttonInteraction = handlesButtonGesture,
+                applyButtonTransform = false,
+                motionEnabled = motionEnabled,
+                blurBoostPx = with(density) { blurBoost.toPx() },
+                blurBoostPxProvider = if (hasBlurBoostProvider) {
+                    { latestBlurBoostProvider.value?.let { with(density) { it().toPx() } } ?: 0f }
+                } else null,
+                fallbackBlurRadius = liquidGlassFallbackBlurRadius(role, fallbackBlurRadius?.value).dp,
+                refractionState = refractionState,
+                floatingGlass = floating,
+                nestedControl = nestedControl,
+                shadowRadius = 24.dp,
+                shadowAlpha = 0f,
+                pressedShadowAlpha = 0.02f,
+                controlEdge = useControlEdge,
+                controlEdgeColor = edgeColor,
+                controlEdgeForceCanvas = forceCanvasEdge
+            )
+        }
     } else if (isLiquidGlass) {
         val fallbackScrim = if (tintColor != null) {
             tintColor.copy(alpha = 0.75f)
@@ -615,7 +670,7 @@ fun LiquidGlassSurface(
             )
             .background(contrastScrim)
             .then(
-                if (useControlEdge) Modifier.liquidGlassControlEdge(shape, edgeColor, isDark, forceCanvasEdge)
+                if (useControlEdge) Modifier.liquidGlassControlEdge(shape, edgeColor, isDark, forceCanvasEdge, floating != null)
                 else Modifier.border(LiquidGlassOutlineWidth, liquidGlassFallbackOutlineBrush(), shape)
             )
     } else {
@@ -706,8 +761,7 @@ fun LiquidGlassSurface(
         }
     }
 
-    // Elevation assumes an opaque caster. Under transparent glass its displaced
-    // shadow cutout shows through as a pale patch; the glass outline supplies depth.
+    // Keep native elevation off transparent surfaces. Backdrop masks its own shadow outside the rim.
     Box(
         modifier = modifier
             .then(decorationModifier ?: Modifier)
@@ -723,19 +777,20 @@ fun LiquidGlassSurface(
             modifier = Modifier
                 .matchParentSize()
                 .padding(effectPadding)
-                .then(if (provideSurfaceBackdrop && isLiquidGlass) Modifier.layerBackdrop(surfaceBackdrop) else Modifier)
+                .then(registration)
+                .then(if (surfaceBackdrop != null) Modifier.layerBackdrop(surfaceBackdrop) else Modifier)
                 .then(surfaceTransformModifier)
                 .then(surfaceModifier)
                 .then(surfaceClip)
                 .drawWithContent {
-                if (isDark) drawPressedHighlight()
+                if (isDark && !fused) drawPressedHighlight()
                 drawContent()
             }
-            .cardOutline(shape)
+            .cardOutline(shape, includeLiquidGlass = role == AppSurfaceRole.Content)
         )
         val surfaceScope = this
         CompositionLocalProvider(
-            LocalLiquidGlassBackdrop provides if (provideSurfaceBackdrop && isLiquidGlass) surfaceBackdrop else activeBackdrop,
+            LocalLiquidGlassBackdrop provides (surfaceBackdrop ?: activeBackdrop),
             LocalLiquidGlassLayer provides glassLayer
         ) {
             Box(
@@ -745,7 +800,7 @@ fun LiquidGlassSurface(
                 with(surfaceScope) { content() }
             }
         }
-        if (!isDark) {
+        if (!isDark && !fused) {
             // Draw the specular light over the icon as well as the glass. Dark mode
             // keeps its existing highlight below the content and its original brightness.
             Box(Modifier.matchParentSize().padding(effectPadding)

@@ -47,7 +47,7 @@ class RasterReaderActionsTest {
     private fun mount() {
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, systemScale)) {
-                EBookReaderTheme(appFontSize = size, appTheme = theme, darkTheme = dark,
+                EBookReaderTheme(cardOutlinesEnabled = false, appFontSize = size, appTheme = theme, darkTheme = dark,
                     motionPreference = MotionPreference.REDUCED) {
                     CompositionLocalProvider(LocalAppTheme provides theme) {
                         LiquidGlassMenuHost(Modifier.fillMaxSize()) {

@@ -43,7 +43,7 @@ class ThemeEditorTopBarTest {
         val layout = mutableStateOf(ReaderLayoutTarget.READER_LAYOUT)
         var exits = 0
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
                 CompositionLocalProvider(LocalDensity provides Density(1f, fontScale.value)) {
                     view = LocalView.current
                     Box(Modifier.size(360.dp, 180.dp).background(Color(0xFFFBFBFC))) {

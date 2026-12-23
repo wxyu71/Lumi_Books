@@ -160,7 +160,8 @@ internal enum class WelcomePage {
 internal fun welcomePages(
     shouldShowLanguageSetup: Boolean,
     isNewInstallation: Boolean,
-    isEInkMode: Boolean
+    isEInkMode: Boolean,
+    hasThemeOptions: Boolean = true
 ): List<WelcomePage> = buildList {
     if (shouldShowLanguageSetup) add(WelcomePage.LANGUAGE_SETUP)
     add(WelcomePage.INTRODUCTION)
@@ -220,8 +221,9 @@ fun WelcomeScreen(
     val motionEnabled = LocalMotionEnabled.current
     // Only an explicit tap counts: new installs already default to Liquid Glass.
     var pickedTheme by rememberSaveable { mutableStateOf<String?>(null) }
-    val pages = remember(shouldShowLanguageSetup, isNewInstallation, isEInkMode) {
-        welcomePages(shouldShowLanguageSetup, isNewInstallation, isEInkMode)
+    val hasThemeOptions = appThemeOptions.isNotEmpty()
+    val pages = remember(shouldShowLanguageSetup, isNewInstallation, isEInkMode, hasThemeOptions) {
+        welcomePages(shouldShowLanguageSetup, isNewInstallation, isEInkMode, hasThemeOptions)
     }
     var currentPage by rememberSaveable {
         mutableStateOf(
@@ -233,11 +235,10 @@ fun WelcomeScreen(
             }
         )
     }
-    val pageIndex = pages.indexOf(currentPage)
-
-    LaunchedEffect(pages) {
-        if (currentPage !in pages) currentPage = WelcomePage.INTRODUCTION
-    }
+    // A recreated Activity can restore the language page after setup has been saved.
+    // Only pass a page that is still available to the animation, even on the first frame.
+    val visiblePage = currentPage.takeIf { it in pages } ?: pages.first()
+    val pageIndex = pages.indexOf(visiblePage)
 
     val predictiveBackProgress = ConfigurableBackHandler(
         enabled = pageIndex > 0
@@ -255,7 +256,7 @@ fun WelcomeScreen(
     androidx.compose.animation.SharedTransitionLayout {
     CompositionLocalProvider(LocalWelcomeSharedScope provides if (sharedMotion) this else null) {
     AnimatedContent(
-        targetState = currentPage,
+        targetState = visiblePage,
         modifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
@@ -295,6 +296,7 @@ fun WelcomeScreen(
         },
         label = "welcomePage"
     ) { page ->
+        if (page !in pages) return@AnimatedContent
         CompositionLocalProvider(LocalWelcomeAnimatedScope provides if (sharedMotion) this else null) {
         when (page) {
             WelcomePage.LANGUAGE_SETUP -> LanguageAndEInkPage(
@@ -314,14 +316,13 @@ fun WelcomeScreen(
             )
 
             WelcomePage.FEATURES -> WelcomeFeatureStoriesPage(
-                hasReadingJournal = com.huangder.lumibooks.edition.editionHasReadingJournal,
-                onContinue = { currentPage = pages[(pages.indexOf(page) + 1).coerceAtMost(pages.lastIndex)] },
-                themeOptions = if (isNewInstallation && !isEInkMode) appThemeOptions else emptyList(),
+                themeOptions = appThemeOptions,
                 selectedTheme = pickedTheme?.takeIf { it in appThemeOptions },
                 onSelectTheme = { theme ->
                     pickedTheme = theme
                     onSelectAppTheme(theme)
-                }
+                },
+                onContinue = { currentPage = pages[(pages.indexOf(page) + 1).coerceAtMost(pages.lastIndex)] }
             )
 
             // 官方版替换为会员试用引导；OSS 保留原赞助页。
@@ -420,7 +421,6 @@ private fun LanguageAndEInkPage(
         LocaleHelper.wrapContext(context, selectedLanguage)
     }
     val languageTitle = selectedLanguageContext.getString(R.string.welcome_language_title)
-    val languageSubtitle = selectedLanguageContext.getString(R.string.welcome_language_subtitle)
     val eInkTitle = selectedLanguageContext.getString(R.string.label_e_ink_mode)
     val eInkDescription = selectedLanguageContext.getString(R.string.e_ink_mode_description)
     val nextLabel = selectedLanguageContext.getString(R.string.welcome_next)
@@ -449,15 +449,6 @@ private fun LanguageAndEInkPage(
                     fontWeight = FontWeight.Bold,
                     color = textPrimary
                 )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = languageSubtitle,
-                    fontSize = AppType.Headline,
-                    lineHeight = 24.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = textSecondary
-                )
-
                 Spacer(modifier = Modifier.height(24.dp))
 
                 Column(

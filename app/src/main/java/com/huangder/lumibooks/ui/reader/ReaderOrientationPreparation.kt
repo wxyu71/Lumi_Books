@@ -104,6 +104,7 @@ internal class ReaderOrientationEvents {
     var active = false
     var onReady: () -> Unit = {}
     private var wasActive = false
+    val activating get() = active && !wasActive
     private val retained = linkedMapOf<String, () -> Unit>()
     private var expectedOperation: Long? = null
     private var completedOperation: Long? = null
@@ -119,7 +120,10 @@ internal class ReaderOrientationEvents {
         retained.keys.any { it in setOf("onPage", "onPageChanged", "onFirstContentDrawn") }
     fun configureViewport(next: ReaderViewport) {
         if (viewport == next) return
-        viewport = next; viewportChanged = true
+        // The first active renderer restores its locator during its initial pagination.
+        // Viewport changes after that first measurement may need a separate restore.
+        viewportChanged = viewport != null
+        viewport = next
         retained.keys.removeAll(setOf("onPage", "onPageChanged", "onSpreadChanged", "onViewportAnchor", "onChapterVisible", "onVisibleCharacters"))
     }
     val preparationPending get() = expectedOperation != null && expectedOperation != completedOperation
@@ -175,7 +179,7 @@ internal class ReaderOrientationEvents {
     fun publishActivation() {
         if (active && !wasActive) retained.entries.filter { (name, _) -> !preparationPending || name !in setOf("onPage", "onPageChanged", "onSpreadChanged", "onPageCountConfirmed", "onViewportAnchor", "onChapterVisible", "onVisibleCharacters", "onFocusedPageChanged", "onFirstContentDrawn") }.sortedBy { (name, _) ->
             when (name) {
-                "onPaginationConfigured", "onRendererEngineResolved" -> 0
+                "onPaginationConfigured" -> 0
                 "onPageCountConfirmed", "onPageIndex", "onPaginationReady" -> 1
                 "onPage", "onPageChanged", "onSpreadChanged", "onFocusedPageChanged" -> 3
                 else -> 2

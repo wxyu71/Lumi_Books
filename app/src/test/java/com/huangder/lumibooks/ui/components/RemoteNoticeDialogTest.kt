@@ -64,7 +64,7 @@ class RemoteNoticeDialogTest {
             val longMessage = List(40) { "通知正文第 ${it + 1} 行" }.joinToString("\n")
             val message = mutableStateOf(longMessage)
             compose.setContent {
-                EBookReaderTheme {
+                EBookReaderTheme(cardOutlinesEnabled = false) {
                     CompositionLocalProvider(LocalAppTheme provides "ios") {
                         RemoteNoticeDialog(
                             title = "通知",

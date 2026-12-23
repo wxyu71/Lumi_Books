@@ -1,5 +1,7 @@
 package com.huangder.lumibooks.ui.home.remote
 
+import com.huangder.lumibooks.ui.components.LumiMorphText
+import com.huangder.lumibooks.ui.components.AppLoadingIndicator
 import com.huangder.lumibooks.ui.components.progressiveBlurEnabled
 import com.huangder.lumibooks.ui.theme.LocalEInkMode
 import com.huangder.lumibooks.ui.theme.LocalLiquidGlassCapability
@@ -32,7 +34,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,6 +42,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -60,10 +62,12 @@ import com.huangder.lumibooks.ui.theme.AppRadius
 import com.huangder.lumibooks.ui.theme.AppRoundedCornerShape
 import com.huangder.lumibooks.ui.theme.AppSpace
 import com.huangder.lumibooks.ui.theme.AppType
+import com.huangder.lumibooks.util.FileUtils
 import com.kyant.backdrop.backdrops.LayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import java.text.DateFormat
 import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -83,7 +87,10 @@ internal fun RemoteBookDetailsScreen(
     val source = state.source
     val metadata = state.localMetadata
     val format = state.selectedFormat
-    val size = state.sizeOf(format)
+    val locale = LocalConfiguration.current.locales[0] ?: Locale.ROOT
+    val formattedSize = state.sizeOf(format).takeIf { it > 0L }?.let {
+        FileUtils.formatFileSize(it, decimalPlaces = 2, locale = locale)
+    }
     val title = metadata?.title?.takeIf { item.fileName != null } ?: item.title
     val authors = item.authors.ifEmpty { metadata?.authors.orEmpty() }
     val summary = item.summary ?: metadata?.summary
@@ -161,7 +168,7 @@ internal fun RemoteBookDetailsScreen(
                 Spacer(Modifier.height(AppSpace.lg))
                 val rows = buildList {
                     format?.let { add(stringResource(R.string.remote_book_format) to RemoteBookFiles.displayFormat(it.extension)) }
-                    add(stringResource(R.string.remote_book_size) to (formatRemoteSize(size) ?: stringResource(R.string.book_download_size_unknown)))
+                    add(stringResource(R.string.remote_book_size) to (formattedSize ?: stringResource(R.string.book_download_size_unknown)))
                     (item.publisher ?: metadata?.publisher)?.let { add(stringResource(R.string.remote_book_publisher) to it) }
                     (item.language ?: metadata?.language)?.let { add(stringResource(R.string.remote_book_language) to it) }
                     (item.published ?: metadata?.published)?.let { add(stringResource(R.string.remote_book_published) to it.take(10)) }
@@ -207,7 +214,7 @@ internal fun RemoteBookDetailsScreen(
                     SectionCard(title = stringResource(R.string.remote_book_summary)) {
                         if (state.readingMetadata) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                CircularProgressIndicator(color = AppColors.Accent, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                                AppLoadingIndicator(size = 24.dp, background = AppColors.CardBg)
                                 Spacer(Modifier.width(AppSpace.sm))
                                 Text(stringResource(R.string.remote_book_reading_info), color = AppColors.TextSecondary, fontSize = AppType.Caption)
                             }
@@ -230,7 +237,7 @@ internal fun RemoteBookDetailsScreen(
         RemoteBottomBar(blurBackdrop = blurBackdrop) {
             DownloadBar(
                 state = state,
-                size = size,
+                formattedSize = formattedSize,
                 hasFormat = format != null,
                 onDownload = onDownload,
                 onCancel = onCancel,
@@ -244,7 +251,7 @@ internal fun RemoteBookDetailsScreen(
 @Composable
 private fun DownloadBar(
     state: RemoteBookDetailsUiState,
-    size: Long,
+    formattedSize: String?,
     hasFormat: Boolean,
     onDownload: () -> Unit,
     onCancel: () -> Unit,
@@ -259,7 +266,7 @@ private fun DownloadBar(
         when {
             download is RemoteDownloadState.Queued || download is RemoteDownloadState.Downloading -> {
                 val progress = (download as? RemoteDownloadState.Downloading)?.progress
-                Text(
+                LumiMorphText(
                     text = remoteDownloadLabel(download).orEmpty(),
                     color = AppColors.TextSecondary,
                     fontSize = AppType.Caption
@@ -272,11 +279,7 @@ private fun DownloadBar(
                         trackColor = AppColors.BgGray
                     )
                 } else {
-                    LinearProgressIndicator(
-                        modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
-                        color = AppColors.Accent,
-                        trackColor = AppColors.BgGray
-                    )
+                    AppLoadingIndicator(size = 28.dp, background = AppColors.CardBg)
                 }
                 RemoteSecondaryButton(stringResource(R.string.remote_book_cancel_download), onCancel)
             }
@@ -286,7 +289,7 @@ private fun DownloadBar(
                 floating = false,
                 onClick = {},
                 leading = {
-                    CircularProgressIndicator(color = AppColors.TextSecondary, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                    AppLoadingIndicator(size = 24.dp, background = AppColors.BgGray)
                 }
             )
             download is RemoteDownloadState.Failed -> {
@@ -309,7 +312,10 @@ private fun DownloadBar(
                     text = stringResource(R.string.remote_book_open),
                     enabled = true,
                     floating = false,
-                    onClick = { onOpen(state.importedBookId) }
+                    onClick = { onOpen(state.importedBookId) },
+                    leading = if (download is RemoteDownloadState.Completed) {
+                        { com.huangder.lumibooks.ui.components.SuccessTick(AppColors.OnAccent) }
+                    } else null
                 )
             }
             !hasFormat -> RemotePrimaryButton(
@@ -319,7 +325,7 @@ private fun DownloadBar(
                 onClick = {}
             )
             else -> RemotePrimaryButton(
-                text = formatRemoteSize(size)?.let { stringResource(R.string.remote_book_download_with_size, it) }
+                text = formattedSize?.let { stringResource(R.string.remote_book_download_with_size, it) }
                     ?: stringResource(R.string.remote_book_download),
                 enabled = true,
                 floating = false,

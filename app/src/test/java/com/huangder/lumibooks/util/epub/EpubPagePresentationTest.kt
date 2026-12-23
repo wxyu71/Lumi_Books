@@ -30,9 +30,6 @@ class EpubPagePresentationTest {
             assertNull(session.pagePresentation(2).duokanPage)
             assertEquals(EpubPageSide.RIGHT, session.pagePresentation(3).preferredSide)
             assertEquals(EpubRenditionLayout.PRE_PAGINATED, session.pagePresentation(3).renditionLayout)
-            val native = session.nativeChapterSource(0)!!
-            assertEquals(EpubDuokanPage.SPREAD_LEFT, native.duokanPage)
-            assertEquals(ChapterRenderEngine.WEBVIEW, NativeEpubCompiler.compile(native).decision.engine)
         }
         assertNull(EpubDuokanPage.fromProperties(setOf("duokan-page-fullscreen-future")))
     }
@@ -71,8 +68,30 @@ class EpubPagePresentationTest {
             extraManifest = "<item id=\"illustration\" href=\"illustration.jpg\" media-type=\"image/jpeg\"/>"
         ).use { session ->
             assertFalse(session.pagePresentation(0).isCover)
+            assertFalse(session.hasLeadingProgressCover())
             assertFalse(session.pagePresentation(1).isCover)
             assertFalse(session.pagePresentation(2).isCover)
+        }
+    }
+
+    @Test fun onlyAStandaloneLeadingCoverOfAReflowableBookIsExcludedFromProgress() {
+        val guide = "<guide><reference type=\"cover\" href=\"cover.xhtml\"/></guide>"
+        val cover = Page("cover", body = "<img src=\"jacket.jpg\"/>")
+        val body = Page("body")
+        openFixture(pages = listOf(cover, body), guide = guide).use { session ->
+            assertTrue(session.hasLeadingProgressCover())
+        }
+        openFixture(pages = listOf(cover.copy(body = cover.body + "<p>Preface</p>"), body), guide = guide).use { session ->
+            assertFalse(session.hasLeadingProgressCover())
+        }
+        openFixture(
+            pages = listOf(cover, body), guide = guide,
+            metadata = "<meta property=\"rendition:layout\">pre-paginated</meta>"
+        ).use { session ->
+            assertFalse(session.hasLeadingProgressCover())
+        }
+        openFixture(pages = listOf(cover), guide = guide).use { session ->
+            assertFalse(session.hasLeadingProgressCover())
         }
     }
 

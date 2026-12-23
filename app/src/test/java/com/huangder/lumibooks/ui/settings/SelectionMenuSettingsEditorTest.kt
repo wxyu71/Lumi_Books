@@ -69,7 +69,7 @@ class SelectionMenuSettingsEditorTest {
     ): () -> SelectionMenuSettings {
         var settings by mutableStateOf(initial)
         compose.setContent {
-            EBookReaderTheme(appTheme = theme, darkTheme = false) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = theme, darkTheme = false) {
                 CompositionLocalProvider(LocalMotionEnabled provides motion) {
                     SelectionMenuSettingsEditor(
                         settings = settings,
@@ -214,7 +214,7 @@ class SelectionMenuSettingsEditorTest {
         var backs = 0
         val start = SelectionMenuSettings().moveBy(SelectionMenuAction.COPY, -7).withVisibility(SelectionMenuAction.NOTE, false)
         compose.setContent {
-            EBookReaderTheme(appTheme = "liquid_glass", darkTheme = true) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "liquid_glass", darkTheme = true) {
                 SelectionMenuSettingsScreen(saved ?: start, { saved = it }, { backs++ })
             }
         }
@@ -230,7 +230,7 @@ class SelectionMenuSettingsEditorTest {
         var saved: SelectionMenuSettings? = null
         var dismissals = 0
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", darkTheme = false) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = false) {
                 CompositionLocalProvider(LocalMotionEnabled provides false) {
                     SelectionMenuSettingsDialog(
                         visible = visible,

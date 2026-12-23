@@ -3,6 +3,7 @@ package com.huangder.lumibooks.ui.reader
 import android.graphics.Paint
 import android.graphics.RectF
 import android.text.Spannable
+import android.text.SpannableString
 import android.text.Layout
 import android.text.Spanned
 import android.text.TextPaint
@@ -11,6 +12,8 @@ import android.text.style.LineHeightSpan
 import android.text.style.DynamicDrawableSpan
 import android.text.style.MetricAffectingSpan
 import com.huangder.lumibooks.ui.reader.engine.ReaderLineGeometry
+import com.huangder.lumibooks.ui.reader.engine.ReaderFloat
+import com.huangder.lumibooks.ui.reader.engine.floatBounds
 import kotlin.math.roundToInt
 import com.huangder.lumibooks.util.parser.EpubParser
 
@@ -22,6 +25,8 @@ internal fun continuousImageBounds(layout: Layout, image: ImageSpan, justificati
     val text = layout.text as? Spanned ?: return null
     val start = text.getSpanStart(image)
     if (start < 0) return null
+    text.getSpans(start, start + 1, ReaderFloat::class.java)
+        .firstOrNull { text.getSpanStart(it) == start }?.let { return text.floatBounds(layout, it)?.second }
     val line = layout.getLineForOffset(start)
     val bounds = image.drawable.bounds
     val left = if (image is ContinuousComicImageSpan) -image.leftInset.toFloat() else
@@ -143,12 +148,25 @@ internal fun protectContinuousImageHeights(
     )
 }
 
+/** Reuse the decoded chapter and its spans while adjusting line spacing for the gloss band. */
+internal fun continuousTextWithGlossSpacing(text: CharSequence, bandPx: Float): CharSequence {
+    if (bandPx <= 0f || text !is Spanned) return text
+    val height = text.getSpans(0, text.length, ContinuousLineHeight::class.java).singleOrNull() ?: return text
+    return SpannableString(text).apply {
+        removeSpan(height)
+        setSpan(height.withGlossBand(bandPx), text.getSpanStart(height), text.getSpanEnd(height), text.getSpanFlags(height))
+    }
+}
+
 private class ContinuousLineHeight(
     private val multiplier: Float,
     private val lineSpacingExtraPx: Float,
     private val comicGaps: List<IntRange>,
     private val paragraphSpacers: List<Pair<IntRange, Int>>
 ) : LineHeightSpan.WithDensity {
+    fun withGlossBand(bandPx: Float) =
+        ContinuousLineHeight(multiplier, lineSpacingExtraPx + bandPx, comicGaps, paragraphSpacers)
+
     override fun chooseHeight(
         text: CharSequence, start: Int, end: Int, spanstartv: Int, v: Int,
         fm: Paint.FontMetricsInt
@@ -170,7 +188,8 @@ private class ContinuousLineHeight(
             }
         }
         if (onlyImages) {
-            val height = images.maxOf { it.drawable.bounds.height().coerceAtLeast(1) }
+            val height = if (spanned.getSpans(start, limit, ReaderFloat::class.java).isNotEmpty()) 0
+                else images.maxOf { it.drawable.bounds.height().coerceAtLeast(1) }
             fm.ascent = -height
             fm.top = -height
             fm.descent = 0

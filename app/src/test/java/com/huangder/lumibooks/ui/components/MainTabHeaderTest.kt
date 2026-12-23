@@ -26,7 +26,7 @@ class MainTabHeaderTest {
 
     @Test fun titleTopIsTheSameWithOrWithoutEyebrowAndTrailingControls() {
         compose.setContent {
-            EBookReaderTheme(motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, motionPreference = MotionPreference.REDUCED) {
                 Column {
                     MainTabHeader(eyebrow = "Tuesday, November 4", includeStatusBar = false,
                         modifier = Modifier.testTag("withEyebrow")) {

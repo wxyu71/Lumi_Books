@@ -31,7 +31,6 @@ import com.huangder.lumibooks.ui.components.FloatingTabBar
 import com.huangder.lumibooks.ui.components.LiquidGlassAlertDialog
 import com.huangder.lumibooks.ui.components.LiquidGlassButton
 import com.huangder.lumibooks.ui.components.LiquidGlassTextButton
-import com.huangder.lumibooks.ui.components.Material3BottomNavigationBar
 import com.huangder.lumibooks.ui.components.tabs
 import com.huangder.lumibooks.ui.icons.AppIcons
 import com.huangder.lumibooks.ui.reader.ActionCapsule
@@ -68,9 +67,10 @@ class AppFontSizeLayoutTest {
             view = LocalView.current
             val current = appearance
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, current.systemScale)) {
-                EBookReaderTheme(appFontSize = current.size, appTheme = current.theme,
+                EBookReaderTheme(cardOutlinesEnabled = false, appFontSize = current.size, appTheme = current.theme,
                     darkTheme = current.dark, dynamicColor = current.theme == "material3",
-                    eInkMode = current.ink, motionPreference = MotionPreference.REDUCED) {
+                    eInkMode = current.ink, motionPreference = MotionPreference.REDUCED,
+                    showBottomBarLabels = true) {
                     // Exercise both shared-button branches even on software-only rendering hosts.
                     CompositionLocalProvider(LocalAppTheme provides if (current.ink) "lumi" else current.theme) {
                         Column(Modifier.fillMaxSize().background(AppColors.PageBg)) {
@@ -99,11 +99,8 @@ class AppFontSizeLayoutTest {
                                 }
                                 LiquidGlassTextButton(text = "打开弹窗", onClick = { showDialog = true })
                             }
-                            if (current.theme == "material3" && !current.ink) {
-                                Material3BottomNavigationBar(selectedIndex = 0, onTabSelected = {})
-                            } else {
-                                FloatingTabBar(selectedIndex = 0, onTabSelected = {}, reserveImportButtonSpace = true)
-                            }
+                            // Every theme shares the floating capsule; only its material differs.
+                            FloatingTabBar(selectedIndex = 0, onTabSelected = {}, reserveImportButtonSpace = true)
                         }
                         if (showDialog) {
                             LiquidGlassAlertDialog(onDismissRequest = { showDialog = false },
@@ -209,9 +206,9 @@ class AppFontSizeLayoutTest {
         lateinit var original: Density
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides system) {
-                EBookReaderTheme(appFontSize = size) {
+                EBookReaderTheme(cardOutlinesEnabled = false, appFontSize = size) {
                     outer = LocalDensity.current
-                    EBookReaderTheme {
+                    EBookReaderTheme(cardOutlinesEnabled = false) {
                         inner = LocalDensity.current
                         original = LocalAppBaseDensity.current!!
                     }

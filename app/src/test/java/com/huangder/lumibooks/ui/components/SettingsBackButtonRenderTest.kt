@@ -43,7 +43,7 @@ class SettingsBackButtonRenderTest {
         lateinit var view: View
         compose.setContent {
             view = LocalView.current
-            EBookReaderTheme(appTheme = "liquid_glass", darkTheme = dark.value) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "liquid_glass", darkTheme = dark.value) {
                 CompositionLocalProvider(LocalLiquidGlassCapability provides LiquidGlassCapability(true, false)) {
                     val backdrop = rememberLayerBackdrop()
                     Box(Modifier.fillMaxSize()) {

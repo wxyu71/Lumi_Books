@@ -42,7 +42,7 @@ class ExcerptCardSwipeTest {
             selectedText = "The selected passage", note = if (type == "note") "A note" else "",
             color = "#FFEB3B", createdAt = 0, type = type)
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi") {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi") {
                 Box(Modifier.width(320.dp)) {
                     HighlightNoteItem(note, onClick = { navigations++ }, onShare = { shares++ },
                         onDelete = { deletes++ }, onEditTags = {}, modifier = Modifier.testTag("card"))

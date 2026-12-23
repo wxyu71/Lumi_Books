@@ -1,11 +1,14 @@
 package com.huangder.lumibooks.data.backup
 
+import com.huangder.lumibooks.domain.model.NotePhotos
 import android.content.Context
 import androidx.room.withTransaction
 import com.huangder.lumibooks.data.local.DataStoreManager
 import com.huangder.lumibooks.data.local.database.AppDatabase
 import com.huangder.lumibooks.data.local.entity.BookEntity
+import com.huangder.lumibooks.data.local.entity.PersonalDictionaryEntryEntity
 import com.huangder.lumibooks.data.local.entity.ReadingJournalEventEntity
+import com.huangder.lumibooks.data.local.entity.VocabularyWordEntity
 import com.huangder.lumibooks.data.local.entity.AnnotationTagEntity
 import com.huangder.lumibooks.domain.model.AnnotationTags
 import com.huangder.lumibooks.data.sync.SyncIdentityStore
@@ -60,15 +63,51 @@ class PortableSnapshotManager internal constructor(
     ) : this(context, database, dataStoreManager, syncIdentityStore, mineruTokenStore,
         externalTtsTokenStore, translationTokenStore, beforeApply = activityObserver::prepare)
 
+    internal suspend fun capturePersonalDictionary() = database.personalDictionaryDao().getAll()
+
+    internal suspend fun mergePersonalDictionary(entries: List<PersonalDictionaryEntryEntity>) {
+        database.personalDictionaryDao().applySnapshot(entries, replace = false)
+    }
+
+    internal suspend fun backupCatalog(): BackupCatalog {
+        val sync = database.syncStateDao()
+        val groups = BackupGroups(sync.getAllFolders(), sync.getAllBookFolderLinks())
+        val books = database.bookDao().getAllBooksSnapshot().filter { it.hasLocalBody() }
+            .map { groups.book(context, it, measure = true) }
+        // Count metadata and referenced assets without reading book bodies or hashing large files.
+        val bytes = mutableMapOf<String, Pair<String, Long>>()
+        val snapshot = capture(includeBookFiles = false, includeSpacePhotoLibrary = true,
+            archiveScope = BackupScope(books = false), measureFile = { kind, file ->
+                bytes[file.absolutePath] = kind to file.length()
+            }).snapshot
+        val reading = snapshot.forArchive(BackupScope(books = false, settings = false))
+        val settings = snapshot.forArchive(BackupScope(reading = false, books = false))
+        val (readingFiles, settingsFiles) = bytes.values.partition {
+            it.first in setOf(NotePhotos.KIND, "book_cover", "folder_cover")
+        }
+        val themes = AppThemeBackup.directory(context).walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        return BackupCatalog(books, groups.names(),
+            reading.toJson().toByteArray().size + readingFiles.sumOf { it.second },
+            settings.toJson().toByteArray().size + settingsFiles.sumOf { it.second } + themes)
+    }
+
     suspend fun capture(
         includeBookFiles: Boolean = true,
-        includePreferences: Boolean = true
+        includePreferences: Boolean = true,
+        includePersonalDictionary: Boolean = true,
+        includeSpacePhotoLibrary: Boolean = false,
+        appThemeFiles: Map<String, File> = emptyMap(),
+        archiveScope: BackupScope? = null,
+        measureFile: ((String, File) -> Unit)? = null,
+        includeCovers: Boolean = true
     ): PortableSnapshotBundle = withContext(Dispatchers.IO) {
         val deviceId = syncIdentityStore.deviceId()
         val bookDao = database.bookDao()
         val syncDao = database.syncStateDao()
-        val books = bookDao.getAllBooksSnapshot()
-        val folders = syncDao.getAllFolders()
+        val books = if (archiveScope?.reading == false && !archiveScope.books) emptyList() else bookDao.getAllBooksSnapshot()
+        val folders = if (archiveScope?.reading == false && !archiveScope.books) emptyList() else syncDao.getAllFolders()
+        val links = syncDao.getAllBookFolderLinks()
+        val groups = BackupGroups(folders, links)
         val sources = linkedMapOf<String, PortableAssetSource>()
         val pathAssets = mutableMapOf<String, String>()
 
@@ -98,13 +137,23 @@ class PortableSnapshotManager internal constructor(
 
         fun addFile(kind: String, ownerId: String, file: File): String? {
             if (!file.isFile || file.length() <= 0L) return null
+            if (measureFile != null) {
+                measureFile(kind, file)
+                return stableSuffix(file.absolutePath)
+            }
             val id = addSource(kind, ownerId, file.name) { file.inputStream().buffered() }
             if (id != null) pathAssets[file.absolutePath] = id
             return id
         }
 
+        for ((entry, file) in appThemeFiles) {
+            check(addFile(AppThemeBackup.KIND, entry, file) != null) { "Unable to back up app theme file: $entry" }
+        }
+
         val portableBooks = books.map { book ->
-            val bodyId = if (includeBookFiles && !book.isCloudOnly && book.filePath.isNotBlank()) {
+            val bodyId = if (includeBookFiles && !book.isCloudOnly && book.filePath.isNotBlank() &&
+                (archiveScope == null || (book.hasLocalBody() && archiveScope.selects(groups.book(context, book, false))))
+            ) {
                 addSource(
                     "book",
                     book.id,
@@ -112,12 +161,29 @@ class PortableSnapshotManager internal constructor(
                 ) { if (book.format == "MARKDOWN") com.huangder.lumibooks.util.markdown.MarkdownSnapshotStore.packageFile(File(book.filePath)).inputStream().buffered()
                     else BookFileAccess.openInputStream(context, book.filePath) }
             } else null
-            val coverId = book.coverPath?.let(::File)?.let { addFile("book_cover", book.id, it) }
-            book.toPortable(bodyId, coverId)
+            val coverId = if (includeCovers) {
+                book.coverPath?.takeIf { path ->
+                    archiveScope == null || (archiveScope.reading && File(path).name.startsWith("custom_"))
+                }?.let(::File)?.let { addFile("book_cover", book.id, it) }
+            } else null
+            val portable = book.toPortable(bodyId, coverId)
+            if (archiveScope == null || measureFile != null || !archiveScope.reading) portable else {
+                val hash = book.sourceSha256?.takeIf { it.isNotBlank() }
+                    ?: sources[bodyId]?.asset?.sha256?.takeUnless { book.format == "MARKDOWN" }
+                    ?: if (book.filePath.isNotBlank() && !book.isCloudOnly && book.format != "MARKDOWN") {
+                        try {
+                            BookFileAccess.openInputStream(context, book.filePath).use { it.sha256Portable() }
+                        } catch (_: java.io.IOException) { null }
+                        catch (_: SecurityException) { null }
+                    } else null
+                portable.copy(sourceSha256 = hash, missingLocalFile = book.isMissing)
+            }
         }
 
         val portableFolders = folders.map { folder ->
-            val assetId = folder.coverPath?.let(::File)?.let { addFile("folder_cover", folder.id, it) }
+            val assetId = if (includeCovers) {
+                folder.coverPath?.takeIf { archiveScope?.reading != false }?.let(::File)?.let { addFile("folder_cover", folder.id, it) }
+            } else null
             folder.copy(coverPath = assetId?.let { "asset://$it" })
         }
 
@@ -154,6 +220,29 @@ class PortableSnapshotManager internal constructor(
             })
         }
 
+        // Local archives also preserve the tray. Sync only publishes photos used on the wall.
+        if (includeSpacePhotoLibrary) {
+            val library = File(context.filesDir, SPACE_PHOTO_DIR)
+            if (library.exists()) {
+                val photos = checkNotNull(library.listFiles()) { "Cannot read Space photo library" }
+                for (file in photos.sortedBy { it.name }) {
+                    if (!file.isFile || file.extension != "webp" || file.canonicalFile.parentFile != library.canonicalFile) continue
+                    checkNotNull(addFile(SPACE_PHOTO_ASSET_KIND, file.nameWithoutExtension, file)) {
+                        "Cannot archive Space photo"
+                    }
+                }
+            }
+        }
+        val notes = if (archiveScope?.reading == false) emptyList() else syncDao.getAllNotes()
+        notes.flatMap { NotePhotos.decode(it.photoIds) }.distinct().forEach { id ->
+            val file = File(context.filesDir, "${NotePhotos.DIR}/$id.jpg")
+            if (file.isFile) checkNotNull(addFile(NotePhotos.KIND, id, file))
+        }
+        val wall = if (archiveScope?.settings == false) emptyList() else database.spaceWallDao().getAll().map { item ->
+            item.toPortableSpacePhoto(context.filesDir) { owner, file ->
+                pathAssets[file.absolutePath] ?: addFile(SPACE_PHOTO_ASSET_KIND, owner, file)
+            }
+        }
         PortableSnapshotBundle(
             snapshot = PortableSnapshot(
                 createdAt = System.currentTimeMillis(),
@@ -161,22 +250,26 @@ class PortableSnapshotManager internal constructor(
                 preferences = preferences,
                 books = portableBooks,
                 folders = portableFolders,
-                bookFolderLinks = syncDao.getAllBookFolderLinks(),
+                bookFolderLinks = links,
                 tags = syncDao.getAllTags(),
                 tagGroups = database.tagGroupDao().getAllGroups(),
                 annotationTags = database.annotationTagDao().getAllTags(),
                 bookTagLinks = syncDao.getAllBookTagLinks(),
                 readingRecords = syncDao.getAllReadingRecords(),
                 bookmarks = syncDao.getAllBookmarks(),
-                notes = syncDao.getAllNotes(),
+                notes = notes,
                 tombstones = syncDao.getAllTombstones(),
                 assets = sources.values.map { it.asset },
                 highlightRules = database.highlightRuleDao().getRules(),
                 bookHighlightRuleStates = database.highlightRuleDao().getAllBookStates(),
                 bookHighlightSettings = database.highlightRuleDao().getAllSettings(),
                 highlightRuleExclusions = database.highlightRuleDao().getAllExclusions(),
-                journalEvents = database.readingJournalDao().getAll()
-            ),
+                journalEvents = database.readingJournalDao().getAll(),
+                vocabulary = database.vocabularyDao().getAll(),
+                personalDictionary = if (includePersonalDictionary) database.personalDictionaryDao().getAll() else null,
+                spaceReflections = database.spaceReflectionDao().getAll(),
+                spaceWallItems = wall
+            ).let { if (archiveScope == null) it else it.forArchive(archiveScope) },
             assetSources = sources,
             originalPreferences = originalPreferences,
             localThemeAssetIdsByPath = localThemeAssetIdsByPath
@@ -188,43 +281,68 @@ class PortableSnapshotManager internal constructor(
         assetFiles: Map<String, File>,
         replace: Boolean,
         replaceAssetDirectories: Boolean = replace,
-        expectedThemePreferences: List<PortablePreference>? = null
+        expectedThemePreferences: List<PortablePreference>? = null,
+        restoreAppThemes: Boolean = false,
+        archiveScope: BackupScope? = null
     ) = withContext(Dispatchers.IO) {
         val snapshot = incomingSnapshot.flattenLegacyTagHierarchy()
         val deviceId = syncIdentityStore.deviceId()
         validateSnapshot(snapshot, assetFiles)
         // Freeze this installation's pre-existing history before restore/sync can replace it.
         beforeApply()
-        val oldPreferences = if (expectedThemePreferences == null) dataStoreManager.exportPortablePreferences(deviceId) else null
-        val preparedAssets = prepareAssets(snapshot, assetFiles, replaceAssetDirectories)
+        val restorePreferences = archiveScope?.settings != false && expectedThemePreferences == null
+        val oldPreferences = if (restorePreferences) dataStoreManager.exportPortablePreferences(deviceId) else null
+        val preparedAssets = prepareAssets(snapshot, assetFiles, replaceAssetDirectories, restoreAppThemes)
         val assetPaths = preparedAssets.paths
         val preferences = snapshot.preferences.map { it.mapAssetReferences(assetPaths::get) }
         try {
             preparedAssets.commit()
-            if (expectedThemePreferences == null) {
+            if (restorePreferences) {
                 if (replace) dataStoreManager.replacePortablePreferences(preferences, deviceId)
                 else dataStoreManager.applyPortablePreferences(preferences)
                 disableServicesWithoutCredentials()
             }
 
+            val generatedCovers = if (archiveScope?.books == true) {
+                val local = database.bookDao().getAllBooksSnapshot().associateBy { it.id }
+                snapshot.books.mapNotNull { book ->
+                    val path = book.bodyAssetId?.let(assetPaths::get) ?: return@mapNotNull null
+                    if (book.coverAssetId != null || local[book.id]?.coverPath != null ||
+                        book.format == "MARKDOWN" || book.format == "TXT") return@mapNotNull null
+                    val format = com.huangder.lumibooks.domain.model.BookFormat.entries
+                        .find { it.name == book.format } ?: return@mapNotNull null
+                    val parser = com.huangder.lumibooks.util.parser.BookParserFactory.createParser(format, context)
+                    try {
+                        parser.extractCoverPath(path)?.let { book.id to it }
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    } finally {
+                        runCatching { parser.close() }
+                    }
+                }.toMap()
+            } else emptyMap()
             database.withTransaction {
                 val bookDao = database.bookDao()
                 val syncDao = database.syncStateDao()
                 val existingBooks = bookDao.getAllBooksSnapshot().associateBy { it.id }
                 val existingFolders = syncDao.getAllFolders()
-                val existingRecords = syncDao.getAllReadingRecords().associateBy {
+                val existingRecords = if (snapshot.readingRecords.isEmpty()) emptyMap() else syncDao.getAllReadingRecords().associateBy {
                     "${it.bookId}\u0000${it.date}\u0000${it.sourceDeviceId}"
                 }
-                val existingBookmarks = syncDao.getAllBookmarks().associateBy { it.syncId }
-                val existingNotes = syncDao.getAllNotes().associateBy { it.syncId }
+                val existingBookmarks = if (snapshot.bookmarks.isEmpty()) emptyMap() else syncDao.getAllBookmarks().associateBy { it.syncId }
+                val existingNotes = if (snapshot.notes.isEmpty()) emptyMap() else syncDao.getAllNotes().associateBy { it.syncId }
                 val restoredBooks = snapshot.books.map { book ->
                     val existing = existingBooks[book.id]
+                    val keepLocalBody = archiveScope != null && existing != null &&
+                        !existing.isMissing && existing.filePath.isNotBlank()
                     book.toEntity(
-                        filePath = book.bodyAssetId?.let(assetPaths::get)?.let { path ->
+                        filePath = book.bodyAssetId?.takeUnless { keepLocalBody }?.let(assetPaths::get)?.let { path ->
                             if (book.format == "MARKDOWN") com.huangder.lumibooks.util.markdown.MarkdownSnapshotStore.unpack(context, book.id, File(path)).absolutePath else path
                         } ?: existing?.filePath.orEmpty().takeIf { !replaceAssetDirectories }.orEmpty(),
                         coverPath = book.coverAssetId?.let(assetPaths::get)
-                            ?: existing?.coverPath?.takeIf { !replaceAssetDirectories },
+                            ?: existing?.coverPath?.takeIf { !replaceAssetDirectories } ?: generatedCovers[book.id],
                         // 状态同步不携带书本体（replaceAssetDirectories=false）时，与 filePath/
                         // coverPath 同理，保留本机真实的“已下载/仅云端”状态，避免 bodyless
                         // 快照用推导结果把已下载书籍翻回仅云端。
@@ -233,7 +351,9 @@ class PortableSnapshotManager internal constructor(
                         existingIsArchived = existing?.isArchived ?: false,
                         existingWantToReadAt = existing?.wantToReadAt ?: 0L
                     ).let { restored ->
-                        if (!replaceAssetDirectories && book.bodyAssetId == null && existing != null) {
+                        if (archiveScope != null) {
+                            restored.mergeArchiveBook(existing, book, archiveScope)
+                        } else if (!replaceAssetDirectories && book.bodyAssetId == null && existing != null) {
                             restored.copy(sourceUri = existing.sourceUri, sourceDocumentKey = existing.sourceDocumentKey,
                                 sourceParentUri = existing.sourceParentUri, sourceSha256 = existing.sourceSha256,
                                 sourceDisplayName = existing.sourceDisplayName, sourceLastModified = existing.sourceLastModified,
@@ -258,11 +378,18 @@ class PortableSnapshotManager internal constructor(
                     database.highlightRuleDao().clearAllExclusions()
                     database.highlightRuleDao().clearRules()
                     database.readingJournalDao().deleteAll()
+                    database.vocabularyDao().deleteAll()
+                    database.spaceReflectionDao().deleteAll()
+                    database.spaceWallDao().deleteAll()
                 }
                 if (restoredBooks.isNotEmpty()) bookDao.upsertBooks(restoredBooks)
                 val knownFolderIds = if (replace) emptySet() else existingFolders.mapTo(mutableSetOf()) { it.id }
                 val existingFoldersById = existingFolders.associateBy { it.id }
-                val restoredFolders = sortFoldersParentFirst(snapshot.folders, knownFolderIds).map { folder ->
+                val restoredFolders = if (archiveScope?.reading == false) {
+                    snapshot.assets.filter { it.kind == "folder_cover" }.mapNotNull { asset ->
+                        existingFoldersById[asset.ownerId]?.copy(coverPath = assetPaths[asset.id] ?: return@mapNotNull null)
+                    }
+                } else sortFoldersParentFirst(snapshot.folders, knownFolderIds).map { folder ->
                     val restoredCover = folder.coverPath
                         ?.takeIf { it.startsWith("asset://") }
                         ?.removePrefix("asset://")
@@ -273,6 +400,10 @@ class PortableSnapshotManager internal constructor(
                     )
                 }
                 if (restoredFolders.isNotEmpty()) syncDao.upsertFolders(restoredFolders)
+                if (archiveScope?.reading == false) {
+                    applySpaceWallItems(snapshot.spaceWallItems, replace, assetPaths)
+                    return@withTransaction
+                }
                 // Recheck group deletions and assignments while holding the database write lock.
                 val tagCatalog = PortableSnapshotMerger.merge(
                     snapshot.copy(
@@ -332,6 +463,12 @@ class PortableSnapshotManager internal constructor(
                     database.highlightRuleDao().upsertExclusions(snapshot.highlightRuleExclusions)
                 }
                 applyJournalEvents(snapshot.journalEvents, replace)
+                applyVocabulary(snapshot.vocabulary, replace)
+                applySpaceReflections(snapshot.spaceReflections, replace)
+                applySpaceWallItems(snapshot.spaceWallItems, replace, assetPaths)
+                snapshot.personalDictionary?.let {
+                    database.personalDictionaryDao().applySnapshot(it, replace)
+                }
                 applyTombstones(snapshot)
             }
             if (expectedThemePreferences != null) {
@@ -392,10 +529,13 @@ class PortableSnapshotManager internal constructor(
     private fun prepareAssets(
         snapshot: PortableSnapshot,
         files: Map<String, File>,
-        replaceDirectories: Boolean
+        replaceDirectories: Boolean,
+        restoreAppThemes: Boolean
     ): PreparedAssetInstall {
         val token = UUID.randomUUID().toString()
-        val roots = assetRoots()
+        val roots = assetRoots() + if (restoreAppThemes) {
+            mapOf(AppThemeBackup.KIND to AppThemeBackup.directory(context))
+        } else emptyMap()
         val stagingRoots = roots.mapValues { (_, target) -> File(target.parentFile, ".${target.name}.restore-$token") }
         val required = snapshot.referencedAssetIds()
         val paths = mutableMapOf<String, String>()
@@ -470,7 +610,9 @@ class PortableSnapshotManager internal constructor(
             "folder_cover" to covers,
             "avatar" to File(context.filesDir, "avatars"),
             "font" to File(context.filesDir, "fonts"),
-            "reader_background" to File(context.filesDir, "reader_backgrounds")
+            "reader_background" to File(context.filesDir, "reader_backgrounds"),
+            NotePhotos.KIND to File(context.filesDir, NotePhotos.DIR),
+            SPACE_PHOTO_ASSET_KIND to File(context.filesDir, SPACE_PHOTO_DIR)
         )
     }
 
@@ -479,9 +621,13 @@ class PortableSnapshotManager internal constructor(
             ?: stableSuffix(asset.ownerId)
         val extension = asset.fileName.substringAfterLast('.')
         return when (asset.kind) {
+            AppThemeBackup.KIND -> AppThemeBackup.target(root, asset.ownerId)
             "avatar" -> File(root, "avatar.jpg")
             "folder_cover" -> File(root, "folder_custom_${owner}_${asset.sha256}.$extension")
             "book_cover" -> File(root, "custom_${owner}_${asset.sha256}.$extension")
+            // Same name as on the source device, so the photo library lines up too.
+            NotePhotos.KIND -> File(root, "${asset.sha256}.jpg")
+            SPACE_PHOTO_ASSET_KIND -> File(root, "$owner.$extension")
             else -> File(root, asset.fileName)
         }
     }
@@ -588,6 +734,46 @@ class PortableSnapshotManager internal constructor(
         if (accepted.isNotEmpty()) dao.upsertAll(accepted)
     }
 
+    /**
+     * Words are identified by their normalized form: two devices may have created the same
+     * word under different ids. The newer copy wins; REPLACE drops the other row.
+     */
+    private suspend fun applyVocabulary(words: List<VocabularyWordEntity>, replace: Boolean) {
+        if (words.isEmpty()) return
+        val dao = database.vocabularyDao()
+        val existing = if (replace) emptyMap() else dao.getAll().associateBy { it.normalized }
+        val accepted = words.groupBy { it.normalized }.values.map { copies -> copies.maxBy { it.updatedAt } }
+            .filter { word -> (existing[word.normalized]?.updatedAt ?: Long.MIN_VALUE) <= word.updatedAt }
+        if (accepted.isNotEmpty()) dao.upsertAll(accepted)
+    }
+
+    /** Reflections keep their own ids across devices; the newer edit (or deletion) wins. */
+    private suspend fun applySpaceReflections(
+        reflections: List<com.huangder.lumibooks.data.local.entity.SpaceReflectionEntity>,
+        replace: Boolean
+    ) {
+        if (reflections.isEmpty()) return
+        val dao = database.spaceReflectionDao()
+        val existing = if (replace) emptyMap() else dao.getAll().associateBy { it.id }
+        val accepted = reflections.filter { (existing[it.id]?.updatedAt ?: Long.MIN_VALUE) <= it.updatedAt }
+        if (accepted.isNotEmpty()) dao.upsertAll(accepted)
+    }
+
+    /** Wall items keep their ids across devices; the newer move (or removal) wins. */
+    private suspend fun applySpaceWallItems(
+        items: List<com.huangder.lumibooks.data.local.entity.SpaceWallItemEntity>,
+        replace: Boolean,
+        assetPaths: Map<String, String>
+    ) {
+        if (items.isEmpty()) return
+        val dao = database.spaceWallDao()
+        val local = dao.getAll().associateBy { it.id }
+        val existing = if (replace) emptyMap() else local
+        val accepted = items.filter { (existing[it.id]?.updatedAt ?: Long.MIN_VALUE) <= it.updatedAt }
+            .map { it.fromPortableSpacePhoto(context.filesDir, assetPaths, local[it.id]) }
+        if (accepted.isNotEmpty()) dao.upsertAll(accepted)
+    }
+
     private fun BookEntity.toPortable(bodyAssetId: String?, coverAssetId: String?) = PortableBook(
         id, title, author, format, lastReadTime, readingProgress, locatorJson, createdAt, isFavorite,
         isCloudOnly, metadataUpdatedAt, bodyAssetId, coverAssetId, remoteLibraryKey, remoteFileName,
@@ -622,15 +808,17 @@ private fun stableSuffix(value: String): String = MessageDigest.getInstance("SHA
     .take(8)
     .joinToString("") { "%02x".format(it) }
 
-private fun File.sha256Portable(): String = inputStream().buffered().use { input ->
+private fun File.sha256Portable(): String = inputStream().buffered().use { it.sha256Portable() }
+
+private fun InputStream.sha256Portable(): String {
     val digest = MessageDigest.getInstance("SHA-256")
     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
     while (true) {
-        val count = input.read(buffer)
+        val count = read(buffer)
         if (count < 0) break
         digest.update(buffer, 0, count)
     }
-    digest.digest().joinToString("") { "%02x".format(it) }
+    return digest.digest().joinToString("") { "%02x".format(it) }
 }
 
 internal fun isReaderThemeAssetKind(kind: String): Boolean = kind == "font" || kind == "reader_background"

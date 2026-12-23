@@ -6,6 +6,25 @@ import org.junit.Test
 
 class ReaderThemeSuiteCodecTest {
     @Test
+    fun smallFontsArePreservedOnlyInBookLayout() {
+        val tiny = ReaderThemeSettings(fontSize = 7f)
+        val suite = ReaderThemeSuite(
+            id = "small-font", customName = "Small font", settings = tiny, lightSettings = tiny,
+            bookLayoutSettings = tiny, bookLayoutLightSettings = tiny.copy(fontSize = 9.5f),
+            bookLayoutDarkSettings = tiny
+        )
+        val normalized = ReaderThemeSuites.normalized(listOf(suite)).first { it.id == suite.id }
+        assertEquals(12f, normalized.settings.fontSize)
+        assertEquals(8f, normalized.bookLayoutSettings.fontSize)
+        assertEquals(9.5f, normalized.bookLayoutLightSettings?.fontSize)
+        assertEquals(8f, normalized.bookLayoutDarkSettings?.fontSize)
+        val saved = ReaderThemeSuiteCodec.encode(listOf(normalized))
+        assertEquals(normalized, ReaderThemeSuiteCodec.decode(saved).first { it.id == suite.id })
+        val bundle = LumiThemeBundleCodec.encode(listOf(normalized))
+        assertEquals(normalized, LumiThemeBundleCodec.decode(bundle).single())
+    }
+
+    @Test
     fun largerFontSizesSurviveThemePersistenceAndPortableExport() {
         val settings = ReaderThemeSettings(fontSize = 33f)
         val suite = ReaderThemeSuite(id = "large-font", customName = "Large font", settings = settings,
@@ -230,7 +249,7 @@ class ReaderThemeSuiteCodecTest {
         assertEquals(400f, normalized.settings.marginTop)
         assertEquals(160f, normalized.bookLayoutSettings.marginRight)
         assertEquals(400f, normalized.bookLayoutSettings.marginBottom)
-        assertEquals(12f, normalized.bookLayoutSettings.fontSize)
+        assertEquals(8f, normalized.bookLayoutSettings.fontSize)
     }
 
     @Test
@@ -337,6 +356,61 @@ class ReaderThemeSuiteCodecTest {
     }
 
     @Test
+    fun customDarkAppearanceAndSharedTypographyRoundTripAndStayIndependent() {
+        for (layout in ReaderLayoutTarget.entries) {
+            val light = ReaderThemeSettings(
+                backgroundSelection = ReaderThemeSuites.SEPIA_ID,
+                backgroundColorSelection = ReaderThemeSuites.SEPIA_ID,
+                textColor = 0xFF202020.toInt(),
+                fontType = "serif",
+                fontSize = 24f,
+                paragraphSpacing = 12f,
+                lineHeight = 1.8f,
+                marginLeft = 27f
+            )
+            val suite = ReaderThemeSuites.newCustom("focus", "Focus").withModeSettings(layout, false, light)
+            val expectedDark = light.copy(
+                backgroundSelection = ReaderThemeSuites.NIGHT_ID,
+                backgroundColorSelection = ReaderThemeSuites.NIGHT_ID,
+                textColor = null
+            )
+            for (decoded in listOf(
+                ReaderThemeSuiteCodec.decode(ReaderThemeSuiteCodec.encodeExact(listOf(suite))).single(),
+                LumiThemeBundleCodec.decode(LumiThemeBundleCodec.encode(listOf(suite))).single()
+            )) {
+                assertEquals(expectedDark, decoded.settingsFor(layout, true))
+                val editedLight = light.copy(paragraphSpacing = 18f)
+                assertEquals(expectedDark.copy(paragraphSpacing = 18f),
+                    decoded.withModeSettings(layout, false, editedLight).settingsFor(layout, true))
+                val editedDark = expectedDark.copy(fontSize = 19f, paragraphSpacing = 12f,
+                    textColor = 0xFFEEEEEE.toInt())
+                val darkEdited = decoded.withModeSettings(layout, true, editedDark)
+                assertEquals(editedDark, darkEdited.settingsFor(layout, true))
+                assertEquals(light.copy(fontSize = 19f, paragraphSpacing = 12f), darkEdited.settingsFor(layout, false))
+                val lightEdited = darkEdited.withModeSettings(layout, false, editedLight)
+                assertEquals(editedDark.copy(fontSize = 24f, paragraphSpacing = 18f), lightEdited.settingsFor(layout, true))
+                assertEquals(editedLight, lightEdited.settingsFor(layout, false))
+            }
+        }
+    }
+
+    @Test
+    fun publisherParagraphSpacingDistinguishesTheDefaultFromAnExplicitTwoDp() {
+        val suite = ReaderThemeSuites.newCustom("focus", "Focus")
+        val layout = ReaderLayoutTarget.BOOK_LAYOUT
+        val defaults = suite.settingsFor(layout, false)
+        assertNull(defaults.publisherParagraphSpacingOverride)
+        for (spacing in listOf(0f, 2f, 8f, 24f)) {
+            val edited = defaults.copy(paragraphSpacing = spacing, paragraphSpacingEdited = true)
+            val updated = suite.withModeSettings(layout, false, edited)
+            val saved = ReaderThemeSuiteCodec.decode(ReaderThemeSuiteCodec.encodeExact(listOf(updated))).single()
+            assertEquals(spacing, saved.settingsFor(layout, false).publisherParagraphSpacingOverride)
+            assertEquals(spacing, saved.settingsFor(layout, true).publisherParagraphSpacingOverride)
+        }
+        assertEquals(12f, defaults.copy(paragraphSpacing = 12f).publisherParagraphSpacingOverride)
+    }
+
+    @Test
     fun lumiBundleRoundTripsLightAndDarkSettings() {
         val suite = ReaderThemeSuites.newCustom("focus", "Focus").copy(
             lightSettings = ReaderThemeSettings(textColor = 0xFF111111.toInt(), marginLeft = 20f),
@@ -372,12 +446,14 @@ class ReaderThemeSuiteCodecTest {
         }
     }
 
-    @Test fun legacyPublisherLayoutFallsBackToItsOwnSettingsInBothModes() {
+    @Test fun legacyCustomThemeInheritsPublisherTypographyAndKeepsSavedReaderDarkMode() {
         val suite = ReaderThemeSuiteCodec.decode(
             """[{"id":"legacy","settings":{"background":"day","fontSize":18},"dark":{"background":"night","fontSize":24},"bookLayoutSettings":{"background":"sepia","fontSize":21}}]"""
         ).single()
         assertEquals(suite.bookLayoutSettings, suite.settingsFor(ReaderLayoutTarget.BOOK_LAYOUT, false))
-        assertEquals(suite.bookLayoutSettings, suite.settingsFor(ReaderLayoutTarget.BOOK_LAYOUT, true))
+        assertEquals(suite.bookLayoutSettings.copy(backgroundSelection = ReaderThemeSuites.NIGHT_ID,
+            backgroundColorSelection = ReaderThemeSuites.NIGHT_ID),
+            suite.settingsFor(ReaderLayoutTarget.BOOK_LAYOUT, true))
         val edited = suite.withModeSettings(ReaderLayoutTarget.BOOK_LAYOUT, true,
             suite.bookLayoutSettings.copy(fontSize = 25f))
         assertEquals(25f, edited.settingsFor(ReaderLayoutTarget.BOOK_LAYOUT, false).fontSize)

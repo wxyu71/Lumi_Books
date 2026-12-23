@@ -48,7 +48,7 @@ class FolderBookPickerTest {
         }
         compose.setContent {
             view = LocalView.current
-            EBookReaderTheme(appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
                 CompositionLocalProvider(LocalDensity provides Density(1f, fontScale)) {
                     AuthorizedFolderBooksScreen(
                         items = items, breadcrumb = emptyList(), levelBooks = files, filesByKey = byKey,

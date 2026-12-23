@@ -121,7 +121,7 @@ internal object BookTextSearch {
             val href = chapterHref(chapterIndex)
             matcher.scan(text) { rawStart, rawEnd ->
                 val contextStart = (rawStart - 12).coerceAtLeast(0)
-                val contextEnd = (rawEnd + 20).coerceAtMost(text.length)
+                val contextEnd = (rawEnd + 100).coerceAtMost(text.length)
                 batches.add(
                     EpubSearchMatch(
                         chapterIndex = chapterIndex,

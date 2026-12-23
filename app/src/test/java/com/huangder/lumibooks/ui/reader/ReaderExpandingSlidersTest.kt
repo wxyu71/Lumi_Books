@@ -39,7 +39,7 @@ class ReaderExpandingSlidersTest {
 
     private fun mount(animated: Boolean = false, appFontSize: AppFontSize = AppFontSize.STANDARD) {
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", darkTheme = false, appFontSize = appFontSize) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = false, appFontSize = appFontSize) {
                 Box(Modifier.fillMaxSize().testTag("touch-root")) {
                     ThemeSettingsSheet(visible = true, currentFontSize = font.value,
                         currentFontType = "kaiti", currentBodyFontWeight = weight.value,

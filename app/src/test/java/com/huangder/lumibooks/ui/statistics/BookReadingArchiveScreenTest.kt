@@ -26,7 +26,7 @@ class BookReadingArchiveScreenTest {
         val context = RuntimeEnvironment.getApplication()
         val model = BookArchiveViewModel(ReadingInsightsFixtures.repository)
         compose.setContent {
-            EBookReaderTheme(motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, motionPreference = MotionPreference.REDUCED) {
                 LazyColumn { item { BookReadingArchive("alpha", model) } }
             }
         }
@@ -45,7 +45,7 @@ class BookReadingArchiveScreenTest {
         val today = ReadingInsightsFixtures.today
         val model = ReadingDayViewModel(ReadingInsightsFixtures.repository, ReadingInsightsFixtures.library)
         compose.setContent {
-            EBookReaderTheme(motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, motionPreference = MotionPreference.REDUCED) {
                 ReadingDaySheet(today, model = model, onDismiss = {})
             }
         }

@@ -22,10 +22,8 @@
     <string name="policy_update_accept">Accept</string>
     <string name="policy_update_both_title">Terms and privacy update</string>
     <string name="policy_update_decline">Decline</string>
-    <string name="policy_update_privacy_subtitle">Review the updated privacy policy</string>
     <string name="policy_update_privacy_title">Privacy policy update</string>
     <string name="policy_update_prompt">Please review the updated policies.</string>
-    <string name="policy_update_terms_subtitle">Review the updated terms</string>
     <string name="policy_update_terms_title">Terms update</string>
     <string name="policy_update_view_content">View</string>
     <string name="remote_notice_acknowledge">OK</string>

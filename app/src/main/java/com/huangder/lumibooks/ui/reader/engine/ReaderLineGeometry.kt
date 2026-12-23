@@ -2,6 +2,7 @@ package com.huangder.lumibooks.ui.reader.engine
 
 import android.os.Build
 import android.text.Layout
+import android.graphics.text.LineBreaker
 import android.text.Spanned
 import com.huangder.lumibooks.ui.reader.usesReaderEnglishHyphenation
 import android.text.style.LeadingMarginSpan
@@ -79,6 +80,7 @@ internal class ReaderLineGeometry(
 
     /** Retain only the current recording window when a scrolling view reuses geometry. */
     fun retainLines(lines: IntRange) {
+        gutters?.keys?.retainAll { it in lines }
         metricsCache.keys.retainAll { it in lines }
         compressedCache.keys.retainAll { it in lines }
         nativeLines.keys.retainAll { it in lines }
@@ -100,7 +102,36 @@ internal class ReaderLineGeometry(
         compressedOffsets(line)?.stretched ?: lineMetrics(line).justified
     }.getOrDefault(false)
 
-    fun horizontalRange(line: Int, start: Int, end: Int): HorizontalRange? {
+    private val gutters = if (text is Spanned &&
+        text.nextSpanTransition(-1, text.length, ReaderFloat::class.java) < text.length)
+        HashMap<Int, Gutter>() else null
+    private val noGutter = Gutter(0, 0, 0)
+
+    private fun gutter(line: Int): Gutter? {
+        val cache = gutters ?: return null
+        if (line !in 0 until layout.lineCount) return null
+        return cache.getOrPut(line) { layout.imageGutter(line, text as Spanned) ?: noGutter }
+    }
+
+    internal fun imageShift(line: Int): Float = gutter(line)?.shift?.toFloat() ?: 0f
+
+    // StaticLayout measures a partial wrap's opening indent with its first glyph. Touch,
+    // selection, highlights and TTS must exclude those blank pixels from the glyph itself.
+    private fun openingInset(line: Int, start: Int, gutter: Gutter): Int =
+        if (gutter.indent > 0 && start == (text as Spanned).getSpanStart(gutter) &&
+            start == layout.getLineStart(line)) gutter.indent else 0
+
+    private fun HorizontalRange.shifted(line: Int, start: Int): HorizontalRange {
+        val gutter = gutter(line) ?: return this
+        val inset = openingInset(line, start, gutter)
+        return if (gutter.shift == 0 && inset == 0) this
+        else HorizontalRange(left - gutter.shift + inset, right - gutter.shift)
+    }
+
+    fun horizontalRange(line: Int, start: Int, end: Int): HorizontalRange? =
+        unshiftedRange(line, start, end)?.shifted(line, start)
+
+    private fun unshiftedRange(line: Int, start: Int, end: Int): HorizontalRange? {
         if (line !in 0 until layout.lineCount || start >= end) return null
         nativeLine(line)?.let { return HorizontalRange(it.position(start), it.position(end)) }
         compressedOffsets(line)?.let { offsets ->
@@ -146,6 +177,17 @@ internal class ReaderLineGeometry(
 
     /** Returns a caret coordinate in Layout coordinates, or null if Layout is unavailable. */
     fun horizontalPosition(offset: Int, trailing: Boolean = false): Float? {
+        val raw = unshiftedPosition(offset, trailing) ?: return null
+        if (gutters == null) return raw
+        val safe = offset.coerceIn(0, text.length)
+        val line = lineForOffset(safe)
+        val previous = trailing && line > 0 && layout.getLineStart(line) == safe
+        val target = if (previous) line - 1 else line
+        val gutter = gutter(target) ?: return raw
+        return raw - gutter.shift + openingInset(target, safe, gutter)
+    }
+
+    private fun unshiftedPosition(offset: Int, trailing: Boolean): Float? {
         if (layout.lineCount == 0 || text.isEmpty()) return null
         val safe = offset.coerceIn(0, text.length)
         return try {
@@ -180,7 +222,9 @@ internal class ReaderLineGeometry(
         }
     }
 
-    fun lineRange(line: Int): HorizontalRange? {
+    fun lineRange(line: Int): HorizontalRange? = unshiftedLineRange(line)?.shifted(line, layout.getLineStart(line))
+
+    private fun unshiftedLineRange(line: Int): HorizontalRange? {
         if (line !in 0 until layout.lineCount) return null
         nativeLine(line)?.let { return HorizontalRange(it.positions.first(), it.positions.last()) }
         compressedOffsets(line)?.let { return HorizontalRange(it.lefts.first(), it.right) }
@@ -200,6 +244,23 @@ internal class ReaderLineGeometry(
 
     /** Maps a touch x coordinate through the same expansion as the drawn line. */
     fun offsetForHorizontal(line: Int, x: Float): Int? {
+        val gutter = gutter(line) ?: return unshiftedOffset(line, x)
+        val local = x + gutter.shift
+        if (gutter.indent > 0) {
+            val start = layout.getLineStart(line)
+            val inset = openingInset(line, start, gutter)
+            if (inset > 0 && x.isFinite()) {
+                val end = Character.offsetByCodePoints(text, start, 1)
+                val first = unshiftedRange(line, start, end)
+                if (first != null && local <= first.right) {
+                    return if (local < (first.left + inset + first.right) / 2f) start else end
+                }
+            }
+        }
+        return unshiftedOffset(line, local)
+    }
+
+    private fun unshiftedOffset(line: Int, x: Float): Int? {
         if (line !in 0 until layout.lineCount) return null
         nativeLine(line)?.let { return if (x.isFinite()) it.offset(x) else null }
         compressedOffsets(line)?.let { offsets ->
@@ -315,17 +376,12 @@ internal class ReaderLineGeometry(
         // The caret span is the only value that describes the coordinate system
         // used by Editor, so prefer it and use getLineWidth only as a fallback.
         val measuredNativeLineWidth = nativeLineWidth(line, contentEnd, rawLineEnd, advances)
-        val nativeEnd = nativePosition(contentEnd)
         val wrappedBoundary = contentEnd == rawLineEnd && line < layout.lineCount - 1
-        // At a wrapped boundary ColorOS returns the following line's leading
-        // caret (usually x=0). Do not treat that as this line's width; use the
-        // sum of the character advances instead.
-        val nativeEndForSpan = nativeEnd?.takeUnless {
-            wrappedBoundary && abs(it - baseStart) < measuredNativeLineWidth * 0.5f
+        // The boundary caret of a wrapped line belongs to the following line.
+        val nativeHorizontalSpan = if (wrappedBoundary) measuredNativeLineWidth else {
+            nativePosition(contentEnd)?.let { abs(it - baseStart) }
+                ?.takeIf { it.isFinite() && it > 0.01f } ?: measuredNativeLineWidth
         }
-        val nativeHorizontalSpan = abs(
-            (nativeEndForSpan ?: (baseStart + measuredNativeLineWidth)) - baseStart
-        ).takeIf { it.isFinite() && it > 0.01f } ?: measuredNativeLineWidth
         val targetEnd = if (isLtr) paragraphRight else paragraphLeft
         val targetWidth = if (isLtr) targetEnd - baseStart else baseStart - targetEnd
         val canStretch = isLtr && contentEnd > lineStart &&
@@ -462,11 +518,11 @@ internal class ReaderLineGeometry(
             }
             val left = nativePosition(offset)
             val right = if (offset + 1 == contentEnd && contentEnd == end && line < layout.lineCount - 1) {
-                // A wrapped line's content end is also the next line's start.
-                // Its primary horizontal is commonly 0; measure only this glyph
-                // for the native advance and resolve the line endpoint separately.
-                runCatching { abs(layout.paint.measureText(text, offset, offset + 1)) }.getOrNull()
-                    ?.let { measured -> (left ?: 0f) + measured }
+                // The laid-out line edge includes the final glyph's styled size and tracking.
+                // Measuring it with the base paint makes justification push large glyphs past the column.
+                nativeWrappedLineRight(line, offset, left)
+                    ?: runCatching { abs(layout.paint.measureText(text, offset, offset + 1)) }.getOrNull()
+                        ?.let { measured -> (left ?: 0f) + measured }
             } else {
                 nativePosition(offset + 1)
             }
@@ -716,19 +772,12 @@ internal class ReaderLineGeometry(
         }
     }
 
-    /** Returns this line's trailing edge instead of the following line's x=0 caret. */
-    private fun nativeContentEndPosition(
-        line: Int,
-        lineStart: Int,
-        rawLineEnd: Int,
-        contentEnd: Int
-    ): Float? {
-        if (contentEnd == rawLineEnd && contentEnd > lineStart && line < layout.lineCount - 1) {
-            return runCatching { layout.getLineRight(line) }
-                .getOrNull()
-                ?.takeIf(Float::isFinite)
-        }
-        return nativePosition(contentEnd)
+    private fun nativeWrappedLineRight(line: Int, lastOffset: Int, lastLeft: Float?): Float? {
+        if (lastLeft == null || layout.getParagraphDirection(line) != Layout.DIR_LEFT_TO_RIGHT ||
+            layout.isRtlCharAt(lastOffset)) return null
+        // Framework-justified bounds can already include expansion while the carets do not.
+        if (Build.VERSION.SDK_INT >= 35 && layout.getJustificationMode() != LineBreaker.JUSTIFICATION_MODE_NONE) return null
+        return safeLineRight(line, Float.NaN).takeIf { it > lastLeft }
     }
 
     private fun nativePosition(offset: Int): Float? {

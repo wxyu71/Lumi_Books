@@ -45,6 +45,9 @@ data class UpdateCheckDisplay(
     val updateTitle: String = "",
     val updateMessage: String = "",
     val changelog: String = "",
+    val isBeta: Boolean = false,
+    val channel: com.huangder.lumibooks.util.UpdateChecker.Channel =
+        com.huangder.lumibooks.util.UpdateChecker.Channel.BETA,
     val hasTermsUpdate: Boolean = false,
     val termsVersion: Int = 0,
     val hasPrivacyUpdate: Boolean = false,
@@ -79,6 +82,8 @@ data class SettingsUiState(
 
     // 显示与外观
     val appIconStyle: String = AppIconStyle.LUMI_2.storedValue,
+    val showBottomBarLabels: Boolean = DataStoreManager.DEFAULT_SHOW_BOTTOM_BAR_LABELS,
+    val animateBottomBarIcons: Boolean = DataStoreManager.DEFAULT_ANIMATE_BOTTOM_BAR_ICONS,
     val appUiIconStyle: String = AppUiIconStyle.DEFAULT.storedValue,
     val appTheme: String = "lumi",         // "lumi" / "material3" / "liquid_glass" / "lumi_chan"
     val lumiEasterEggUnlocked: Boolean = false,
@@ -98,6 +103,8 @@ data class SettingsUiState(
     val entranceAnimationsEnabled: Boolean = true,
     val bookOpenTransition: String = BookOpenTransition.HERO.storedValue, // "hero" / "loading_page"
     val coverReadingProgressEnabled: Boolean = false,
+    val spaceHomeEnabled: Boolean = true,
+    val spaceHapticsEnabled: Boolean = true,
     val eInkModeEnabled: Boolean = false,
     val twoPageSpreadEnabled: Boolean = true,
     val predictiveBackEnabled: Boolean = true,
@@ -114,6 +121,7 @@ data class SettingsUiState(
     val externalTtsHasToken: Boolean = false,
     val externalTtsSettingsLoaded: Boolean = false,
     val ttsStartChoice: com.huangder.lumibooks.tts.TtsStartChoice? = null,
+    val ttsAllowConcurrentPlayback: Boolean = false,
     val ttsContinueOnReaderExit: Boolean? = null,
     val ttsReaderResumeChoice: com.huangder.lumibooks.tts.TtsReaderResumeChoice? = null,
     val ttsProviderSelection: com.huangder.lumibooks.tts.TtsProviderSelection =

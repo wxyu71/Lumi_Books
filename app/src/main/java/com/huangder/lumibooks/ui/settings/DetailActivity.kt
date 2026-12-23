@@ -28,6 +28,8 @@ import com.huangder.lumibooks.ui.theme.MotionPreference
 import com.huangder.lumibooks.ui.theme.rememberLiquidGlassCapability
 import com.huangder.lumibooks.ui.theme.effectiveAppTheme
 import com.huangder.lumibooks.util.LaunchThemeController
+import com.huangder.lumibooks.domain.model.ReaderBar
+import com.huangder.lumibooks.ui.reader.ReaderCustomization
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import com.huangder.lumibooks.ui.animation.finishWithPush
@@ -115,6 +117,7 @@ class DetailActivity : ComponentActivity() {
                 appTheme = appTheme,
                 appUiIconStyle = AppUiIconStyle.fromStoredValue(uiState.appUiIconStyle),
                 lumiBackgroundScene = com.huangder.lumibooks.ui.theme.LumiBackgroundScene.SECONDARY,
+                themePageGroup = com.huangder.lumibooks.ui.theme.AppPageGroup.SETTINGS,
                 appAccentColor = appAccentColor,
                 liquidGlassTransparency = liquidGlassTransparency,
                 liquidGlassHdrHighlightEnabled = liquidGlassHdrHighlightEnabled,
@@ -143,7 +146,8 @@ class DetailActivity : ComponentActivity() {
                         ) { ReadingSettingsDetail(viewModel) }
                         "listening_preferences" -> DetailPage(
                             stringResource(R.string.settings_listening_preferences),
-                            onBack
+                            onBack,
+                            targetSection = targetSection
                         ) { ListeningPreferencesDetail(viewModel) }
                         "book_tags" -> com.huangder.lumibooks.edition.EditionTagManagementDetail(
                             com.huangder.lumibooks.domain.model.TagTypes.BOOK,
@@ -158,7 +162,7 @@ class DetailActivity : ComponentActivity() {
                             onChange = viewModel::saveSelectionMenuItems,
                             onBack = onBack
                         )
-                        "floating_subtitle" -> DetailPage(stringResource(R.string.title_floating_subtitle_settings), onBack) {
+                        "floating_subtitle" -> DetailPage(stringResource(R.string.title_floating_subtitle_settings), onBack, targetSection) {
                             FloatingSubtitleSettingsDetail(viewModel)
                         }
                         "display" -> DetailPage(
@@ -174,11 +178,12 @@ class DetailActivity : ComponentActivity() {
                         "icon_style" -> DetailPage(stringResource(R.string.icon_style_title), onBack) { AppIconStyleDetail(viewModel) }
                         "language" -> DetailPage(stringResource(R.string.title_language), onBack) { LanguageDetailScreen(viewModel) }
                         "goal" -> DetailPage(stringResource(R.string.title_reading_goal), onBack) { ReadingGoalDetail(viewModel) }
-                        "privacy" -> PrivacySettingsRoute(onBack = onBack)
+                        "privacy" -> PrivacySettingsRoute(onBack = onBack, targetSection = targetSection)
                         "archived_books" -> com.huangder.lumibooks.ui.privacy.ArchivedBooksRoute(onBack = onBack)
                         "storage" -> DetailPage(
                             title = stringResource(R.string.title_storage),
-                            onBack = onBack
+                            onBack = onBack,
+                            targetSection = targetSection
                         ) {
                             StorageDetail(
                                 viewModel = viewModel,
@@ -193,9 +198,9 @@ class DetailActivity : ComponentActivity() {
                         "storage_books" -> DetailPage(stringResource(R.string.storage_books), onBack) {
                             StorageBooksDetail(viewModel)
                         }
-                        "backup" -> DetailPage(stringResource(R.string.title_backup), onBack) { BackupRestoreDetail(viewModel) }
+                        "backup" -> DetailPage(stringResource(R.string.title_backup), onBack, targetSection) { BackupRestoreDetail(viewModel) }
                         "third_party_services" -> DetailPage(stringResource(R.string.title_third_party_services), onBack) {
-                            ThirdPartyServicesDetail(viewModel)
+                            ThirdPartyServicesDetail()
                         }
                         "local_dictionaries" -> DetailPage(stringResource(R.string.dictionary_title), onBack) {
                             com.huangder.lumibooks.dictionary.LocalDictionarySettings()
@@ -213,7 +218,7 @@ class DetailActivity : ComponentActivity() {
                         "external_tts_config" -> DetailPage(stringResource(R.string.title_external_tts_configuration), onBack) {
                             ExternalTtsConfigurationDetail(viewModel, onSaved = onBack)
                         }
-                        "webdav" -> DetailPage(stringResource(R.string.title_webdav), onBack) {
+                        "webdav" -> DetailPage(stringResource(R.string.title_webdav), onBack, targetSection) {
                             WebdavSettingsDetail(
                                 viewModel,
                                 requestLocalNetworkPermission,
@@ -227,18 +232,50 @@ class DetailActivity : ComponentActivity() {
                                 )
                             }
                         }
-                        "webdav_config" -> DetailPage(stringResource(R.string.title_webdav_configuration), onBack) {
+                        "webdav_config" -> DetailPage(stringResource(R.string.title_webdav_configuration), onBack, targetSection) {
                             WebdavConfigurationDetail(
                                 viewModel,
                                 requestLocalNetworkPermission,
                                 onSaved = onBack
                             )
                         }
-                        "changelog" -> DetailPage(stringResource(R.string.title_changelog), onBack) { ChangelogDetail() }
+                        "changelog" -> DetailPage(stringResource(R.string.title_changelog), onBack) {
+                            ChangelogDetail()
+                        }
+                        ReaderCustomization.CATEGORY -> ReaderCustomizationOverview(
+                            onOpen = { target ->
+                                startActivity(
+                                    ReaderCustomization.intent(this@DetailActivity, ReaderCustomization.kindFrom(intent), target)
+                                )
+                            },
+                            onBack = onBack
+                        )
+                        ReaderCustomization.CATEGORY_TOP,
+                        ReaderCustomization.CATEGORY_BOTTOM,
+                        ReaderCustomization.CATEGORY_TAPS -> {
+                            val controlSettings by viewModel.readerControlSettings.collectAsState()
+                            // Wait for the stored value so an edit never starts from the defaults.
+                            controlSettings?.let { loaded ->
+                                if (category == ReaderCustomization.CATEGORY_TAPS) {
+                                    ReaderTapZonesCustomizationScreen(loaded, viewModel::saveReaderControlSettings, onBack)
+                                } else {
+                                    ReaderBarCustomizationScreen(
+                                        bar = if (category == ReaderCustomization.CATEGORY_TOP) ReaderBar.TOP else ReaderBar.BOTTOM,
+                                        initialKind = ReaderCustomization.kindFrom(intent),
+                                        settings = loaded,
+                                        onChange = viewModel::saveReaderControlSettings,
+                                        onBack = onBack
+                                    )
+                                }
+                            }
+                        }
+                        RuleManagement.REPLACEMENT -> ReplacementRulesManagementDetail(viewModel, onBack)
+                        RuleManagement.TOC -> TxtTocRulesManagementPage(viewModel, onBack)
+                        RuleManagement.HIGHLIGHT -> HighlightRulesManagementPage(viewModel, onBack)
                         "highlight_color" -> DetailPage(stringResource(R.string.highlight_color_palette), onBack) {
                             HighlightColorDetail(viewModel)
                         }
-                        else -> DetailPage(stringResource(R.string.title_about), onBack) { AboutDetail(viewModel) }
+                        else -> DetailPage(stringResource(R.string.title_about), onBack, targetSection) { AboutDetail(viewModel) }
                     }
                 }
             }

@@ -33,8 +33,9 @@ internal fun ttsAudioFocusActionForChange(
 internal fun shouldHoldTtsAudioFocus(
     playbackState: TtsPlaybackState,
     usesSystemEngine: Boolean,
-    pausedForLoss: Boolean
-): Boolean = usesSystemEngine && (
+    pausedForLoss: Boolean,
+    allowConcurrentPlayback: Boolean = false
+): Boolean = !allowConcurrentPlayback && usesSystemEngine && (
     playbackState == TtsPlaybackState.PLAYING ||
         playbackState == TtsPlaybackState.INITIALIZING ||
         pausedForLoss
@@ -59,11 +60,12 @@ internal class TtsAudioFocusController(
         .build()
 
     private var focusRequest: AudioFocusRequest? = null
+    private var allowConcurrentPlayback = false
     private var holding = false
     private var focusGeneration = 0L
 
     private fun listener(generation: Long) = AudioManager.OnAudioFocusChangeListener { change ->
-        if (generation != focusGeneration) return@OnAudioFocusChangeListener
+        if (generation != focusGeneration || allowConcurrentPlayback) return@OnAudioFocusChangeListener
         val action = ttsAudioFocusActionForChange(change, ttsController.pausedForAudioFocus.value)
         logTtsServiceEvent(
             event = "audio_focus_changed",
@@ -79,11 +81,13 @@ internal class TtsAudioFocusController(
     }
 
     /** 按当前会话状态与引擎类型同步焦点持有状态。 */
-    fun update(playbackState: TtsPlaybackState, usesSystemEngine: Boolean, pausedForLoss: Boolean) {
+    fun update(playbackState: TtsPlaybackState, usesSystemEngine: Boolean, pausedForLoss: Boolean, allowConcurrentPlayback: Boolean = false) {
+        this.allowConcurrentPlayback = allowConcurrentPlayback
         val shouldHold = shouldHoldTtsAudioFocus(
             playbackState = playbackState,
             usesSystemEngine = usesSystemEngine,
-            pausedForLoss = pausedForLoss
+            pausedForLoss = pausedForLoss,
+            allowConcurrentPlayback = allowConcurrentPlayback
         )
         logTtsServiceEvent(
             event = "audio_focus_policy_evaluated",

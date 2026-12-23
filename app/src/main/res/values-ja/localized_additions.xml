@@ -56,16 +56,12 @@
     <string name="tts_start_setting">読み上げ開始位置</string>
     <string name="tts_start_ask_each_time">毎回確認</string>
     <string name="tts_listening_resume_show_prompt">戻るときに確認する</string>
-    <string name="native_epub_css_title">ネイティブ CSS レイアウト（実験的）</string>
-    <string name="native_epub_css_hint">この本にのみ適用されます。一般的なレイアウトはネイティブエンジンで処理し、複雑な章や未対応の設定では自動的に WebView を使用します。</string>
     <string name="remote_library_legal_title">リモート書庫の利用に関する声明</string>
     <string name="remote_library_legal_message">この書庫にアクセスする権限があり、収録作品を閲覧・ダウンロード・取り込む権利があることを確認してください。適用される法令、著作権、サービス利用規約を遵守し、権利侵害、違法または無許可のコンテンツを取り込んだり配布したりしないでください。書庫の URL とコンテンツは利用者が提供・管理するものであり、Lumi は提供・審査せず、その適法性、正確性、利用可能性を保証しません。続行すると、書庫とその利用行為が適法であり、責任を負うことを確認したものとみなされます。</string>
     <string name="remote_library_legal_confirm_wait">声明をお読みください（%1$d 秒）</string>
     <string name="remote_library_legal_confirm">確認しました</string>
     <string name="remote_library_feedback">問題・違反を報告</string>
     <string name="remote_library_feedback_hint">問題や違法な書庫を見つけた場合は右下のボタンから報告してください。</string>
-    <string name="remote_library_settings_opds_summary">OPDS リモート書庫を閲覧・管理</string>
-    <string name="remote_library_settings_webdav_summary">WebDAV リモート書庫を閲覧・管理</string>
     <string name="selection_menu_settings_description">選択したテキストに表示するボタンと順番を設定します</string>
     <string name="selection_menu_drag">長押ししてドラッグし、「%1$s」の位置を変更</string>
     <string name="selection_menu_txt_only">TXT のみ</string>
@@ -259,7 +255,6 @@
     <string name="reader_settings_page_image">ページと画像</string>
     <string name="reader_settings_page_image_summary">漫画モード、ページの切り抜き、画像調整</string>
     <string name="reader_settings_text_layout">文字組み</string>
-    <string name="reader_settings_text_layout_summary">文字の配置とレイアウト</string>
     <string name="reader_settings_text_spacing">文字間隔</string>
     <string name="reader_settings_text_spacing_summary">行間、字間、段落間隔、インデント</string>
     <string name="reader_settings_page_layout">ページ余白</string>

@@ -8,6 +8,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -63,6 +64,27 @@ class ReaderFadeStateTest {
         assertFalse(state.visible)
     }
 
+    @Test fun `direct resume shows the cached page immediately and keeps a center tap until ready`() = runTest {
+        val state = fade()
+        var navigated = false
+        state.open("a", Color.White, FakeImage, ReaderFadeStyle.Direct) { navigated = true }
+        runCurrent()
+
+        assertTrue(navigated)
+        assertTrue(state.visible)
+        assertEquals(1f, state.alpha.value, 0f)
+        assertEquals(FakeImage, state.image)
+        state.queueMenuTap()
+        assertFalse(state.consumeMenuTap("b"))
+        state.markReaderDrawn("a")
+        runCurrent()
+
+        assertFalse(state.visible)
+        assertEquals(null, state.image)
+        assertTrue(state.consumeMenuTap("a"))
+        assertFalse(state.consumeMenuTap("a"))
+    }
+
     @Test fun `closing fades a capture out after popping, or the paper without one`() = runTest {
         val state = fade()
         state.open("a", Color.White, null) { }
@@ -87,6 +109,38 @@ class ReaderFadeStateTest {
         assertTrue(state.visible)
         advanceUntilIdle()
         assertFalse(state.visible)
+    }
+
+    @Test fun `direct resume opens the reader while its saved page decodes`() = runTest {
+        val state = fade()
+        var navigated = false
+        state.open("a", Color.White, null, ReaderFadeStyle.Direct, loadPage = {
+            delay(400)
+            FakeImage
+        }) { navigated = true }
+        runCurrent()
+
+        assertTrue(navigated)
+        assertEquals(null, state.image)
+        advanceTimeBy(401)
+        assertEquals(FakeImage, state.image)
+        assertTrue(state.visible)
+
+        state.markReaderDrawn("a")
+        runCurrent()
+        assertFalse(state.visible)
+    }
+
+    @Test fun `a slow saved page never covers a live page that is already drawn`() = runTest {
+        val state = fade()
+        state.open("a", Color.White, null, ReaderFadeStyle.Direct, loadPage = {
+            delay(400)
+            FakeImage
+        }) { state.markReaderDrawn("a") }
+        advanceUntilIdle()
+
+        assertFalse(state.visible)
+        assertEquals(null, state.image)
     }
 
     @Test fun `text appearing over plain paper fades in more slowly than over its stored page`() = runTest {

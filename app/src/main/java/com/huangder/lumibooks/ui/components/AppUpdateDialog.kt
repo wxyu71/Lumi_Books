@@ -38,6 +38,7 @@ fun AppUpdateDialog(
     updateMessage: String = "",
     changelog: String = "",
     force: Boolean = false,
+    isBeta: Boolean = true,
     onDownloadStarted: () -> Unit,
     onLater: () -> Unit,
     onIgnoreVersion: (() -> Unit)? = null
@@ -47,6 +48,7 @@ fun AppUpdateDialog(
     if (choosingChannel) {
         UpdateDownloadSheet(
             githubUrl = downloadUrl,
+            isBeta = isBeta,
             onDismiss = { choosingChannel = false },
             onOpenChannel = { url ->
                 val opened = url.isNotBlank() && runCatching {
@@ -67,6 +69,8 @@ fun AppUpdateDialog(
     val displayMessage = updateMessage.ifBlank {
         if (force) {
             stringResource(R.string.app_update_required_message)
+        } else if (isBeta) {
+            stringResource(R.string.app_update_beta_available_message, appVersion)
         } else {
             stringResource(R.string.app_update_available_message, appVersion)
         }
@@ -76,7 +80,13 @@ fun AppUpdateDialog(
     LiquidGlassAlertDialog(
         onDismissRequest = {},
         titleText = updateTitle.ifBlank {
-            stringResource(if (force) R.string.app_update_required_title else R.string.app_update_default_title)
+            stringResource(
+                when {
+                    force -> R.string.app_update_required_title
+                    isBeta -> R.string.app_update_beta_title
+                    else -> R.string.app_update_default_title
+                }
+            )
         },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -85,6 +95,14 @@ fun AppUpdateDialog(
                     fontSize = AppType.BodySmall,
                     color = AppColors.TextSecondary
                 )
+                if (isBeta) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = stringResource(R.string.app_update_beta_warning),
+                        fontSize = AppType.Caption,
+                        color = AppColors.Accent
+                    )
+                }
                 Spacer(modifier = Modifier.height(14.dp))
                 Text(
                     text = stringResource(R.string.app_update_changelog_label),

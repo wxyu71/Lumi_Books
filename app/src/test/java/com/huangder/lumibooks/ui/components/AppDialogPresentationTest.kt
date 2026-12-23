@@ -46,7 +46,7 @@ class AppDialogPresentationTest {
         val rtl = mutableStateOf(false)
         var clicks = 0
         compose.setContent {
-            EBookReaderTheme {
+            EBookReaderTheme(cardOutlinesEnabled = false) {
                 CompositionLocalProvider(LocalDensity provides Density(1f, if (large.value) 2f else 1f),
                     LocalLayoutDirection provides if (rtl.value) LayoutDirection.Rtl else LayoutDirection.Ltr) {
                     Column(Modifier.width(272.dp)) {
@@ -76,7 +76,7 @@ class AppDialogPresentationTest {
     @Test fun singleActionFillsWidthAndDisabledActionDoesNotSubmit() {
         var clicks = 0
         compose.setContent {
-            EBookReaderTheme {
+            EBookReaderTheme(cardOutlinesEnabled = false) {
                 CompositionLocalProvider(LocalDensity provides Density(1f)) {
                     Box(Modifier.width(272.dp)) {
                         AppDialogActions(listOf(AppDialogAction("下载", { clicks++ }, enabled = false)))
@@ -100,7 +100,7 @@ class AppDialogPresentationTest {
         lateinit var view: View
         compose.setContent {
             view = LocalView.current
-            EBookReaderTheme(darkTheme = dark.value) {
+            EBookReaderTheme(cardOutlinesEnabled = false, darkTheme = dark.value) {
                 CompositionLocalProvider(LocalAppTheme provides "liquid_glass",
                     LocalLiquidGlassCapability provides LiquidGlassCapability(false, false)) {
                     val backdrop = rememberLayerBackdrop()
@@ -147,7 +147,7 @@ class AppDialogPresentationTest {
     @Test fun contentSurfacesDoNotAcquireGlassDepthOrSampleBehindTheirText() {
         var depth = -1
         compose.setContent {
-            EBookReaderTheme {
+            EBookReaderTheme(cardOutlinesEnabled = false) {
                 CompositionLocalProvider(LocalAppTheme provides "liquid_glass",
                     LocalLiquidGlassCapability provides LiquidGlassCapability(true, false),
                     LocalLiquidGlassLayer provides 2) {
@@ -163,6 +163,54 @@ class AppDialogPresentationTest {
         compose.onNodeWithText("清晰内容").assertIsDisplayed()
     }
 
+    @Test fun importActionsSettleQuicklyInMaterial() = checkImportEntrance(glass = false)
+
+    @Test fun importActionsSettleQuicklyInGlass() = checkImportEntrance(glass = true)
+
+    private fun checkImportEntrance(glass: Boolean) {
+        val showing = mutableStateOf(false)
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        compose.setContent {
+            EBookReaderTheme(cardOutlinesEnabled = false) {
+                CompositionLocalProvider(
+                    LocalAppTheme provides if (glass) "liquid_glass" else "lumi",
+                    LocalLiquidGlassCapability provides LiquidGlassCapability(false, false)
+                ) {
+                    LiquidGlassDialogHost(backdrop = rememberLayerBackdrop(), modifier = Modifier.fillMaxSize()) {
+                        Box(Modifier.fillMaxSize().background(AppColors.WindowBg))
+                        if (showing.value) ImportBooksActionSheet(
+                            isPreparing = false, authorizedDirectoryUris = emptyList(),
+                            onDismiss = { showing.value = false },
+                            onSelectFiles = {}, onAuthorizeDirectory = {},
+                            onOpenFolderBooks = {}, onImportWebdav = {}, onImportOpds = {}
+                        )
+                    }
+                }
+            }
+        }
+        compose.mainClock.autoAdvance = false
+        compose.runOnIdle { showing.value = true }
+        val files = compose.onNodeWithText(context.getString(R.string.import_select_files))
+        // Let the Android dialog window run layout between Compose frames.
+        repeat(5) {
+            compose.mainClock.advanceTimeByFrame()
+            compose.waitForIdle()
+        }
+        val early = files.fetchSemanticsNode().boundsInRoot.top
+        files.assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(176)
+        val settled = files.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
+        compose.mainClock.advanceTimeBy(500)
+        assertEquals(settled, files.fetchSemanticsNode().boundsInRoot.top, 0.5f)
+        assertTrue("remaining travel = ${early - settled}", early - settled in 0f..48f)
+        compose.mainClock.autoAdvance = true
+        if (!glass) {
+            files.performTouchInput { swipeDown(startY = 1f, endY = 280f, durationMillis = 160) }
+            compose.waitForIdle()
+            files.assertDoesNotExist()
+        }
+    }
+
     @Test fun importActionsUseContainerDialogAndKeepPickerWorkflowAlive() {
         val showing = mutableStateOf(false)
         val preparing = mutableStateOf(false)
@@ -171,7 +219,7 @@ class AppDialogPresentationTest {
         lateinit var host: LiquidGlassDialogHostState
         val context = ApplicationProvider.getApplicationContext<Application>()
         compose.setContent {
-            EBookReaderTheme {
+            EBookReaderTheme(cardOutlinesEnabled = false) {
                 CompositionLocalProvider(LocalAppTheme provides "liquid_glass",
                     LocalLiquidGlassCapability provides LiquidGlassCapability(false, false)) {
                     val backdrop = rememberLayerBackdrop()

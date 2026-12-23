@@ -1,5 +1,8 @@
 package com.huangder.lumibooks.ui.components
 
+import com.huangder.lumibooks.ui.FeatureMark
+import com.huangder.lumibooks.ui.NewFeature
+
 import com.huangder.lumibooks.ui.icons.ControlIcon
 
 import androidx.compose.animation.AnimatedContent
@@ -36,6 +39,7 @@ internal data class SelectionAction(
     val icon: ImageVector,
     val label: String,
     val destructive: Boolean = false,
+    val newFeature: NewFeature? = null,
     val onClick: () -> Unit
 )
 
@@ -145,7 +149,7 @@ internal fun SelectionActionBar(
         Row(
             Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = AppSpace.lg, vertical = 12.dp)
                 .then(if (eInk) Modifier else Modifier.shadow(14.dp, shape, ambientColor = AppColors.CardShadow, spotColor = AppColors.CardShadow))
-                .cardOutline(shape).clip(shape).lumiCardSurface(shape = shape)
+                .cardOutline(shape).clip(shape).lumiCardSurface(shape = shape, showOutline = false)
                 .then(if (eInk) Modifier.border(1.dp, Color.Black, shape) else Modifier)
                 .padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -164,7 +168,10 @@ internal fun SelectionActionBar(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
                 ) {
-                    ControlIcon(action.icon, null, tint = tint, modifier = Modifier.size(22.dp))
+                    Box {
+                        ControlIcon(action.icon, null, tint = tint, modifier = Modifier.size(22.dp))
+                        action.newFeature?.let { FeatureMark(it, Modifier.align(Alignment.TopEnd), dot = true) }
+                    }
                     Text(action.label, color = tint, fontSize = AppType.Caption2, fontWeight = FontWeight.Medium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                 }

@@ -12,6 +12,7 @@ import kotlin.math.ceil
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 
+internal const val EXTERNAL_TTS_PCM_SAMPLE_RATE = 24_000
 internal const val EXTERNAL_TTS_MIN_PLAYBACK_RATE = 0.5f
 internal const val EXTERNAL_TTS_MAX_PLAYBACK_RATE = 5f
 
@@ -21,7 +22,10 @@ internal enum class ExternalTtsAudioFocusAction {
     GAIN
 }
 
-internal fun externalTtsAudioFocusAction(change: Int): ExternalTtsAudioFocusAction = when (change) {
+internal fun externalTtsAudioFocusAction(
+    change: Int,
+    allowConcurrentPlayback: Boolean = false
+): ExternalTtsAudioFocusAction = if (allowConcurrentPlayback) ExternalTtsAudioFocusAction.IGNORE else when (change) {
     AudioManager.AUDIOFOCUS_LOSS,
     AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
     AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> ExternalTtsAudioFocusAction.PAUSE
@@ -59,6 +63,9 @@ class ExternalTtsAudioPlayer(
     private var focusGeneration = 0L
 
     @Volatile
+    private var allowConcurrentPlayback = false
+
+    @Volatile
     private var hasFocus = false
 
     @Volatile
@@ -73,12 +80,20 @@ class ExternalTtsAudioPlayer(
     @Volatile
     private var writtenFrames = 0L
 
-    @Volatile
-    private var initialFrameOffset = 0L
-
     private var onFocusChanged: ((Int) -> Unit)? = null
 
-    fun prepare(initialFrameOffset: Long = 0L): Boolean {
+    /** Applied on the audio handler, including while an utterance is playing. */
+    fun setAllowConcurrentPlayback(allow: Boolean) {
+        if (allowConcurrentPlayback == allow) return
+        allowConcurrentPlayback = allow
+        abandonFocus()
+        if (!allow && track != null && !paused && !requestFocus()) {
+            pause()
+            onFocusChanged?.invoke(AudioManager.AUDIOFOCUS_LOSS)
+        }
+    }
+
+    fun prepare(): Boolean {
         abandonFocus()
         releaseTrack()
 
@@ -94,7 +109,6 @@ class ExternalTtsAudioPlayer(
             abandonFocus()
             return false
         }
-        this.initialFrameOffset = initialFrameOffset.coerceAtLeast(0L)
         writtenFrames = 0L
         paused = false
         applyRateToTrack(playbackRate)
@@ -108,20 +122,16 @@ class ExternalTtsAudioPlayer(
         return writeInternal(activeTrack, chunk, 0, chunk.size)
     }
 
-    suspend fun drain(): Boolean {
-        val activeTrack = track ?: return false
-        val targetFrames = writtenFrames
-        while (track === activeTrack) {
-            if (!paused) {
-                try {
-                    if (activeTrack.playbackHeadPosition.toLong() >= targetFrames) return true
-                } catch (_: IllegalStateException) {
-                    return false
-                }
-            }
-            delay(DRAIN_POLL_INTERVAL_MS)
+    // Only used when a short clip cannot reach MODE_STREAM's startup threshold.
+    suspend fun primeIfStalled(head: Long) {
+        val activeTrack = track ?: return
+        val threshold = if (android.os.Build.VERSION.SDK_INT >= 31) activeTrack.startThresholdInFrames
+            else activeTrack.bufferSizeInFrames
+        val pending = writtenFrames - head
+        if (pending in 1L until threshold.toLong()) {
+            val bytes = ((threshold - pending) * PCM_FRAME_BYTES).toInt()
+            if (!writeInternal(activeTrack, ByteArray(bytes), 0, bytes)) throw ExternalTtsException.InvalidAudio
         }
-        return false
     }
 
     /**
@@ -172,7 +182,6 @@ class ExternalTtsAudioPlayer(
 
     fun stop() {
         paused = true
-        initialFrameOffset = 0L
         writtenFrames = 0L
         releaseTrack()
         abandonFocus()
@@ -185,18 +194,17 @@ class ExternalTtsAudioPlayer(
         onFocusChanged = callback
     }
 
-    /** Absolute rendered frame offset within the active cached utterance. */
+    /** Both counters are relative to the shared track, including any startup padding. */
     fun renderedFrameOffset(): Long {
-        val activeTrack = track ?: return initialFrameOffset
-        return initialFrameOffset + activeTrack.playbackHeadPosition.toLong()
+        val activeTrack = track ?: return 0L
+        return activeTrack.playbackHeadPosition.toLong() and 0xffff_ffffL
     }
 
-    /** Number of frames currently queued for the active utterance. */
-    fun writtenFrameCount(): Long = initialFrameOffset + writtenFrames
+    fun writtenFrameCount(): Long = writtenFrames
 
     private fun createTrack(): AudioTrack? {
         val minimumBufferSize = AudioTrack.getMinBufferSize(
-            SAMPLE_RATE,
+            EXTERNAL_TTS_PCM_SAMPLE_RATE,
             CHANNEL_CONFIG,
             AUDIO_FORMAT
         )
@@ -210,7 +218,7 @@ class ExternalTtsAudioPlayer(
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                 .build(),
             AudioFormat.Builder()
-                .setSampleRate(SAMPLE_RATE)
+                .setSampleRate(EXTERNAL_TTS_PCM_SAMPLE_RATE)
                 .setChannelMask(CHANNEL_CONFIG)
                 .setEncoding(AUDIO_FORMAT)
                 .build(),
@@ -221,6 +229,7 @@ class ExternalTtsAudioPlayer(
     }
 
     private fun requestFocus(): Boolean {
+        if (allowConcurrentPlayback) return true
         val generation = ++focusGeneration
         val attributes = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -228,7 +237,7 @@ class ExternalTtsAudioPlayer(
             .build()
         val listener = AudioManager.OnAudioFocusChangeListener { change ->
             if (generation != focusGeneration) return@OnAudioFocusChangeListener
-            when (externalTtsAudioFocusAction(change)) {
+            when (externalTtsAudioFocusAction(change, allowConcurrentPlayback)) {
                 ExternalTtsAudioFocusAction.PAUSE -> {
                     hasFocus = false
                     paused = true
@@ -289,13 +298,15 @@ class ExternalTtsAudioPlayer(
                 return false
             }
             when {
-                count > 0 -> written += count
+                count > 0 -> {
+                    written += count
+                    writtenFrames += count / PCM_FRAME_BYTES
+                }
                 count == 0 -> delay(WRITE_RETRY_INTERVAL_MS)
                 else -> return false
             }
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
         }
-        writtenFrames += size / PCM_FRAME_BYTES
         return true
     }
 
@@ -313,7 +324,6 @@ class ExternalTtsAudioPlayer(
     }
 
     private companion object {
-        const val SAMPLE_RATE = 24_000
         const val CHANNEL_CONFIG = AudioFormat.CHANNEL_OUT_MONO
         const val AUDIO_FORMAT = AudioFormat.ENCODING_PCM_16BIT
         const val MIN_BUFFER_SIZE = 4_800

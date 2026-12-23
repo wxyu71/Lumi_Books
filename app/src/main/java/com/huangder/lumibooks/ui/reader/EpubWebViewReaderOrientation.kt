@@ -7,9 +7,11 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.net.Uri
 import android.os.SystemClock
+import android.util.DisplayMetrics
 import android.util.Log
 import android.view.ActionMode
 import android.view.ContextMenu
+import android.view.Display
 import android.view.Menu
 import android.view.MenuItem
 import android.webkit.WebResourceRequest
@@ -39,8 +41,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlin.math.roundToInt
@@ -63,9 +67,10 @@ import com.huangder.lumibooks.domain.model.HighlightRule
 import com.huangder.lumibooks.domain.model.ReaderEdgeTapAction
 import com.huangder.lumibooks.domain.model.ReaderEdgeTapMode
 import com.huangder.lumibooks.domain.model.ReaderTextAlignment
+import com.huangder.lumibooks.domain.model.ReaderPunctuationWidth
 import com.huangder.lumibooks.domain.model.ReaderThemeSettings
 import com.huangder.lumibooks.ui.reader.engine.ReaderAnnotationStyle
-import com.huangder.lumibooks.ui.reader.engine.TtsSentenceHighlightSpan
+import com.huangder.lumibooks.ui.reader.engine.TtsHighlightAppearance
 import com.huangder.lumibooks.highlight.RuleStyleJson
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
@@ -89,9 +94,10 @@ internal fun EpubWebViewReader(
     onSpreadChanged: (EpubSpreadState?) -> Unit = {},
     onFocusedPageChanged: (EpubSpreadPage) -> Unit = {},
     layoutPreviewActive: Boolean = false,
+    backgroundPaginationRequested: Boolean = false,
+    isChapterIndexed: (Int) -> Boolean = { false },
     imageAdjustments: com.huangder.lumibooks.domain.model.ReaderImageAdjustments = com.huangder.lumibooks.domain.model.ReaderImageAdjustments(),
     chapterIndex: Int,
-    nativeCssEnabled: Boolean = false,
     fontSizeSp: Float,
     letterSpacingDp: Float = 0f,
     textSpacing: EpubTextSpacing = EpubTextSpacing(),
@@ -121,6 +127,7 @@ internal fun EpubWebViewReader(
     publisherPaintOnly: Boolean = false,
     bionicReadingEnabled: Boolean = false,
     chineseMode: String = "original",
+    punctuationWidth: ReaderPunctuationWidth = ReaderPunctuationWidth.DEFAULT,
     restoreLocatorJson: String?,
     restoreProgression: Float,
     /** 恢复分数是否为"页尾"语义（书籍原排版按 (pageIndex+1)/totalPages 存档）。 */
@@ -135,19 +142,21 @@ internal fun EpubWebViewReader(
     marginLeftDp: Float = 0f,
     edgeTapMode: ReaderEdgeTapMode = ReaderEdgeTapMode.LEFT_PREVIOUS_RIGHT_NEXT,
     longPressSelectionRange: LongPressSelectionRange = LongPressSelectionRange.DEFAULT,
+    onNoteMarker: (String, Float, Float) -> Unit = { _, _, _ -> },
     annotationStyle: ReaderAnnotationStyle = ReaderAnnotationStyle.DEFAULT,
     notes: List<Note> = emptyList(),
     highlightRules: List<HighlightRule> = emptyList(),
     ruleHighlightsRevision: Long = 0L,
     loadRuleHighlights: suspend (Int, List<HighlightRule>) -> List<Note> = { _, _ -> emptyList() },
     ttsCurrentSentence: TtsSentencePosition? = null,
+    ttsFollowPosition: TtsSentencePosition? = ttsCurrentSentence,
     ttsFollowEnabled: Boolean = true,
     ttsManualResumeSentence: TtsSentencePosition? = null,
     ttsViewportGeneration: Long? = null,
     onTtsVisibility: (Long, TtsSentencePosition, Boolean) -> Unit = { _, _, _ -> },
     onManualScrollStarted: () -> Unit = {},
     onManualScrollSettled: (Int, Int?) -> Unit = { _, _ -> },
-    ttsHighlightColor: Int = TtsSentenceHighlightSpan.computeHighlightColor(Color.WHITE),
+    ttsHighlight: TtsHighlightAppearance = TtsHighlightAppearance.onPaper(Color.WHITE),
     searchRequest: EpubSearchRequest? = null,
     locatorRequest: EpubLocatorRequest? = null,
     pageRequest: EpubPageRequest? = null,
@@ -183,14 +192,23 @@ internal fun EpubWebViewReader(
     onNavigationStage: (operationId: Long, stage: EpubNavigationStage) -> Unit = { _, _ -> },
     onNavigationResult: (EpubNavigationResult) -> Unit = {},
     onRenderUnavailable: (EpubRenderFailure) -> Unit,
-    onRendererEngineResolved: (nativeCss: Boolean) -> Unit = {},
     autoScrollRunning: Boolean = false,
     autoScrollSpeed: Float = 1f,
     onAutoScrollEnd: () -> Unit = {},
+    onStopAutoScrollReady: ((suspend () -> EpubReadingPosition?)?) -> Unit = {},
     modifier: Modifier = Modifier
 ,
     orientationSpreadEnabled: Boolean = twoPageSpread
 ) {
+    val displayDensityDpi = LocalConfiguration.current.densityDpi
+    val display = LocalView.current.display
+    // The built-in cover and inner screens can report different logical densities.
+    // Compensate the EPUB font before the renderer converts it back to pixels.
+    val renderFontSizeSp = if (display?.displayId == Display.DEFAULT_DISPLAY) {
+        epubFontSizeForDisplay(fontSizeSp, displayDensityDpi, DisplayMetrics.DENSITY_DEVICE_STABLE)
+    } else {
+        fontSizeSp
+    }
     val args = EpubWebViewReaderOrientationArguments(
         session = session,
         twoPageSpread = twoPageSpread,
@@ -198,10 +216,11 @@ internal fun EpubWebViewReader(
         onSpreadChanged = onSpreadChanged,
         onFocusedPageChanged = onFocusedPageChanged,
         layoutPreviewActive = layoutPreviewActive,
+        backgroundPaginationRequested = backgroundPaginationRequested,
+        isChapterIndexed = isChapterIndexed,
         imageAdjustments = imageAdjustments,
         chapterIndex = chapterIndex,
-        nativeCssEnabled = nativeCssEnabled,
-        fontSizeSp = fontSizeSp,
+        fontSizeSp = renderFontSizeSp,
         letterSpacingDp = letterSpacingDp,
         textSpacing = textSpacing,
         fontType = fontType,
@@ -222,6 +241,7 @@ internal fun EpubWebViewReader(
         publisherPaintOnly = publisherPaintOnly,
         bionicReadingEnabled = bionicReadingEnabled,
         chineseMode = chineseMode,
+        punctuationWidth = punctuationWidth,
         restoreLocatorJson = restoreLocatorJson,
         restoreProgression = restoreProgression,
         restoreProgressionInclusive = restoreProgressionInclusive,
@@ -235,19 +255,21 @@ internal fun EpubWebViewReader(
         marginLeftDp = marginLeftDp,
         edgeTapMode = edgeTapMode,
         longPressSelectionRange = longPressSelectionRange,
+        onNoteMarker = onNoteMarker,
         annotationStyle = annotationStyle,
         notes = notes,
         highlightRules = highlightRules,
         ruleHighlightsRevision = ruleHighlightsRevision,
         loadRuleHighlights = loadRuleHighlights,
         ttsCurrentSentence = ttsCurrentSentence,
+        ttsFollowPosition = ttsFollowPosition,
         ttsFollowEnabled = ttsFollowEnabled,
         ttsManualResumeSentence = ttsManualResumeSentence,
         ttsViewportGeneration = ttsViewportGeneration,
         onTtsVisibility = onTtsVisibility,
         onManualScrollStarted = onManualScrollStarted,
         onManualScrollSettled = onManualScrollSettled,
-        ttsHighlightColor = ttsHighlightColor,
+        ttsHighlight = ttsHighlight,
         searchRequest = searchRequest,
         locatorRequest = locatorRequest,
         pageRequest = pageRequest,
@@ -283,10 +305,10 @@ internal fun EpubWebViewReader(
         onNavigationStage = onNavigationStage,
         onNavigationResult = onNavigationResult,
         onRenderUnavailable = onRenderUnavailable,
-        onRendererEngineResolved = onRendererEngineResolved,
         autoScrollRunning = autoScrollRunning,
         autoScrollSpeed = autoScrollSpeed,
         onAutoScrollEnd = onAutoScrollEnd,
+        onStopAutoScrollReady = onStopAutoScrollReady,
         modifier = modifier,
     )
     var anchor by remember(session) { mutableStateOf<Pair<Int, String?>?>(chapterIndex to restoreLocatorJson) }
@@ -302,9 +324,10 @@ private class EpubWebViewReaderOrientationArguments(
     val onSpreadChanged: (EpubSpreadState?) -> Unit,
     val onFocusedPageChanged: (EpubSpreadPage) -> Unit,
     val layoutPreviewActive: Boolean,
+    val backgroundPaginationRequested: Boolean,
+    val isChapterIndexed: (Int) -> Boolean,
     val imageAdjustments: com.huangder.lumibooks.domain.model.ReaderImageAdjustments,
     val chapterIndex: Int,
-    val nativeCssEnabled: Boolean,
     val fontSizeSp: Float,
     val letterSpacingDp: Float,
     val textSpacing: EpubTextSpacing,
@@ -326,6 +349,7 @@ private class EpubWebViewReaderOrientationArguments(
     val publisherPaintOnly: Boolean,
     val bionicReadingEnabled: Boolean,
     val chineseMode: String,
+    val punctuationWidth: ReaderPunctuationWidth,
     val restoreLocatorJson: String?,
     val restoreProgression: Float,
     val restoreProgressionInclusive: Boolean,
@@ -339,19 +363,21 @@ private class EpubWebViewReaderOrientationArguments(
     val marginLeftDp: Float,
     val edgeTapMode: ReaderEdgeTapMode,
     val longPressSelectionRange: LongPressSelectionRange,
+    val onNoteMarker: (String, Float, Float) -> Unit,
     val annotationStyle: ReaderAnnotationStyle,
     val notes: List<Note>,
     val highlightRules: List<HighlightRule>,
     val ruleHighlightsRevision: Long,
     val loadRuleHighlights: suspend (Int, List<HighlightRule>) -> List<Note>,
     val ttsCurrentSentence: TtsSentencePosition?,
+    val ttsFollowPosition: TtsSentencePosition?,
     val ttsFollowEnabled: Boolean,
     val ttsManualResumeSentence: TtsSentencePosition?,
     val ttsViewportGeneration: Long?,
     val onTtsVisibility: (Long, TtsSentencePosition, Boolean) -> Unit,
     val onManualScrollStarted: () -> Unit,
     val onManualScrollSettled: (Int, Int?) -> Unit,
-    val ttsHighlightColor: Int,
+    val ttsHighlight: TtsHighlightAppearance,
     val searchRequest: EpubSearchRequest?,
     val locatorRequest: EpubLocatorRequest?,
     val pageRequest: EpubPageRequest?,
@@ -387,24 +413,36 @@ private class EpubWebViewReaderOrientationArguments(
     val onNavigationStage: (operationId: Long, stage: EpubNavigationStage) -> Unit,
     val onNavigationResult: (EpubNavigationResult) -> Unit,
     val onRenderUnavailable: (EpubRenderFailure) -> Unit,
-    val onRendererEngineResolved: (nativeCss: Boolean) -> Unit,
     val autoScrollRunning: Boolean,
     val autoScrollSpeed: Float,
     val onAutoScrollEnd: () -> Unit,
+    val onStopAutoScrollReady: ((suspend () -> EpubReadingPosition?)?) -> Unit,
     val modifier: Modifier,
 ) {
     @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
     @Composable
     fun Render(viewport: ReaderViewport, active: Boolean, events: ReaderOrientationEvents, anchor: Pair<Int, String?>?, updateAnchor: (Int, String?) -> Unit, spreadEnabled: Boolean) {
         LaunchedEffect(active) { if (active) events.retryOnActivation() }
-        val hiddenNavigation = remember(anchor, viewport, events.recoveryGeneration, paginationContentIdentity, fontSizeSp, fontFilePath,
+        val originalCurl = pageTransition == "curl" && !continuousScroll
+        var preparedAnchor by remember { mutableStateOf(anchor) }
+        LaunchedEffect(active, originalCurl, anchor) {
+            if (active) {
+                preparedAnchor = anchor
+            } else if (originalCurl) {
+                kotlinx.coroutines.delay(1_500L)
+                preparedAnchor = anchor
+            }
+        }
+        val preparationAnchor = if (!active && originalCurl) preparedAnchor else anchor
+        val hiddenNavigation = remember(preparationAnchor, viewport, events.recoveryGeneration, paginationContentIdentity, fontSizeSp, fontFilePath,
             fontType, bodyFontWeight, letterSpacingDp, textSpacing, marginLeftDp, marginRightDp, marginTopDp, marginBottomDp,
-            nativeCssEnabled, textAlignment, bionicReadingEnabled, chineseMode, continuousScroll, imagePageCrop, imageAdjustments) { anchor?.second?.let { json ->
+            textAlignment, bionicReadingEnabled, chineseMode, punctuationWidth, continuousScroll, imagePageCrop, imageAdjustments) { preparationAnchor?.second?.let { json ->
             EpubNavigationRequest(-System.nanoTime().coerceAtLeast(1), EpubNavigationOrigin.RETURN_TO_SOURCE,
-                anchor.first, 0, anchor.first, EpubNavigationDestination.Locator(json), false,
+                preparationAnchor.first, 0, preparationAnchor.first, EpubNavigationDestination.Locator(json), false,
                 restoreSourceOnCancel = false)
         } }
-        if (!events.preparationFailed && (!active || events.viewportChanged) && hiddenNavigation != null) events.expect(hiddenNavigation.operationId)
+        val needsOrientationCatchUp = originalCurl && events.activating && preparedAnchor != anchor
+        if (!events.preparationFailed && (!active || events.viewportChanged || needsOrientationCatchUp) && hiddenNavigation != null) events.expect(hiddenNavigation.operationId)
         if (active && navigationRequest != null) events.expectForeground(navigationRequest.operationId)
         EpubWebViewReaderContent(
             session = session,
@@ -413,9 +451,10 @@ private class EpubWebViewReaderOrientationArguments(
             onSpreadChanged = { p0 -> events.dispatch("onSpreadChanged", true) { onSpreadChanged(p0) } },
             onFocusedPageChanged = { p0 -> events.dispatch("onFocusedPageChanged", false) { updateAnchor(p0.target.chapterIndex, p0.locatorJson); onFocusedPageChanged(p0) } },
             layoutPreviewActive = layoutPreviewActive,
+            backgroundPaginationRequested = active && backgroundPaginationRequested,
+            isChapterIndexed = isChapterIndexed,
             imageAdjustments = imageAdjustments,
-            chapterIndex = if (active) chapterIndex else anchor?.first ?: chapterIndex,
-            nativeCssEnabled = nativeCssEnabled,
+            chapterIndex = if (active) chapterIndex else preparationAnchor?.first ?: chapterIndex,
             fontSizeSp = fontSizeSp,
             letterSpacingDp = letterSpacingDp,
             textSpacing = textSpacing,
@@ -437,7 +476,8 @@ private class EpubWebViewReaderOrientationArguments(
             publisherPaintOnly = publisherPaintOnly,
             bionicReadingEnabled = bionicReadingEnabled,
             chineseMode = chineseMode,
-            restoreLocatorJson = if (active) restoreLocatorJson else anchor?.second ?: restoreLocatorJson,
+            punctuationWidth = punctuationWidth,
+            restoreLocatorJson = if (active) restoreLocatorJson else preparationAnchor?.second ?: restoreLocatorJson,
             restoreProgression = restoreProgression,
             restoreProgressionInclusive = restoreProgressionInclusive,
             initialFragment = initialFragment,
@@ -450,19 +490,21 @@ private class EpubWebViewReaderOrientationArguments(
             marginLeftDp = marginLeftDp,
             edgeTapMode = edgeTapMode,
             longPressSelectionRange = longPressSelectionRange,
+            onNoteMarker = { ids, x, y -> events.dispatch("onNoteMarker", false) { onNoteMarker(ids, x, y) } },
             annotationStyle = annotationStyle,
             notes = notes,
             highlightRules = highlightRules,
             ruleHighlightsRevision = ruleHighlightsRevision,
             loadRuleHighlights = loadRuleHighlights,
             ttsCurrentSentence = ttsCurrentSentence,
+            ttsFollowPosition = ttsFollowPosition,
             ttsFollowEnabled = active && ttsFollowEnabled,
             ttsManualResumeSentence = ttsManualResumeSentence,
             ttsViewportGeneration = ttsViewportGeneration,
             onTtsVisibility = { p0, p1, p2 -> events.dispatch("onTtsVisibility", false) { onTtsVisibility(p0, p1, p2) } },
             onManualScrollStarted = { events.dispatch("onManualScrollStarted", false) { onManualScrollStarted() } },
             onManualScrollSettled = { p0, p1 -> events.dispatch("onManualScrollSettled", false) { onManualScrollSettled(p0, p1) } },
-            ttsHighlightColor = ttsHighlightColor,
+            ttsHighlight = ttsHighlight,
             searchRequest = if (active) searchRequest else null,
             locatorRequest = if (active) locatorRequest else null,
             pageRequest = if (active) pageRequest else null,
@@ -498,10 +540,12 @@ private class EpubWebViewReaderOrientationArguments(
             onNavigationStage = { id, stage -> if (id >= 0) events.dispatch("onNavigationStage") { onNavigationStage(id, stage) } },
             onNavigationResult = { result -> events.finishNavigation(result); if (result.operationId >= 0) events.dispatch("onNavigationResult") { onNavigationResult(result) } },
             onRenderUnavailable = { failure -> events.dispatch("onRenderUnavailable") { onRenderUnavailable(failure) } },
-            onRendererEngineResolved = { p0 -> events.dispatch("onRendererEngineResolved", true) { onRendererEngineResolved(p0) } },
             autoScrollRunning = active && autoScrollRunning,
             autoScrollSpeed = autoScrollSpeed,
             onAutoScrollEnd = { events.dispatch("onAutoScrollEnd", false) { onAutoScrollEnd() } },
+            onStopAutoScrollReady = { stop ->
+                events.dispatch("onStopAutoScrollReady", true) { onStopAutoScrollReady(stop) }
+            },
             modifier = Modifier.fillMaxSize(),
         )
     }

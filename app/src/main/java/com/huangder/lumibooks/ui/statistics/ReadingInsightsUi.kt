@@ -1,5 +1,9 @@
 package com.huangder.lumibooks.ui.statistics
 
+import com.huangder.lumibooks.ui.components.LiquidGlassButton
+import com.huangder.lumibooks.ui.theme.LocalAppTheme
+import com.huangder.lumibooks.ui.components.GlassActionRow
+import com.huangder.lumibooks.ui.components.LumiMorphText
 import com.huangder.lumibooks.ui.icons.ControlIcon
 
 import androidx.compose.animation.core.animateFloatAsState
@@ -9,6 +13,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -18,17 +25,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -98,7 +108,7 @@ import kotlinx.coroutines.flow.*
 
 @Composable internal fun InsightMetric(value: String, label: String, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(styledFigure(value, 22.sp, 12.sp), maxLines = 1)
+        LumiMorphText(styledFigure(value, 22.sp, 12.sp), maxLines = 1)
         InsightLabel(label)
     }
 }
@@ -178,7 +188,7 @@ internal fun periodLabel(period: StatisticsPeriod): String {
     InsightsCard(stringResource(R.string.insights_overview), icon = AppIcons.Timer, tint = AppColors.Accent) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             InsightLabel(stringResource(R.string.statistics_reading_time))
-            Text(styledFigure(insightsDuration(data.activity.totalDuration), 40.sp, 18.sp),
+            LumiMorphText(styledFigure(insightsDuration(data.activity.totalDuration), 40.sp, 18.sp),
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (comparison != null) ComparisonRow(comparison)
@@ -235,7 +245,7 @@ internal fun periodLabel(period: StatisticsPeriod): String {
             ReadListenRing(data.activity.readingDuration, data.activity.listeningDuration)
             Spacer(Modifier.width(20.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                LegendValue(hue(AppColors.Accent), stringResource(R.string.insights_reading), insightsDuration(data.activity.readingDuration))
+                LegendValue(insightsAccent(), stringResource(R.string.insights_reading), insightsDuration(data.activity.readingDuration))
                 LegendValue(listenColor(), stringResource(R.string.insights_listening), insightsDuration(data.activity.listeningDuration))
             }
         }
@@ -265,9 +275,9 @@ internal fun periodLabel(period: StatisticsPeriod): String {
     Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(verticalAlignment = Alignment.Bottom) {
             Text(label, color = AppColors.TextSecondary, fontSize = AppType.Footnote, modifier = Modifier.weight(1f))
-            Text(styledFigure(insightsDuration(value), 15.sp, 11.sp), maxLines = 1)
+            LumiMorphText(styledFigure(insightsDuration(value), 15.sp, 11.sp), maxLines = 1)
         }
-        InsightsProgress(fraction, color, height = 8.dp, key = key)
+        InsightsProgress(fraction, hue(color), height = 8.dp, key = key)
     }
 }
 
@@ -306,7 +316,7 @@ internal fun periodLabel(period: StatisticsPeriod): String {
         Row(Modifier.fillMaxWidth()) {
             values.forEach { (count, label, color) ->
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(styledFigure(count.toString(), 24.sp), maxLines = 1)
+                    LumiMorphText(styledFigure(count.toString(), 24.sp), maxLines = 1)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(6.dp).clip(CircleShape).background(hue(color)))
                         Spacer(Modifier.width(4.dp))
@@ -343,7 +353,7 @@ internal fun periodLabel(period: StatisticsPeriod): String {
     Row(Modifier.fillMaxWidth().lumiPressable(interaction, pressedScale = .98f, pressedAlpha = .9f)
         .clickable(interaction, indication = null) { BookDetailsActivity.start(context, item.book.id) }.padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        if (rank != null) Text(rank.toString(), color = if (rank == 1) hue(AppColors.Accent) else AppColors.TextSecondary,
+        if (rank != null) Text(rank.toString(), color = if (rank == 1) insightsAccent() else AppColors.TextSecondary,
             fontSize = AppType.Headline, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.width(22.dp))
         if (rank != null) Spacer(Modifier.width(6.dp))
         InsightsBookCover(item.book, Modifier.size(40.dp, 58.dp))
@@ -352,7 +362,7 @@ internal fun periodLabel(period: StatisticsPeriod): String {
                 fontSize = AppType.Subhead, fontWeight = FontWeight.Medium)
             if (totalDuration > 0) {
                 val fraction = item.activity.totalDuration.toFloat() / totalDuration
-                InsightsProgress(fraction, AppColors.Accent, height = 4.dp, key = "book-${item.book.id}")
+                InsightsProgress(fraction, insightsAccent(), height = 4.dp, key = "book-${item.book.id}")
                 Text(insightsDuration(item.activity.totalDuration) + " · " + "${(fraction * 100).toInt()}%",
                     color = AppColors.TextSecondary, fontSize = AppType.Caption)
             } else InsightLabel(insightsDuration(item.activity.totalDuration))
@@ -366,7 +376,7 @@ internal fun periodLabel(period: StatisticsPeriod): String {
     val shape = AppRoundedCornerShape(6.dp)
     val eInk = LocalEInkMode.current
     val palette = listOf(InsightsHue.Blue, InsightsHue.Indigo, InsightsHue.Teal, InsightsHue.Orange, InsightsHue.Pink, InsightsHue.Green)
-    val base = palette[abs(book.title.hashCode()) % palette.size]
+    val base = hue(palette[abs(book.title.hashCode() % palette.size)])
     Box(modifier.then(if (eInk) Modifier else Modifier.shadow(3.dp, shape)).clip(shape)
         .then(if (eInk) Modifier.border(1.dp, Color.Black, shape) else Modifier)
         .background(if (eInk) Color.White else AppColors.BgGray), Alignment.Center) {
@@ -393,14 +403,25 @@ internal fun periodLabel(period: StatisticsPeriod): String {
     annotations: Map<LocalDate, Int>? = null, firstDayOfWeek: java.time.DayOfWeek = java.time.DayOfWeek.SUNDAY,
     onDay: (LocalDate) -> Unit) {
     val today = LocalDate.now()
-    val maximum = daily.values.maxOfOrNull { it.totalDuration }?.coerceAtLeast(1) ?: 1L
-    val leading = (period.start.dayOfWeek.value - firstDayOfWeek.value + 7) % 7
-    val days = List<LocalDate?>(leading) { null } + period.days
-    // Progress is read only inside layer/draw lambdas, so growth never recomposes the grid.
-    val grow = rememberPlayOnce("calendar-${period.start}-${period.days.size}", 900)
-    val accent = hue(AppColors.Accent)
-    if (period.days.size > 62) {
-        YearHeatmap(days, daily, maximum, today, grow, onDay)
+    val data = remember(period, daily, today, firstDayOfWeek) {
+        prepareActivityCalendar(period, daily, today, firstDayOfWeek)
+    }
+    ActivityCalendar(data, daily, annotations, firstDayOfWeek, onDay)
+}
+
+@Composable internal fun ActivityCalendar(
+    data: ActivityCalendarData,
+    daily: Map<LocalDate, ActivityDuration>,
+    annotations: Map<LocalDate, Int>? = null,
+    firstDayOfWeek: java.time.DayOfWeek = java.time.DayOfWeek.SUNDAY,
+    onDay: (LocalDate) -> Unit
+) {
+    val (_, weeks, maximum, today) = data
+    // Progress is read only inside layer lambdas.
+    val grow = rememberPlayOnce(data.period, 900)
+    val accent = insightsAccent()
+    if (weeks.size > 10) {
+        YearHeatmap(data, daily, grow, onDay)
         return
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -409,7 +430,7 @@ internal fun periodLabel(period: StatisticsPeriod): String {
                 color = AppColors.TextSecondary, modifier = Modifier.weight(1f), fontSize = AppType.Caption2,
                 textAlign = TextAlign.Center, fontWeight = FontWeight.Medium)
         } }
-        days.chunked(7).forEachIndexed { row, week ->
+        weeks.forEachIndexed { row, week ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 (week + List(7 - week.size) { null }).forEachIndexed { column, day ->
                     val activity = daily[day] ?: ActivityDuration()
@@ -475,19 +496,17 @@ internal fun periodLabel(period: StatisticsPeriod): String {
     }
 }
 
-@Composable private fun YearHeatmap(days: List<LocalDate?>, daily: Map<LocalDate, ActivityDuration>, maximum: Long, today: LocalDate,
+@Composable private fun YearHeatmap(data: ActivityCalendarData, daily: Map<LocalDate, ActivityDuration>,
     grow: State<Float>, onDay: (LocalDate) -> Unit) {
-    val scroll = rememberScrollState()
-    val weeks = days.chunked(7)
-    val accent = hue(AppColors.Accent)
+    val (period, weeks, maximum, today, todayWeek) = data
+    val scroll = androidx.compose.runtime.key(period) { rememberLazyListState(todayWeek) }
+    val accent = insightsAccent()
     val empty = AppColors.BgGray
-    LaunchedEffect(scroll.maxValue) {
-        val todayWeek = weeks.indexOfFirst { week -> week.any { it == today } }
-        if (todayWeek >= 0 && scroll.maxValue > 0) scroll.scrollTo((scroll.maxValue * todayWeek / weeks.size.coerceAtLeast(1)).coerceIn(0, scroll.maxValue))
-    }
+    val levels = remember { listOf(0f, .3f, .52f, .76f, 1f) }
+    val dayShape = AppRoundedCornerShape(3.5.dp)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.horizontalScroll(scroll), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            weeks.forEachIndexed { index, week ->
+        LazyRow(state = scroll, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            itemsIndexed(weeks, key = { index, _ -> index }) { index, week ->
                 Column(Modifier.graphicsLayer { alpha = ((grow.value * 1.5f) - index / weeks.size.toFloat() * .5f).coerceIn(0f, 1f) },
                     verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     val monthStart = week.firstOrNull { it?.dayOfMonth == 1 }
@@ -498,9 +517,9 @@ internal fun periodLabel(period: StatisticsPeriod): String {
                     week.forEach { day ->
                         val duration = daily[day]?.totalDuration ?: 0L
                         val level = if (duration <= 0) 0 else (1 + (duration * 4 / (maximum + 1)).toInt()).coerceAtMost(4)
-                        val color = if (level == 0) empty else accent.copy(alpha = listOf(0f, .3f, .52f, .76f, 1f)[level])
-                        Box(Modifier.size(14.dp).clip(AppRoundedCornerShape(3.5.dp)).background(color)
-                            .then(if (day == today) Modifier.border(1.dp, AppColors.TextPrimary.copy(alpha = .6f), AppRoundedCornerShape(3.5.dp)) else Modifier)
+                        val color = if (level == 0) empty else accent.copy(alpha = levels[level])
+                        Box(Modifier.size(14.dp).clip(dayShape).background(color)
+                            .then(if (day == today) Modifier.border(1.dp, AppColors.TextPrimary.copy(alpha = .6f), dayShape) else Modifier)
                             .then(if (day != null && day <= today) Modifier.semantics { contentDescription = day.toString() }.clickable { onDay(day) } else Modifier))
                     }
                 }
@@ -508,101 +527,152 @@ internal fun periodLabel(period: StatisticsPeriod): String {
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             InsightLabel(stringResource(R.string.insights_tap_hint), Modifier.weight(1f))
-            listOf(0f, .3f, .52f, .76f, 1f).forEach { alpha ->
+            levels.forEach { alpha ->
                 Box(Modifier.size(10.dp).clip(AppRoundedCornerShape(2.5.dp)).background(if (alpha == 0f) empty else accent.copy(alpha = alpha)))
             }
         }
     }
 }
 
+@Composable
+internal fun ActivityBars(
+    days: List<LocalDate>,
+    daily: Map<LocalDate, ActivityDuration>,
+    monthly: Boolean = false,
+    chartHeight: Dp = 128.dp,
+    onDay: ((LocalDate) -> Unit)? = null
+) {
+    val today = LocalDate.now()
+    val data = remember(days, daily, today) { prepareActivityBars(days, daily, today) }
+    ActivityBars(data, monthly, chartHeight, onDay)
+}
+
 /**
  * Capsule bar chart that fits the card width: bars spring up in a left-to-right wave, a dashed
  * line marks the daily average, today is highlighted and each bar opens that day's details.
  */
-@Composable internal fun ActivityBars(days: List<LocalDate>, daily: Map<LocalDate, ActivityDuration>, monthly: Boolean = false,
+@Composable internal fun ActivityBars(data: ActivityBarData, monthly: Boolean = false,
     chartHeight: Dp = 128.dp, onDay: ((LocalDate) -> Unit)? = null) {
+    val (days, values, peak, average, today) = data
     if (days.isEmpty()) return
-    val today = LocalDate.now()
-    val values = days.map { daily[it]?.totalDuration ?: 0L }
-    val maximum = values.maxOrNull()?.coerceAtLeast(1L) ?: 1L
-    val elapsed = days.indices.filter { days[it] <= today }
-    val average = if (elapsed.isEmpty()) 0L else elapsed.sumOf { values[it] } / elapsed.size
+    val axis = remember(peak) { activityAxis(peak) }
+    val maximum = axis.maximumMillis
     val motion = insightsMotion()
     val grow = rememberPlayOnce("bars-${days.first()}-${days.size}", 1000)
-    val accent = hue(AppColors.Accent)
+    val accent = insightsAccent()
     val brush = barBrush(accent)
     val divider = AppColors.Divider
     val averageColor = AppColors.TextSecondary.copy(alpha = .7f)
     val averageFraction = animateFloatAsState((average.toFloat() / maximum).coerceIn(0f, 1f),
         if (motion) VisualMotion.spring(dampingRatio = .85f, stiffness = 200f) else snap(), label = "barsAverage")
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val step = maxWidth / days.size
-            val barWidth = (step * if (days.size <= 12) .5f else .62f).coerceIn(3.dp, 24.dp)
-            Column {
-                Box(Modifier.fillMaxWidth().height(chartHeight)) {
-                    Canvas(Modifier.matchParentSize()) {
-                        drawLine(divider, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx())
-                        drawLine(divider.copy(alpha = .6f), Offset(0f, 0f), Offset(size.width, 0f), .5.dp.toPx())
-                        if (average > 0) {
-                            val y = size.height * (1f - averageFraction.value * grow.value)
-                            drawLine(averageColor, Offset(0f, y), Offset(size.width, y), 1.dp.toPx(),
-                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx())))
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+            Box(Modifier.height(chartHeight).padding(end = 6.dp)) {
+                val hours = axis.stepMinutes % 60L == 0L
+                for (i in 0..axis.intervals) {
+                    val value = i * axis.stepMinutes / (if (hours) 60 else 1)
+                    Text(
+                        if (i == axis.intervals) stringResource(
+                            if (hours) R.string.time_hours else R.string.time_minutes, value
+                        ) else value.toString(),
+                        modifier = Modifier.align(Alignment.CenterEnd)
+                            .offset(y = chartHeight * (.5f - i.toFloat() / axis.intervals)),
+                        color = AppColors.TextSecondary.copy(alpha = .72f),
+                        fontSize = AppType.Caption2, maxLines = 1, softWrap = false
+                    )
+                }
+            }
+            BoxWithConstraints(Modifier.weight(1f)) {
+                var inspection by remember(days) { mutableIntStateOf(-1) }
+                val plotWidth = maxWidth
+                val step = plotWidth / days.size
+                val barWidth = (step * if (days.size <= 12) .5f else .62f).coerceIn(3.dp, 24.dp)
+                Column {
+                    Box(Modifier.fillMaxWidth().height(chartHeight).pointerInput(days, today) {
+                        fun inspect(x: Float) {
+                            val slot = (x / size.width.coerceAtLeast(1) * days.size).toInt().coerceIn(days.indices)
+                            inspection = if (days[slot] <= today) slot else -1
                         }
-                    }
-                    Row(Modifier.fillMaxSize()) {
-                        days.forEachIndexed { index, day ->
-                            val target = values[index].toFloat() / maximum
-                            val fraction = animateFloatAsState(target,
-                                if (motion) VisualMotion.spring(dampingRatio = .78f, stiffness = 260f) else snap(), label = "bar")
-                            val lag = .45f * index / days.size
-                            val future = day > today
-                            val interaction = remember { MutableInteractionSource() }
-                            Box(Modifier.weight(1f).fillMaxHeight()
-                                .semantics { contentDescription = day.toString() }
-                                .then(if (onDay != null && !future) Modifier.clickable(interaction, indication = null) { onDay(day) } else Modifier),
-                                Alignment.BottomCenter) {
-                                if (values[index] > 0) {
-                                    Box(Modifier.width(barWidth).fillMaxHeight()
-                                        .layout { measurable, constraints ->
-                                            val fractionHeight = (constraints.maxHeight * fraction.value.coerceIn(.015f, 1f))
-                                                .roundToInt().coerceIn(0, constraints.maxHeight)
-                                            val placeable = measurable.measure(
-                                                constraints.copy(minHeight = fractionHeight, maxHeight = fractionHeight)
-                                            )
-                                            layout(constraints.maxWidth, constraints.maxHeight) {
-                                                placeable.placeRelative(0, constraints.maxHeight - placeable.height)
-                                            }
-                                        }
-                                        .graphicsLayer {
-                                            // Grow from the baseline with a small overshoot, in the layer phase only.
-                                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.5f, 1f)
-                                            scaleY = if (motion) InsightsOvershoot.transform(((grow.value - lag) / (1f - .45f)).coerceIn(0f, 1f)) else 1f
-                                        }
-                                        .lumiPressable(interaction, pressedScale = .92f)
-                                        .clip(AppRoundedCornerShape(AppRadius.full))
-                                        .background(if (day == today || monthly && YearMonth.from(day) == YearMonth.from(today)) Brush.verticalGradient(listOf(accent, accent)) else brush)
-                                        .graphicsLayer { alpha = if (day == today) 1f else .92f })
-                                } else Box(Modifier.padding(bottom = 1.dp).size(minOf(barWidth, 5.dp)).clip(CircleShape)
-                                    .background(if (future) divider.copy(alpha = .5f) else divider))
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { inspect(it.x) },
+                            onDragCancel = { inspection = -1 },
+                            onDragEnd = { inspection = -1 }
+                        ) { change, _ -> change.consume(); inspect(change.position.x) }
+                    }) {
+                        Canvas(Modifier.matchParentSize()) {
+                            drawLine(divider, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx())
+                            for (i in 1..axis.intervals) {
+                                val y = size.height * (1f - i.toFloat() / axis.intervals)
+                                drawLine(averageColor.copy(alpha = .14f), Offset(0f, y), Offset(size.width, y), .5.dp.toPx())
+                            }
+                            if (average > 0) {
+                                val y = size.height * (1f - averageFraction.value * grow.value)
+                                drawLine(averageColor, Offset(0f, y), Offset(size.width, y), 1.dp.toPx(),
+                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx())))
                             }
                         }
+                        Row(Modifier.fillMaxSize()) {
+                            days.forEachIndexed { index, day ->
+                                val target = values[index].toFloat() / maximum
+                                val fraction = animateFloatAsState(target,
+                                    if (motion) VisualMotion.spring(dampingRatio = .78f, stiffness = 260f) else snap(), label = "bar")
+                                val lag = .45f * index / days.size
+                                val future = day > today
+                                val interaction = remember { MutableInteractionSource() }
+                                Box(Modifier.weight(1f).fillMaxHeight()
+                                    .semantics { contentDescription = day.toString() }
+                                    .then(if (onDay != null && !future) Modifier.clickable(interaction, indication = null) { onDay(day) } else Modifier),
+                                    Alignment.BottomCenter) {
+                                    if (values[index] > 0) {
+                                        val highlighted = day == today || monthly && YearMonth.from(day) == YearMonth.from(today)
+                                        val barFill = if (highlighted) remember(accent) {
+                                            Brush.verticalGradient(listOf(accent, accent))
+                                        } else brush
+                                        Canvas(Modifier.width(barWidth).fillMaxHeight()
+                                            .graphicsLayer {
+                                                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.5f, 1f)
+                                                scaleY = if (motion) InsightsOvershoot.transform(((grow.value - lag) / (1f - .45f)).coerceIn(0f, 1f)) else 1f
+                                            }
+                                            .lumiPressable(interaction, pressedScale = .92f)) {
+                                            // Changing the period updates only the painted height.
+                                            val height = (size.height * fraction.value.coerceIn(.015f, 1f)).roundToInt().toFloat()
+                                            inset(top = size.height - height, left = 0f, right = 0f, bottom = 0f) {
+                                                drawRoundRect(barFill, cornerRadius = CornerRadius(minOf(size.width, size.height) / 2f),
+                                                    alpha = if (day == today) 1f else .92f)
+                                            }
+                                        }
+                                    } else Box(Modifier.padding(bottom = 1.dp).size(minOf(barWidth, 5.dp)).clip(CircleShape)
+                                        .background(if (future) divider.copy(alpha = .5f) else divider))
+                                }
+                            }
+                        }
+                        if (inspection in days.indices) {
+                            val width = minOf(126.dp, plotWidth)
+                            val left by animateDpAsState(
+                                (step * (inspection + .5f) - width / 2).coerceIn(0.dp, plotWidth - width),
+                                if (motion) VisualMotion.spring(.96f, 950f) else snap(), label = "barHint")
+                            val date = insightsDate(days[inspection], if (monthly) "LLL" else "MM/dd")
+                            LumiMorphText(date + " · " + insightsDuration(values[inspection]),
+                                Modifier.offset(x = left).width(width).background(AppColors.CardBg, CircleShape)
+                                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                                fontSize = AppType.Caption2, color = AppColors.TextPrimary)
+                        }
                     }
-                }
-                Spacer(Modifier.height(6.dp))
-                Row(Modifier.fillMaxWidth()) {
-                    days.forEachIndexed { index, day ->
-                        val show = days.size <= 12 || (days.size - 1 - index) % 7 == 0
-                        val current = if (monthly) YearMonth.from(day) == YearMonth.from(today) else day == today
-                        Box(Modifier.weight(1f), Alignment.Center) {
-                            if (show) Text(
-                                when {
-                                    monthly -> insightsDate(day, "LLL")
-                                    days.size <= 7 -> day.dayOfWeek.getDisplayName(TextStyle.NARROW, (androidx.compose.ui.platform.LocalConfiguration.current.locales[0] ?: Locale.ROOT))
-                                    else -> day.dayOfMonth.toString()
-                                }, color = if (current) accent else AppColors.TextSecondary, fontSize = AppType.Caption2,
-                                fontWeight = if (current) FontWeight.Bold else FontWeight.Normal, maxLines = 1, softWrap = false,
-                                modifier = Modifier.wrapContentWidth(unbounded = true))
+                    Spacer(Modifier.height(6.dp))
+                    Row(Modifier.fillMaxWidth()) {
+                        days.forEachIndexed { index, day ->
+                            val show = days.size <= 12 || (days.size - 1 - index) % 7 == 0
+                            val current = if (monthly) YearMonth.from(day) == YearMonth.from(today) else day == today
+                            Box(Modifier.weight(1f), Alignment.Center) {
+                                if (show) Text(
+                                    when {
+                                        monthly -> insightsDate(day, "LLL")
+                                        days.size <= 7 -> day.dayOfWeek.getDisplayName(TextStyle.NARROW, (androidx.compose.ui.platform.LocalConfiguration.current.locales[0] ?: Locale.ROOT))
+                                        else -> day.dayOfMonth.toString()
+                                    }, color = if (current) accent else AppColors.TextSecondary, fontSize = AppType.Caption2,
+                                    fontWeight = if (current) FontWeight.Bold else FontWeight.Normal, maxLines = 1, softWrap = false,
+                                    modifier = Modifier.wrapContentWidth(unbounded = true))
+                            }
                         }
                     }
                 }
@@ -696,14 +766,22 @@ internal class ReadingDayViewModel @Inject constructor(private val repository: R
         primary -> AppColors.OnAccent
         else -> AppColors.TextPrimary
     }
+    val label: @Composable () -> Unit = {
+        if (icon != null) { ControlIcon(icon, null, tint = content, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)) }
+        Text(text, color = content, fontSize = AppType.BodySmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+    if (!eInk && LocalAppTheme.current == "liquid_glass") {
+        LiquidGlassButton(onClick = onClick, modifier = modifier.heightIn(min = 40.dp), enabled = enabled,
+            compact = true, tintedColor = container.takeIf { primary }, contentColor = content) { label() }
+        return
+    }
     Row(modifier.heightIn(min = 40.dp).lumiPressable(interaction, pressedScale = .95f).clip(shape)
         .then(if (eInk && !primary) Modifier.border(1.dp, Color.Black, shape) else Modifier)
         .background(container).graphicsLayer { alpha = if (enabled) 1f else .45f }
         .clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
         .padding(horizontal = 16.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center) {
-        if (icon != null) { ControlIcon(icon, null, tint = content, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)) }
-        Text(text, color = content, fontSize = AppType.BodySmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        label()
     }
 }
 
@@ -722,7 +800,7 @@ internal class ReadingDayViewModel @Inject constructor(private val repository: R
                 val listening = entries.sumOf { it.activity.listeningDuration }
                 Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     InsightLabel(stringResource(R.string.statistics_reading_time))
-                    Text(styledFigure(insightsDuration(reading + listening), 34.sp, 16.sp), maxLines = 1)
+                    LumiMorphText(styledFigure(insightsDuration(reading + listening), 34.sp, 16.sp), maxLines = 1)
                     Text(stringResource(R.string.activity_duration_breakdown, insightsDuration(reading), insightsDuration(listening)),
                         color = AppColors.TextSecondary, fontSize = AppType.Footnote)
                 }
@@ -744,7 +822,7 @@ internal class ReadingDayViewModel @Inject constructor(private val repository: R
                                 if (marks > 0) InsightsPill(stringResource(R.string.insights_marks_count, marks), InsightsHue.Yellow, icon = AppIcons.PencilSimple)
                             }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GlassActionRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             InsightsCapsuleButton(stringResource(R.string.book_details), { BookDetailsActivity.start(context, entry.book.id) },
                                 Modifier.weight(1f), icon = AppIcons.BookOpen)
                             InsightsCapsuleButton(stringResource(R.string.insights_check_in), { BookShareActivity.start(context, entry.book.id, date) },

@@ -51,11 +51,11 @@ internal fun readerBookPageLabel(
     page: Int,
     rightChapter: Int? = null,
     rightPage: Int? = null
-): String? {
-    val total = pages.totalPages?.takeIf { it > 0 } ?: return null
-    val first = pages.pageNumber(chapter, page) ?: return null
-    val last = if (rightPage != null) pages.pageNumber(rightChapter ?: chapter, rightPage) else null
-    if (rightPage != null && last == null) return null
+): String {
+    val pendingLabel = "… / …"
+    val total = pages.totalPages ?: return pendingLabel
+    val first = pages.pageNumber(chapter, page) ?: return pendingLabel
+    val last = rightPage?.let { pages.pageNumber(rightChapter ?: chapter, it) }
     return if (last != null && last != first) "$first–$last / $total" else "$first / $total"
 }
 
@@ -102,4 +102,27 @@ internal fun readerReturnSide(
         targetChapter == rightChapter && targetPosition == rightPosition) return null
     return if (targetChapter < chapter || targetChapter == chapter && targetPosition < position)
         ReaderReturnSide.LEFT else ReaderReturnSide.RIGHT
+}
+
+/** Resolve a character against renderer-owned page boundaries, never by chapter percentage. */
+internal suspend fun resolveTtsRendererPage(
+    chapter: Int, hint: Int, offset: Int,
+    provider: suspend (Int, Int) -> EpubPageText?
+): EpubPageText? {
+    var page = provider(chapter, hint) ?: return null
+    var low = 0
+    var high = page.pageCount - 1
+    if (page.pageIndex !in low..high) return null
+    while (low <= high) {
+        if (page.chapterIndex != chapter) return null
+        when {
+            offset < page.startCharacterOffset -> high = page.pageIndex - 1
+            offset >= page.endCharacterOffset -> low = page.pageIndex + 1
+            else -> return page
+        }
+        if (low > high) return null
+        val mid = (low + high) / 2
+        page = provider(chapter, mid)?.takeIf { it.pageIndex == mid } ?: return null
+    }
+    return null
 }

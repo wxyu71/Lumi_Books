@@ -1,5 +1,6 @@
 package com.huangder.lumibooks.util.epub
 
+import com.huangder.lumibooks.util.MIN_READER_LETTER_SPACING_EM
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.DataNode
@@ -9,6 +10,9 @@ import org.jsoup.select.NodeTraversor
 import org.jsoup.select.NodeVisitor
 import org.jsoup.select.NodeFilter
 import java.io.ByteArrayInputStream
+
+internal const val WEREAD_FOOTNOTE_TEXT_ATTR = "data-wr-footernote"
+internal const val WEREAD_FOOTNOTE_SELECTOR = "span.reader_footer_note[$WEREAD_FOOTNOTE_TEXT_ATTR]"
 
 object EpubDocumentTransformer {
     fun transform(
@@ -334,9 +338,30 @@ object EpubDocumentTransformer {
         }
     }
 
-    internal fun extractSearchText(document: Document): String {
+    /** Child indices start at documentElement. Do not normalize source whitespace or UTF-16. */
+    internal fun domTextPosition(resource: EpubResource, path: List<Int>, offset: Int): Int? {
+        val document = parseAndSanitize(resource)
+        var node: org.jsoup.nodes.Node = document.selectFirst("html") ?: return null
+        for (index in path) {
+            if (index !in 0 until node.childNodeSize()) return null
+            node = node.childNode(index)
+        }
+        val target = node as? TextNode ?: return null
+        var result: Int? = null
+        var before = 0
+        visitSearchText(document) { text ->
+            if (text === target) result = before + offset.coerceIn(0, text.wholeText.length)
+            before += text.wholeText.length
+        }
+        return result
+    }
+
+    internal fun extractSearchText(document: Document): String = buildString {
+        visitSearchText(document) { append(it.wholeText) }
+    }
+
+    private fun visitSearchText(document: Document, visit: (TextNode) -> Unit) {
         val body = document.body()
-        val text = StringBuilder()
         NodeTraversor.traverse(
             object : NodeVisitor {
                 override fun head(node: org.jsoup.nodes.Node, depth: Int) {
@@ -349,14 +374,13 @@ object EpubDocumentTransformer {
                         ) return
                         ancestor = ancestor.parent()
                     }
-                    text.append(node.wholeText)
+                    visit(node)
                 }
 
                 override fun tail(node: org.jsoup.nodes.Node, depth: Int) = Unit
             },
             body
         )
-        return text.toString()
     }
 
     internal fun parseAndSanitize(bytes: ByteArray, path: String, useXmlParser: Boolean = true): Document {
@@ -440,6 +464,11 @@ body[data-lumi-layout="reflowable"] {
   backface-visibility: hidden;
   visibility: hidden;
 }
+/* Allow a single line across a column break. Explicit publisher rules still win. */
+:where(html.lumi-paginated.lumi-horizontal) {
+  widows: 1;
+  orphans: 1;
+}
 html.lumi-paginated body[data-lumi-layout="reflowable"] {
   height: var(--lumi-page-height, 100vh) !important;
   max-height: var(--lumi-page-height, 100vh) !important;
@@ -521,6 +550,12 @@ body[data-lumi-layout] [data-lumi-footnote-ref="true"],
 body[data-lumi-layout] [data-lumi-footnote-ref="true"] *,
 body[data-lumi-layout] img[data-lumi-footnote-marker="true"] {
   -webkit-tap-highlight-color: transparent !important;
+}
+body[data-lumi-layout] span.reader_footer_note[data-lumi-footnote-ref="true"] {
+  cursor: pointer;
+}
+body[data-lumi-layout] span.reader_footer_note[data-lumi-footnote-ref="true"]::after {
+  content: none !important;
 }
 /* A full illustration can open a note too (e.g. a Duokan puzzle/answer page).
    Keep the authored artwork size and column protection, independently of its link. */
@@ -772,6 +807,31 @@ html.lumi-footnote-open { touch-action: none !important; }
 #lumi-highlight-layer {
   z-index: -1;
 }
+#lumi-gloss-layer {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 2147483001;
+}
+#lumi-gloss-layer lumi-gloss {
+  position: absolute !important;
+  display: block !important;
+  white-space: nowrap !important;
+  pointer-events: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  line-height: 1.15 !important;
+  text-indent: 0 !important;
+  letter-spacing: 0 !important;
+  font-family: sans-serif !important;
+  font-weight: 400 !important;
+  font-style: normal !important;
+  -webkit-text-stroke-width: 0 !important;
+  writing-mode: horizontal-tb !important;
+}
 #lumi-underline-layer {
   z-index: 2147483000;
 }
@@ -889,13 +949,14 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
     private val READER_SCRIPT: String by lazy(LazyThreadSafetyMode.PUBLICATION) {
         buildString(
             READER_SCRIPT_PART_1.length + READER_SCRIPT_PART_1B.length +
-                READER_SCRIPT_PART_2.length + READER_SCRIPT_PART_3.length +
+                READER_SCRIPT_PART_2.length + READER_SCRIPT_PART_2B.length + READER_SCRIPT_PART_3.length +
                 READER_SCRIPT_PART_3B.length + EPUB_READER_ALIGNMENT_SCRIPT.length
         ) {
             append(READER_SCRIPT_PART_1)
             append(EPUB_READER_ALIGNMENT_SCRIPT)
             append(READER_SCRIPT_PART_1B)
             append(READER_SCRIPT_PART_2)
+            append(READER_SCRIPT_PART_2B)
             append(READER_SCRIPT_PART_3)
             append(READER_SCRIPT_PART_3B)
         }
@@ -912,7 +973,7 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
     layoutRevision: 0, stableLayoutRevision: -1,
     pendingProgression: undefined, publisherBox: null, publisherBackground: null, scrollGuard: false, initialFragmentApplied: false,
     transition: 'slide', transitionDurationMs: 260, visualDurationScale: 1, nativePaging: false, animationTimer: 0, suppressClickUntil: 0, preservePublisherBackground: true,
-    imagePageCrop: false, publisherPaintOnly: false,
+    imagePageCrop: false, publisherPaintOnly: false, pageBottomAligned: false, glossBandPx: 0,
     restoreProgressionInclusive: false, pendingLocator: null,
     readerBackgroundColor: null, coverBackgroundColor: null, autoTextColor: null, publisherHasImageBackground: false,
     readerBackgroundActive: false,
@@ -921,8 +982,8 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
     readerBackgroundOpacity: 1, readerBackgroundBlurDp: 0,
     autoScrollSpeed: 0, autoScrollFrame: 0, autoScrollLastTime: 0,
     edgeTapLeft: -1, edgeTapRight: 1, canTurnPrevious: true, canTurnNext: true,
-    bionicReading: false, chineseMode: 'original', chineseMap: null, pendingPreparedPage: null, prepareSerial: 0,
-    highlightItems: [], ttsHighlight: null, ttsFollowSuspended: false, searchHighlight: null, dictionarySelection: null,
+    bionicReading: false, textConversionKey: null, chineseMap: null, halfPunctuationMap: null, pendingPreparedPage: null, prepareSerial: 0,
+    highlightItems: [], ttsHighlight: null, ttsFollowRange: null, ttsFollowSuspended: false, searchHighlight: null, dictionarySelection: null,
     insets: { top: 0, right: 0, bottom: 0, left: 0 },
     scrollViewportInsets: { top: 0, bottom: 0 }, scrollViewportBackgroundColor: '#ffffff'
   };
@@ -940,6 +1001,8 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
   var touchStartX = 0;
   var touchStartY = 0;
   var touchStartTime = 0;
+  var touchStartedWithSelection = false;
+  var selectionTouchEndTime = 0;
   var initialSelectionRangeApplied = false;
   var readerOwnsSelectionHandles = false;
   var touchLastX = 0;
@@ -976,6 +1039,10 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
     return Math.round(window.performance && performance.now ? performance.now() : 0);
   }
   var loadTiming = { script: traceNow(), paginations: 0, repaginations: 0 };
+  document.addEventListener('DOMContentLoaded', function () {
+    loadTiming.domReady = traceNow();
+    post('documentReady', {});
+  }, { once: true });
   function withLoadTiming(payload) {
     payload.timing = Object.assign({ now: traceNow() }, loadTiming);
     return payload;
@@ -993,13 +1060,79 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
     } catch (_) {}
   }
 
+  // 整章塞进一个 <p>、靠上千个 <br> 换行的书，分页后这一个段落要横跨上百列；
+  // Chromium 对这种段落做命中测试/绘制近似平方级，单次就要 2~3 秒，打开和翻页都会卡住。
+  // 这里把连续的 <br> 行按组包进块级容器：断行位置与文字不变，每组只跨少数几列。
+  var LINE_GROUP_ATTR = 'data-lumi-line-group';
+  var LINE_GROUP_PARENT_ATTR = 'data-lumi-line-groups';
+  var LINE_GROUP_MIN_BREAKS = 64;
+  var LINE_GROUP_BREAKS = 16;
+  var lineBreakRunsGrouped = false;
+
+  function isLineGroup(node) {
+    return !!node && node.nodeType === Node.ELEMENT_NODE && node.hasAttribute(LINE_GROUP_ATTR);
+  }
+
+  // 定位路径把分组容器视为透明，保持与原书 DOM（以及已保存的笔记/进度）一致。
+  function logicalChildNodes(parent) {
+    if (!parent || parent.nodeType !== Node.ELEMENT_NODE || !parent.hasAttribute(LINE_GROUP_PARENT_ATTR)) {
+      return parent ? parent.childNodes : [];
+    }
+    var children = [];
+    Array.prototype.forEach.call(parent.childNodes, function (child) {
+      if (isLineGroup(child)) Array.prototype.push.apply(children, child.childNodes);
+      else children.push(child);
+    });
+    return children;
+  }
+
+  function groupLongLineBreakRuns() {
+    if (lineBreakRunsGrouped || !document.body) return;
+    lineBreakRunsGrouped = true;
+    var counts = new Map();
+    Array.prototype.forEach.call(document.body.getElementsByTagName('br'), function (br) {
+      var parent = br.parentNode;
+      if (parent && parent.nodeType === Node.ELEMENT_NODE) counts.set(parent, (counts.get(parent) || 0) + 1);
+    });
+    counts.forEach(function (count, parent) {
+      if (count < LINE_GROUP_MIN_BREAKS || isLineGroup(parent)) return;
+      var style = window.getComputedStyle(parent);
+      if (style.display !== 'block' && style.display !== 'list-item') return;
+      var keepIndent = String(style.textIndent || '').indexOf('each-line') >= 0;
+      var namespace = parent.namespaceURI || 'http://www.w3.org/1999/xhtml';
+      var nodes = Array.prototype.slice.call(parent.childNodes);
+      var group = null;
+      var groups = 0;
+      var breaks = 0;
+      nodes.forEach(function (node) {
+        if (!group) {
+          group = document.createElementNS(namespace, 'lumi-line-group');
+          group.setAttribute(LINE_GROUP_ATTR, '');
+          group.style.setProperty('display', 'block', 'important');
+          group.style.setProperty('margin', '0', 'important');
+          group.style.setProperty('padding', '0', 'important');
+          group.style.setProperty('border', '0', 'important');
+          // 只有原段落首行带缩进；后续分组的首行原本是 <br> 之后的普通行。
+          if (groups > 0 && !keepIndent) group.style.setProperty('text-indent', '0', 'important');
+          parent.insertBefore(group, node);
+          groups += 1;
+        }
+        group.appendChild(node);
+        if (node.nodeType === Node.ELEMENT_NODE && node.localName === 'br' &&
+            ++breaks % LINE_GROUP_BREAKS === 0) group = null;
+      });
+      parent.setAttribute(LINE_GROUP_PARENT_ATTR, '');
+    });
+  }
+
   function nodePath(node) {
     var path = [];
-    var current = node;
+    var current = isLineGroup(node) ? (node.firstChild || node.parentNode) : node;
     while (current && current !== document.documentElement) {
       var parent = current.parentNode;
+      if (isLineGroup(parent)) parent = parent.parentNode;
       if (!parent) break;
-      path.unshift(Array.prototype.indexOf.call(parent.childNodes, current));
+      path.unshift(Array.prototype.indexOf.call(logicalChildNodes(parent), current));
       current = parent;
     }
     return path;
@@ -1007,7 +1140,7 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
 
   function nodeAtPath(path) {
     var node = document.documentElement;
-    for (var i = 0; node && i < path.length; i++) node = node.childNodes[path[i]];
+    for (var i = 0; node && i < path.length; i++) node = logicalChildNodes(node)[path[i]];
     return node;
   }
 
@@ -1078,6 +1211,10 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
   function computeCurrentLocator() {
     var result = currentTextLocator();
     var inset = state.flow === 'scrolled' ? scrollContentInsets() : {top: 0, bottom: 0};
+    if (state.flow === 'scrolled' && !state.fixed) {
+      var metrics = scrollMetrics();
+      result.scrollFraction = metrics.maxScrollY > 0 ? metrics.scrollY / metrics.maxScrollY : 0;
+    }
     var images = document.querySelectorAll('[data-lumi-comic-image]');
     for (var imageIndex = 0; imageIndex < images.length; imageIndex++) {
       var imageRect = images[imageIndex].getBoundingClientRect();
@@ -1087,6 +1224,9 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
         var position = JSON.parse(images[imageIndex].getAttribute('data-lumi-comic-image'));
         position.scroll = state.flow === 'scrolled' ? Math.max(0, Math.min(1, (inset.top - imageRect.top) / imageRect.height)) : 0;
         result.comicImage = position;
+        if (state.flow === 'scrolled' && !state.fixed) {
+          result.scrollAnchorOffset = imageRect.top + imageRect.height * position.scroll - inset.top;
+        }
         return result;
       } catch (_) {}
     }
@@ -1095,13 +1235,17 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
 
   function currentTextLocator() {
     var index = textIndex();
+    var nodeRange = document.createRange();
     var scrollInset = state.flow === 'scrolled' ? scrollContentInsets() : {top: 0, bottom: 0};
-    var visibleTop = state.flow === 'scrolled' ? readerBox().top + scrollInset.top : 0;
+    var visibleTop = scrollInset.top;
     var visibleBottom = viewportHeight() - scrollInset.bottom;
-    for (var i = 0; i < index.nodes.length; i++) {
+    // Pagination already measured the first text on each physical column.
+    // Line spacing can replace a recorded node, in which case scan as usual.
+    var first = firstTextByColumn && firstTextByColumn[state.pageOffsets[state.page]];
+    var from = first ? index.nodes.findIndex(function (info) { return info.node === first; }) : 0;
+    for (var i = Math.max(0, from); i < index.nodes.length; i++) {
       var info = index.nodes[i];
       if (!info.node.nodeValue || !info.node.nodeValue.trim()) continue;
-      var nodeRange = document.createRange();
       nodeRange.selectNodeContents(info.node);
       var rects = nodeRange.getClientRects();
       for (var r = 0; r < rects.length; r++) {
@@ -1118,7 +1262,12 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
         var range = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
         if (range && document.body.contains(range.startContainer) &&
             (state.flow === 'scrolled' || pageForRange(range) === state.page)) {
-          return locator(range.startContainer, range.startOffset, { index: index });
+          var position = locator(range.startContainer, range.startOffset, { index: index });
+          if (state.flow === 'scrolled' && range.startContainer.nodeType === Node.TEXT_NODE) {
+            var anchorRect = range.getClientRects()[0];
+            if (anchorRect && anchorRect.height > 0) position.scrollAnchorOffset = anchorRect.top - visibleTop;
+          }
+          return position;
         }
         var startRange = document.createRange();
         startRange.setStart(info.node, 0);
@@ -1162,24 +1311,31 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
     };
   }
 
+  // The sanitized chapter is immutable between layout passes. Cache only the
+  // final paginated text, after line spacing and inline rules have split nodes.
+  var pagedTextIndex = null;
   function textIndex() {
+    if (pagedTextIndex) return pagedTextIndex;
     var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     var nodes = [];
     var text = '';
     var node;
     while ((node = walker.nextNode())) {
       var parent = node.parentElement;
-      if (!parent || parent.closest('script,style,noscript')) continue;
+      if (!parent || parent.closest('script,style,noscript,#lumi-gloss-layer')) continue;
       nodes.push({ node: node, start: text.length, end: text.length + node.nodeValue.length });
       text += node.nodeValue;
     }
-    return { nodes: nodes, text: text };
+    var index = { nodes: nodes, text: text };
+    if (firstTextByColumn && !state.paginating) pagedTextIndex = index;
+    return index;
   }
 
   function normalizedQuoteIndex(index) {
+    if (index.normalized) return index.normalized;
     var value = '';
     var sourceOffsets = [];
-    var converted = convertChineseText(index.text, state.chineseMap);
+    var converted = normalizeQuoteCharacters(index.text);
     for (var i = 0; i < converted.length; i++) {
       var character = converted.charAt(i);
       if (/\s/.test(character) || character === '\u00a0' || character === '\u200b' ||
@@ -1188,11 +1344,12 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
       value += character;
       sourceOffsets.push(i);
     }
-    return { value: value, sourceOffsets: sourceOffsets };
+    index.normalized = { value: value, sourceOffsets: sourceOffsets };
+    return index.normalized;
   }
 
   function normalizeQuoteText(value) {
-    return convertChineseText(String(value || ''), state.chineseMap)
+    return normalizeQuoteCharacters(value)
       .replace(/[\s\u00a0\u200b-\u200d\u2060\ufeff]/g, '');
   }
 
@@ -1210,26 +1367,33 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
     return count;
   }
 
-  function rangeAtOffsets(index, start, end) {
-    var startInfo = null;
-    var endInfo = null;
-    for (var i = 0; i < index.nodes.length; i++) {
-      var info = index.nodes[i];
-      if (!startInfo && start >= info.start && (start < info.end || start === index.text.length)) startInfo = info;
-      if (!endInfo && end > info.start && end <= info.end) endInfo = info;
+  function rangeAtOffsets(index, start, end, measurementRange) {
+    if (start < 0 || end < start || end > index.text.length) return null;
+    var nodes = index.nodes;
+    function firstEndingAfter(offset) {
+      var low = 0;
+      var high = nodes.length;
+      while (low < high) {
+        var middle = (low + high) >>> 1;
+        if (nodes[middle].end <= offset) low = middle + 1;
+        else high = middle;
+      }
+      return nodes[low] || null;
     }
-    if (end === start) endInfo = startInfo;
+    var startInfo = start === index.text.length
+      ? nodes[nodes.length - 1] || null : firstEndingAfter(start);
+    var endInfo = end === start ? startInfo : firstEndingAfter(end - 1);
     if (!startInfo || !endInfo) return null;
-    var range = document.createRange();
+    var range = measurementRange || document.createRange();
     range.setStart(startInfo.node, Math.max(0, start - startInfo.start));
     range.setEnd(endInfo.node, Math.max(0, end - endInfo.start));
     return range;
   }
 
-  function quoteRange(target) {
+  function quoteRange(target, index) {
     var exact = target && target.exact ? String(target.exact) : '';
     if (!exact) return null;
-    var index = textIndex();
+    index = index || textIndex();
     var normalized = normalizedQuoteIndex(index);
     var normalizedExact = normalizeQuoteText(exact);
     if (!normalizedExact) return null;
@@ -1269,8 +1433,8 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
     return !exact || normalizeQuoteText(range && range.toString()) === normalizeQuoteText(exact);
   }
 
-  function rangeFromLocators(start, end, exact) {
-    var index = textIndex();
+  function rangeFromLocators(start, end, exact, index) {
+    index = index || textIndex();
     if (start && end && typeof start.textPosition === 'number' && typeof end.textPosition === 'number') {
       var positioned = rangeAtOffsets(index, start.textPosition, end.textPosition);
       if (positioned && rangeMatchesExact(positioned, exact || start.exact)) return positioned;
@@ -1288,7 +1452,7 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
     if (!start) return null;
     var quote = Object.assign({}, start);
     if (exact) quote.exact = exact;
-    return quoteRange(quote);
+    return quoteRange(quote, index);
   }
 
   function physicalPageForRect(rect) {
@@ -1322,14 +1486,14 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
 
   function viewportWidth() {
     if (viewportFrozen && state.viewportWidth > 0) return state.viewportWidth;
-    if (state.fixed && state.nativeViewport) return Math.round(state.nativeViewport.width);
+    if (state.nativeViewport && state.nativeViewport.width > 0) return Math.round(state.nativeViewport.width);
     var visual = window.visualViewport && window.visualViewport.width;
     return Math.max(1, Math.round(visual || window.outerWidth || window.innerWidth || document.documentElement.clientWidth));
   }
 
   function viewportHeight() {
     if (viewportFrozen && state.viewportHeight > 0) return state.viewportHeight;
-    if (state.fixed && state.nativeViewport) return Math.round(state.nativeViewport.height);
+    if (state.nativeViewport && state.nativeViewport.height > 0) return Math.round(state.nativeViewport.height);
     var visual = window.visualViewport && window.visualViewport.height;
     return Math.max(1, Math.round(visual || window.outerHeight || window.innerHeight || document.documentElement.clientHeight));
   }
@@ -1337,6 +1501,7 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
   function updateReadingAxis() {
     var style = window.getComputedStyle(document.body);
     state.writingMode = String(style.writingMode || style.webkitWritingMode || 'horizontal-tb').toLowerCase();
+    document.documentElement.classList.toggle('lumi-horizontal', state.writingMode.startsWith('horizontal'));
     var verticalReverse = state.writingMode.indexOf('vertical-rl') === 0 ||
       state.writingMode.indexOf('sideways-rl') === 0;
     var horizontalRtl = state.writingMode.indexOf('horizontal') === 0 && style.direction === 'rtl';
@@ -1726,32 +1891,33 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
     if (!request || !state.ready || state.paginating || state.stableLayoutRevision !== state.layoutRevision) return false;
     var serial = state.prepareSerial;
     moveToPage(request.page, false);
-    requestAnimationFrame(function () {
-      requestAnimationFrame(function () {
-        if (serial !== state.prepareSerial || state.pendingPreparedPage !== request ||
-            state.stableLayoutRevision !== state.layoutRevision) return;
-        state.pendingPreparedPage = null;
-        loadTiming.prepareMs = traceNow() - (request.requestedAt || 0);
-        post('pagePrepared', withLoadTiming({
-          configurationGeneration: state.configurationGeneration,
-          layoutRevision: state.layoutRevision,
-          requestToken: request.token,
-          pageIndex: state.page,
-          pageCount: state.total,
-          reverseAxis: state.reverseAxis,
-          pageSerial: pageNotifySerial,
-          locator: currentLocator()
-        }));
-      });
-    });
+    function publish() {
+      if (serial !== state.prepareSerial || state.pendingPreparedPage !== request ||
+          state.stableLayoutRevision !== state.layoutRevision) return;
+      state.pendingPreparedPage = null;
+      loadTiming.prepareMs = traceNow() - (request.requestedAt || 0);
+      post('pagePrepared', withLoadTiming({
+        configurationGeneration: state.configurationGeneration,
+        layoutRevision: state.layoutRevision,
+        requestToken: request.token,
+        pageIndex: state.page,
+        pageCount: state.total,
+        reverseAxis: state.reverseAxis,
+        pageSerial: pageNotifySerial,
+        locator: currentLocator()
+      }));
+    }
+    if (request.useVisualFence && state.nativePaging && state.flow === 'paginated') publish();
+    else requestAnimationFrame(function () { requestAnimationFrame(publish); });
     return true;
   }
 
-  function preparePage(page, requestToken) {
+  function preparePage(page, requestToken, useVisualFence) {
     state.prepareSerial += 1;
     state.pendingPreparedPage = {
       page: Math.max(0, Number(page) || 0),
       token: Number(requestToken) || 0,
+      useVisualFence: useVisualFence === true,
       requestedAt: traceNow()
     };
     fulfillPreparedPageRequest();
@@ -1772,9 +1938,16 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
 """
 
     private const val READER_SCRIPT_PART_1B = """
-  function settleMedia() {
+  var initialMediaStarted = false;
+  function settleMedia(deferOffscreenStartImages) {
     var imageJobs = Array.prototype.map.call(document.images || [], function (image) {
       if (image.complete) return Promise.resolve();
+      // The author already marked these images as lazy. At the start of a scrolling
+      // chapter, an explicitly sized image more than a viewport ahead can paint later.
+      if (deferOffscreenStartImages && image.loading === 'lazy' &&
+          /^[1-9][0-9]*${'$'}/.test(image.getAttribute('width') || '') &&
+          /^[1-9][0-9]*${'$'}/.test(image.getAttribute('height') || '') &&
+          image.getBoundingClientRect().top > 2 * window.innerHeight) return Promise.resolve();
       if (image.decode) return image.decode().catch(function () {});
       return new Promise(function (resolve) {
         image.addEventListener('load', resolve, { once: true });
@@ -1790,6 +1963,37 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
     // 卡在不可见状态；超时后先显示页面，媒体完成加载时浏览器仍会正常补画。
     var timeout = new Promise(function (resolve) { setTimeout(resolve, 1800); });
     return Promise.race([settled, timeout]);
+  }
+
+  function startInitialMedia(deferOffscreenStartImages) {
+    if (initialMediaStarted) return;
+    initialMediaStarted = true;
+    settleMedia(deferOffscreenStartImages).then(function () {
+      state.mediaSettled = true;
+      if (state.configured) paginateAfterInitialFonts();
+    });
+  }
+
+  // 阅读器覆盖字体由 configure 注入，排版用到它时才开始加载；先按回退字体分页再在
+  // 字体到达后整章重排，会让首屏和每个预加载页都多付一次分页。首次分页前先让布局
+  // 发起实际用到的字体请求，并短暂等待它们完成。
+  var initialFontWait = null;
+  function paginateAfterInitialFonts() {
+    if (state.ready || loadTiming.paginations > 0) { paginate(state.pendingProgression); return; }
+    if (initialFontWait) return;
+    var job = null;
+    try {
+      if (document.body) void document.body.offsetHeight;
+      if (document.fonts && document.fonts.status === 'loading' && document.fonts.ready) {
+        job = document.fonts.ready.catch(function () {});
+      }
+    } catch (_) {}
+    if (!job) { paginate(state.pendingProgression); return; }
+    initialFontWait = Promise.race([job, new Promise(function (resolve) { setTimeout(resolve, 700); })])
+      .then(function () {
+        initialFontWait = null;
+        if (!state.ready && !state.paginating && loadTiming.paginations === 0) paginate(state.pendingProgression);
+      });
   }
 
   function pixels(value) {
@@ -2292,7 +2496,7 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
 
   var overflowFitProperties = [
     'box-sizing', 'max-width', 'min-width', 'width', 'margin-left', 'margin-right',
-    'overflow-wrap', 'white-space'
+    'overflow-wrap', 'white-space', 'height', 'max-height', 'overflow-x', 'overflow-y', 'display'
   ];
 
   function rememberOverflowFit(element) {
@@ -2382,27 +2586,25 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
     return current || fallback;
   }
 
-  function textNodeOverflowsReaderBox(node, inset, availableWidth, tolerance) {
-    var range = document.createRange();
-    try {
-      range.selectNodeContents(node);
-      return Array.prototype.some.call(range.getClientRects(), function (rect) {
-        return rect.width > 0 && rect.height > 0 &&
-          rectOverflowsReaderBox(rect, inset, availableWidth, tolerance);
-      });
-    } finally {
-      if (range.detach) range.detach();
-    }
+  function textNodeOverflowsReaderBox(node, inset, availableWidth, tolerance, range) {
+    range.selectNodeContents(node);
+    return Array.prototype.some.call(range.getClientRects(), function (rect) {
+      return rect.width > 0 && rect.height > 0 &&
+        rectOverflowsReaderBox(rect, inset, availableWidth, tolerance);
+    });
   }
 
   function fitReflowableTextOverflow(inset, availableWidth, tolerance) {
+    // Live ranges are updated on every splitText/insertBefore during alignment.
+    // Reuse a temporary range for each scan instead of leaving one per node.
+    var range = document.createRange();
     var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     var node;
     while ((node = walker.nextNode())) {
       if (!node.nodeValue || !node.nodeValue.trim()) continue;
       var parent = node.parentElement;
       if (!parent || !shouldFitOverflowText(parent)) continue;
-      if (!textNodeOverflowsReaderBox(node, inset, availableWidth, tolerance)) continue;
+      if (!textNodeOverflowsReaderBox(node, inset, availableWidth, tolerance, range)) continue;
       var target = overflowTextTarget(node);
       if (!target || !shouldFitOverflowText(target)) continue;
       rememberOverflowFit(target);
@@ -2414,15 +2616,59 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
     }
   }
 
+  // A publisher's fixed-height quotation can cut through a line when the
+  // reader changes font or spacing. Only relax a box that actually cuts text.
+  function clipsProseLine(element, style) {
+    if (state.flow !== 'paginated' || !state.writingMode.startsWith('horizontal') ||
+        !/^(hidden|clip)$/.test(style.overflowY) || !element.matches('p,div,blockquote,section,article,li') ||
+        element.clientHeight < pixels(style.fontSize) || element.scrollHeight <= element.clientHeight ||
+        element.closest('[hidden],[aria-hidden="true"],[data-lumi-footnote-body],figure,nav,table') ||
+        element.querySelector('img,svg,video,canvas,math,table,pre') || element.getClientRects().length !== 1) return false;
+    var bottom = element.getBoundingClientRect().top + element.clientTop + element.clientHeight;
+    var walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    var range = document.createRange();
+    var node;
+    while ((node = walker.nextNode())) {
+      if (!node.data.trim()) continue;
+      range.selectNodeContents(node);
+      if (Array.prototype.some.call(range.getClientRects(), function (rect) {
+        return rect.width > 0 && rect.top < bottom && rect.bottom > bottom + 1;
+      })) return true;
+    }
+    return false;
+  }
+
+  // Chromium can treat overflow:hidden as one unbreakable column item.
+  // Keep its formatting context while allowing long prose to fragment.
+  function allowProsePagination(element, style, availableHeight) {
+    if (style.overflowY !== 'hidden' || style.display !== 'block' ||
+        !element.matches('blockquote,p,div,section,article') ||
+        element.offsetHeight <= availableHeight || element.getClientRects().length !== 1 ||
+        element.closest('[hidden],[aria-hidden="true"],[data-lumi-footnote-body],figure,nav,table') ||
+        !element.textContent.trim()) return;
+    rememberOverflowFit(element);
+    element.style.setProperty('overflow', 'visible', 'important');
+    element.style.setProperty('display', 'flow-root', 'important');
+  }
+
   function fitReflowableHorizontalOverflow() {
     clearOverflowFits();
     if (state.fixed || !document.body || isMediaOnlyPage()) return;
     var inset = readerBox();
     var availableWidth = Math.max(1, state.viewportWidth - inset.left - inset.right);
+    var availableHeight = state.viewportHeight - inset.top - inset.bottom;
     var tolerance = Math.max(2, Math.ceil(window.devicePixelRatio || 1));
     Array.prototype.forEach.call(document.body.querySelectorAll('*'), function (element) {
       var style = window.getComputedStyle(element);
       if (!shouldFitOverflowElement(element, style)) return;
+      if (clipsProseLine(element, style)) {
+        rememberOverflowFit(element);
+        element.style.setProperty('height', 'auto', 'important');
+        element.style.setProperty('max-height', 'none', 'important');
+      }
+      if (state.flow === 'paginated' && state.writingMode.startsWith('horizontal')) {
+        allowProsePagination(element, style, availableHeight);
+      }
       var overflows = overflowFitRects(element).some(function (rect) {
         return rectOverflowsReaderBox(rect, inset, availableWidth, tolerance);
       });
@@ -2441,12 +2687,17 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
     fitReflowableTextOverflow(inset, availableWidth, tolerance);
   }
 
-  function collectOccupiedPages(maxPhysicalPage) {
+  var firstTextByColumn = null;
+  function collectOccupiedPages(maxPhysicalPage, firstText) {
+    var range = document.createRange();
     var occupied = { 0: true };
     function mark(rect) {
       if (!rect || rect.width <= 0 || rect.height <= 0) return;
       var page = Math.floor((Math.abs(rect.left) + 0.5) / Math.max(1, state.pageStep));
-      if (page >= 0 && page <= maxPhysicalPage) occupied[page] = true;
+      if (page >= 0 && page <= maxPhysicalPage) {
+        occupied[page] = true;
+        if (firstText && node && !firstText[page]) firstText[page] = node;
+      }
     }
     var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     var node;
@@ -2454,7 +2705,6 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
       if (!node.nodeValue || !node.nodeValue.trim()) continue;
       var parent = node.parentElement;
       if (!parent || /^(script|style|noscript)$/i.test(parent.tagName)) continue;
-      var range = document.createRange();
       range.selectNodeContents(node);
       Array.prototype.forEach.call(range.getClientRects(), mark);
     }
@@ -2469,17 +2719,23 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
     state.fixed = document.body.getAttribute('data-lumi-layout') === 'pre_paginated';
     if (state.fixed && state.nativeViewport &&
         (state.nativeViewport.width < 2 || state.nativeViewport.height < 2)) return;
+    if (state.ready && state.flow === 'scrolled' && !state.fixed && !insetAnchor && !state.pendingLocator) {
+      state.pendingLocator = currentLocator();
+    }
     clearTimeout(resizeTimer);
     state.layoutRevision += 1;
+    firstTextByColumn = null;
+    pagedTextIndex = null;
     state.stableLayoutRevision = -1;
     state.paginating = true;
     // A page animation owns geometry from before this layout. Clear it before
     // moving to the new page, even if its destination has the same page index.
     touchPaging = false;
     clearPageStage();
+    groupLongLineBreakRuns();
     var paginateStarted = traceNow();
     var body = document.body;
-    var hadReaderLineSpacing = readerLineSpacing.length > 0;
+    var hadReaderLineSpacing = readerSpacingSplits.length > 0 || readerLineSpacing.length > 0;
     clearReaderLineSpacing();
     clearOverflowFits();
     applyPendingRuleStyles();
@@ -2636,7 +2892,7 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
       // 上下滚动时原书底图不能直接铺在整篇文档上：带 cover 的底图会被放大到"整本书高度"，
       // 滚动起来就错位/变形。和分页模式一样搬进随视口大小的固定层，每屏都能看到完整底图。
       applyPublisherBackgroundLayer();
-      state.numberingStarts = measureScrollNumbering();
+      state.numberingStarts = state.typographyPreview ? null : measureScrollNumbering();
       applyScrolledBox(body);
       body.style.height = 'auto';
       body.style.maxHeight = 'none';
@@ -2660,16 +2916,25 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
       adjustReaderPunctuationLines();
       var extent = Math.max(document.documentElement.scrollWidth, body.scrollWidth, state.viewportWidth);
       var physicalTotal = Math.max(1, Math.ceil((extent - 1) / state.pageStep));
-      state.pageOffsets = collectOccupiedPages(physicalTotal - 1);
+      firstTextByColumn = [];
+      state.pageOffsets = collectOccupiedPages(physicalTotal - 1, firstTextByColumn);
       state.total = Math.max(1, state.pageOffsets.length);
+      // Per-line measurement and wrapping is expensive on long chapters. It
+      // doesn't change column breaks, so defer it until the slider settles.
+      if (!state.typographyPreview) adjustReaderPageBottom();
       var target = typeof restoreProgression === 'number'
         ? pageFromProgression(restoreProgression, state.total, state.restoreProgressionInclusive)
         : state.page;
       moveToPage(target, false);
     }
-    if (hadReaderLineSpacing || readerLineSpacing.length) locatorFrameCache = null;
-    if (insetAnchor) {
-      if ((hadReaderLineSpacing || readerLineSpacing.length) && insetAnchor.locator &&
+    var hasReaderLineSpacing = readerSpacingSplits.length > 0 || readerLineSpacing.length > 0;
+    if (hadReaderLineSpacing || hasReaderLineSpacing) locatorFrameCache = null;
+    if (insetAnchor && state.flow === 'scrolled' && !state.fixed) {
+      var liveRange = !hadReaderLineSpacing && !hasReaderLineSpacing && insetAnchor.range &&
+        document.body.contains(insetAnchor.range.startContainer) ? insetAnchor.range : null;
+      applyLocator(insetAnchor.locator, false, liveRange);
+    } else if (insetAnchor) {
+      if ((hadReaderLineSpacing || hasReaderLineSpacing) && insetAnchor.locator &&
           typeof insetAnchor.locator.textPosition === 'number') {
         var position = insetAnchor.locator.textPosition;
         var restored = rangeAtOffsets(textIndex(), position, position);
@@ -2680,7 +2945,6 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
       } else if (insetAnchor.locator) {
         state.pendingLocator = insetAnchor.locator;
       }
-      restoreComicImageScroll(insetAnchor.locator);
     }
     // 早于分页到达的恢复锚点在这里生效：ready 载荷带回的才是最终页。
     applyPendingLocator();
@@ -2813,15 +3077,11 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
     state.bionicReading = enabled;
 
     if (!enabled) {
-      var bionicSpans = Array.prototype.slice.call(document.querySelectorAll('span[data-lumi-bionic]'));
-      var parents = [];
-      bionicSpans.forEach(function (span) {
-        var parent = span.parentNode;
-        if (!parent) return;
-        parents.push(parent);
-        parent.replaceChild(document.createTextNode(span.textContent || ''), span);
+      document.querySelectorAll('span[data-lumi-bionic-source]').forEach(function (span) {
+        if (span.parentNode && span.__lumiSourceNode) {
+          span.parentNode.replaceChild(span.__lumiSourceNode, span);
+        }
       });
-      parents.forEach(function (parent) { if (parent.normalize) parent.normalize(); });
       return;
     }
 
@@ -2903,7 +3163,13 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
       }
 
       flushPlainText();
-      if (hasFixation) textNode.parentNode.replaceChild(fragment, textNode);
+      if (hasFixation) {
+        var wrapper = document.createElement('span');
+        wrapper.setAttribute('data-lumi-bionic-source', '1');
+        wrapper.__lumiSourceNode = textNode;
+        wrapper.appendChild(fragment);
+        textNode.parentNode.replaceChild(wrapper, textNode);
+      }
     });
   }
 
@@ -2914,19 +3180,41 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
     }).join('');
   }
 
-  function applyChineseConversion(config) {
-    var mode = config.chineseMode === 'simplified' || config.chineseMode === 'traditional' ?
-      config.chineseMode : 'original';
-    var source = Array.from(String(config.chineseSource || ''));
-    var target = Array.from(String(config.chineseTarget || ''));
-    var mapping = Object.create(null);
-    if (mode !== 'original') {
-      for (var index = 0; index < Math.min(source.length, target.length); index++) {
-        mapping[source[index]] = target[index];
-      }
+  function normalizeQuoteCharacters(value) {
+    return convertChineseText(convertChineseText(String(value || ''), state.chineseMap),
+      state.halfPunctuationMap);
+  }
+
+  function readerCharacterMap(source, target) {
+    if (!source || !target) return null;
+    source = Array.from(source);
+    target = Array.from(target);
+    var map = Object.create(null);
+    for (var index = 0; index < Math.min(source.length, target.length); index++) {
+      map[source[index]] = target[index];
     }
-    state.chineseMode = mode;
-    state.chineseMap = mode === 'original' ? null : mapping;
+    return map;
+  }
+
+  function applyReaderTextConversion(config) {
+    var width = document.body.getAttribute('data-lumi-layout') === 'pre_paginated' ?
+      'default' : config.punctuationWidth;
+    var key = [config.chineseMode, width, config.bionicReading === true].join('|');
+    if (state.textConversionKey === key) return;
+    state.textConversionKey = key;
+    // Bionic reading replaces text nodes. Remove the rule wrappers before changing
+    // that structure, then rebuild them from the saved locators during pagination.
+    clearRuleInlineStyles();
+    ruleStylesDirty = true;
+    // Restore the original text nodes before changing width or script under bionic spans.
+    applyBionicReading(false);
+    var chineseMap = config.chineseMode === 'simplified' || config.chineseMode === 'traditional' ?
+      readerCharacterMap(config.chineseSource, config.chineseTarget) : null;
+    var halfMap = readerCharacterMap(config.fullPunctuation, config.halfPunctuation);
+    var punctuationMap = width === 'half' ? halfMap : (width === 'full' ?
+      readerCharacterMap(config.halfPunctuation, config.fullPunctuation) : null);
+    state.chineseMap = chineseMap;
+    state.halfPunctuationMap = halfMap;
 
     var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null);
     var textNodes = [];
@@ -2942,9 +3230,11 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
       if (typeof textNode.__lumiOriginalText !== 'string') {
         textNode.__lumiOriginalText = textNode.nodeValue || '';
       }
-      textNode.nodeValue = mode === 'original' ? textNode.__lumiOriginalText :
-        convertChineseText(textNode.__lumiOriginalText, mapping);
+      var converted = convertChineseText(textNode.__lumiOriginalText, chineseMap);
+      converted = convertChineseText(converted, punctuationMap);
+      if (converted !== textNode.nodeValue) textNode.nodeValue = converted;
     });
+    applyBionicReading(config.bionicReading === true);
   }
 
   function readerFontWeightDescriptor(value) {
@@ -2971,6 +3261,11 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
     var existing = document.getElementById('lumi-reader-overrides');
     var family = config.fontFamily ? String(config.fontFamily) : '';
     var fontUrl = config.fontUrl ? String(config.fontUrl) : '';
+    var fallbackKey = JSON.stringify([family, config.fontSystemSerifFallback === true, !!fontUrl]);
+    if (fallbackKey !== ruleFallbackKey) {
+      ruleFallbackKey = fallbackKey;
+      ruleStylesDirty = true;
+    }
     var bodyFontWeight = Math.max(100, Math.min(900, Number(config.bodyFontWeight) || 400));
     var textAlignment = String(config.textAlignment || '');
     // 原排版的「自然对齐」保留书籍 CSS（包括标题居中、段落继承和署名右对齐）。
@@ -2982,8 +3277,15 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
     var hasLetterSpacing = Number.isFinite(letterSpacingDp);
     var lineHeight = Number(config.lineHeight);
     var hasLineHeight = config.lineHeight != null && Number.isFinite(lineHeight);
+    // Foreign-language mode: every line gets a fixed band below it for glosses.
+    var glossBandPx = Number(config.glossBandPx);
+    var hasGlossBand = Number.isFinite(glossBandPx) && glossBandPx > 0;
+    state.glossBandPx = hasGlossBand ? Math.min(80, glossBandPx) : 0;
+    state.pageBottomAligned = config.pageBottomAligned === true;
     var paragraphSpacingDp = Number(config.paragraphSpacingDp);
-    var hasParagraphSpacing = config.paragraphSpacingDp != null && Number.isFinite(paragraphSpacingDp);
+    var hasParagraphSpacing = config.paragraphSpacingDp != null && Number.isFinite(paragraphSpacingDp) &&
+      !state.fixed && !isMediaOnlyPage();
+    setReaderParagraphSpacing(hasParagraphSpacing);
     var firstLineIndent = Number(config.firstLineIndent);
     var hasFirstLineIndent = config.firstLineIndent != null && Number.isFinite(firstLineIndent);
     var fontWeightDescriptor = readerFontWeightDescriptor(config.fontWeightDescriptor);
@@ -2991,7 +3293,7 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
     var publisherVariable = !family && bodyFontWeight !== 400 ? publisherWeightFamilies() : new Set();
     var hasOutline = bodyFontWeight > 400 && !variableOverride;
     if (!family && !textAlignment && !hasOutline && !publisherVariable.size && !hasLetterSpacing &&
-        !hasLineHeight && !hasParagraphSpacing && !hasFirstLineIndent) {
+        !hasLineHeight && !hasGlossBand && !hasParagraphSpacing && !hasFirstLineIndent) {
       if (existing) existing.remove();
       updatePublisherWeightTargets(publisherVariable);
       return;
@@ -3016,15 +3318,21 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
     }
     if (hasLetterSpacing) {
       letterSpacingDp = Math.max(-8, Math.min(16, letterSpacingDp));
-      rules += textSelector + '{letter-spacing:' + letterSpacingDp.toFixed(3) + 'px !important;}';
+      var tracking = letterSpacingDp.toFixed(3) + 'px';
+      if (letterSpacingDp < 0) tracking = 'max(' + tracking + ', ${MIN_READER_LETTER_SPACING_EM}em)';
+      rules += textSelector + '{letter-spacing:' + tracking + ' !important;}';
     }
-    if (hasLineHeight) {
+    if (hasGlossBand) {
+      var glossLineHeight = hasLineHeight ? Math.max(0.5, Math.min(2.5, lineHeight)) : 1.5;
+      rules += textSelector + '{line-height:calc(' + glossLineHeight.toFixed(3) + 'em + ' +
+        Math.min(80, glossBandPx).toFixed(2) + 'px) !important;}';
+    } else if (hasLineHeight) {
       lineHeight = Math.max(0.5, Math.min(2.5, lineHeight));
       rules += textSelector + '{line-height:' + lineHeight.toFixed(3) + ' !important;}';
     }
     if (hasParagraphSpacing) {
       paragraphSpacingDp = Math.max(0, Math.min(30, paragraphSpacingDp));
-      rules += 'p{margin-block-start:0 !important;margin-block-end:' + paragraphSpacingDp.toFixed(3) + 'px !important;}';
+      rules += 'body{--lumi-paragraph-gap:' + paragraphSpacingDp.toFixed(3) + 'px !important;}';
     }
     if (hasFirstLineIndent) {
       firstLineIndent = Math.max(0, Math.min(4, firstLineIndent));
@@ -3314,10 +3622,19 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
 
   var lastGeometryConfig = null;
   var lastNonInsetConfig = null;
+  var lastNonTypographyConfig = null;
+  function nonTypographyConfigKey(config) {
+    var values = Object.assign({}, config);
+    ['letterSpacingDp', 'lineHeight', 'glossBandPx', 'paragraphSpacingDp', 'pageBottomAligned', 'textZoom', 'typographyPreview',
+      'typographyLocator', 'configurationGeneration', 'progressionValue',
+      'restoreProgressionInclusive'].forEach(function (key) { delete values[key]; });
+    return JSON.stringify(values);
+  }
   function nonInsetConfigKey(config) {
     var values = {};
     Object.keys(config).sort().forEach(function (key) {
-      if (['configurationGeneration', 'insets', 'scrollViewportInsets', 'progressionValue', 'restoreProgressionInclusive'].indexOf(key) < 0) {
+      if (['configurationGeneration', 'insets', 'scrollViewportInsets', 'progressionValue', 'restoreProgressionInclusive',
+          'typographyPreview', 'typographyLocator'].indexOf(key) < 0) {
         values[key] = config[key];
       }
     });
@@ -3344,10 +3661,13 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
       'coverBackgroundColor', 'publisherPaintOnly', 'preservePublisherBackground',
       'scrollViewportBackgroundColor',
       'progressionValue', 'restoreProgressionInclusive', 'transition', 'transitionDurationMs', 'visualDurationScale',
-      'edgeTapLeft', 'edgeTapRight', 'canTurnPrevious', 'canTurnNext', 'longPressSelectionRange'];
+      'edgeTapLeft', 'edgeTapRight', 'canTurnPrevious', 'canTurnNext', 'longPressSelectionRange',
+      'typographyPreview', 'typographyLocator'];
     Object.keys(config).sort().forEach(function (key) {
       if (paintKeys.indexOf(key) < 0) geometry[key] = config[key];
     });
+    // Reapply bottom alignment even if the last preview and final value match.
+    if (config.typographyPreview && config.pageBottomAligned) geometry.pageBottomAligned = false;
     return JSON.stringify(geometry);
   }
 
@@ -3364,13 +3684,17 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
     var geometryKey = geometryConfigKey(config);
     var geometryChanged = lastGeometryConfig !== geometryKey;
     lastGeometryConfig = geometryKey;
+    var typographyKey = nonTypographyConfigKey(config);
+    var typographyOnly = state.ready && !state.fixed && geometryChanged && lastNonTypographyConfig === typographyKey;
+    lastNonTypographyConfig = typographyKey;
+    var finishingTypography = state.typographyPreview && config.typographyPreview !== true;
+    state.typographyPreview = config.typographyPreview === true;
     var nonInsetKey = nonInsetConfigKey(config);
     var insetsOnly = state.ready && geometryChanged && lastNonInsetConfig === nonInsetKey;
     lastNonInsetConfig = nonInsetKey;
-    if (insetsOnly) {
-      // The DOM and typography are unchanged: retain a live Range rather than
-      // search and normalize the entire chapter again to restore the same text.
-      var anchor = currentLocator();
+    if (insetsOnly || typographyOnly) {
+      // The document structure is unchanged. Preserve the same text as CSS reflows.
+      var anchor = (typographyOnly && config.typographyLocator) || currentLocator();
       var node = nodeAtPath(anchor.domPath || []);
       var range = null;
       if (node && node.nodeType === Node.TEXT_NODE) {
@@ -3382,7 +3706,17 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
       state.configurationGeneration = Number(config.configurationGeneration) || state.configurationGeneration + 1;
       state.restoreProgressionInclusive = config.restoreProgressionInclusive === true;
       configureInsets(config.insets, config.scrollViewportInsets, config.scrollViewportBackgroundColor);
+      if (typographyOnly) applyReaderOverrides(config);
       paginate(progression, { range: range, locator: anchor });
+      return;
+    }
+    if (state.ready && !geometryChanged && finishingTypography) {
+      state.configurationGeneration = Number(config.configurationGeneration) || state.configurationGeneration + 1;
+      if (state.flow === 'scrolled' && !state.fixed && !isMediaOnlyPage()) {
+        state.numberingStarts = measureScrollNumbering();
+      }
+      post('page', currentPagePayload());
+      publishStableLayout();
       return;
     }
     // Work on a copy: publisher-only must win even if a caller supplies night colors.
@@ -3418,6 +3752,7 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
     state.nativePaging = config.nativePaging === true;
     state.edgeTapLeft = Number(config.edgeTapLeft) > 0 ? 1 : -1;
     state.edgeTapRight = Number(config.edgeTapRight) < 0 ? -1 : 1;
+    state.customTapZones = config.customTapZones === true;
     state.longPressSelectionRange = config.longPressSelectionRange || 'word';
     state.canTurnPrevious = config.canTurnPrevious !== false;
     state.canTurnNext = config.canTurnNext !== false;
@@ -3466,9 +3801,10 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
     applyPublisherNightShade(publisherNightShade);
     applyReaderOverrides(config);
     if (geometryChanged) {
+      pagedTextIndex = null;
+      firstTextByColumn = null;
       clearReaderLineSpacing();
-      applyChineseConversion(config);
-      applyBionicReading(config.bionicReading === true);
+      applyReaderTextConversion(config);
     }
     applyReaderAutoTextColor(
       publisherNightShade
@@ -3483,9 +3819,10 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
       if (config.theme === 'sepia_dark') document.documentElement.classList.add('lumi-sepia-dark');
       if (config.theme === 'green_dark') document.documentElement.classList.add('lumi-green-dark');
     }
+    startInitialMedia(!state.fixed && state.flow === 'scrolled' && config.deferOffscreenStartImages === true);
     if (geometryChanged && (state.ready || state.mediaSettled)) {
       if (liveLocator) state.pendingLocator = liveLocator;
-      paginate(state.pendingProgression);
+      paginateAfterInitialFonts();
     } else if (state.ready) {
       applyPublisherBackgroundLayer();
       applyReaderPaperBackground(readerBackgroundActive);
@@ -3526,7 +3863,8 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
     if (state.autoScrollFrame) cancelAnimationFrame(state.autoScrollFrame);
     state.autoScrollFrame = 0;
     state.autoScrollLastTime = 0;
-    if (!speed || state.flow !== 'scrolled' || state.fixed) return;
+    if (!speed) return flushScrollPosition();
+    if (state.flow !== 'scrolled' || state.fixed) return;
     var tick = function (time) {
       if (!state.autoScrollSpeed || state.flow !== 'scrolled' || state.fixed) {
         state.autoScrollFrame = 0;
@@ -3562,6 +3900,7 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
       if (metrics.nonScrollable || metrics.scrollY >= metrics.maxScrollY - 1) {
         state.autoScrollSpeed = 0;
         state.autoScrollFrame = 0;
+        flushScrollPosition();
         post('autoScrollEnd', {});
         return;
       }
@@ -3570,14 +3909,20 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
     state.autoScrollFrame = requestAnimationFrame(tick);
   }
 
-  /** 文字锚点换算成页号；锚点不可用时返回 null。 */
-  function pageFromLocator(target) {
-    if (!target) return null;
-    var image = comicImageElement(target.comicImage);
-    if (image && !target.exact) return pageForRange(image);
+"""
+
+private const val READER_SCRIPT_PART_2B = """
+  function rangeFromPageLocator(target) {
     var range = null;
-    if (Number(target.version || 1) >= 2 && target.exact) range = quoteRange(target);
-    if (!range && readerLineSpacing.length && typeof target.textPosition === 'number') {
+    if (target.listeningAnchor && typeof target.textPosition === 'number') {
+      var listeningIndex = textIndex();
+      // Measure one character rather than a caret at a column boundary.
+      var listeningOffset = Math.max(0, Math.min(listeningIndex.text.length - 1, target.textPosition));
+      range = rangeAtOffsets(listeningIndex, listeningOffset, listeningOffset + 1);
+      if (range && !range.getClientRects().length) range = null;
+    }
+    if (!range && Number(target.version || 1) >= 2 && target.exact) range = quoteRange(target);
+    if (!range && (readerSpacingSplits.length || readerLineSpacing.length) && typeof target.textPosition === 'number') {
       range = rangeAtOffsets(textIndex(), target.textPosition, target.textPosition);
     }
     var node = !range ? nodeAtPath(target.domPath || []) : null;
@@ -3593,8 +3938,19 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
       var position = Math.max(0, Math.min(index.text.length, target.textPosition));
       range = rangeAtOffsets(index, position, position);
     }
-    if (!range) range = quoteRange(target);
-    if (range) return Math.max(0, Math.min(state.total - 1, pageForRange(range)));
+    return range || quoteRange(target);
+  }
+
+  /** 文字锚点换算成页号；锚点不可用时返回 null。 */
+  function pageFromLocator(target) {
+    if (!target) return null;
+    var image = comicImageElement(target.comicImage);
+    if (image && !target.exact) return pageForRange(image);
+    var range = rangeFromPageLocator(target);
+    return range ? pageForRange(range) : fallbackPageFromLocator(target);
+  }
+
+  function fallbackPageFromLocator(target) {
     if (typeof target.progression === 'number') {
       return Math.round(target.progression * Math.max(0, state.total - 1));
     }
@@ -3609,19 +3965,51 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
       state.pendingLocator = target;
       return true;
     }
+    return applyLocator(target, true);
+  }
+
+  function applyLocator(target, notify, liveRange) {
+    if (state.flow === 'scrolled' && !state.fixed && restoreScrollLocator(target, notify, liveRange)) return true;
     var page = pageFromLocator(target);
     if (page == null) return false;
-    moveToPage(page, true);
-    restoreComicImageScroll(target);
+    moveToPage(page, notify);
     return true;
   }
 
-  function restoreComicImageScroll(target) {
-    if (state.flow !== 'scrolled' || state.fixed) return;
-    var image = comicImageElement(target && target.comicImage);
-    if (!image) return;
-    var rect = image.getBoundingClientRect();
-    window.scrollTo(0, window.scrollY + rect.top - scrollContentInsets().top + rect.height * Math.max(0, Math.min(1, Number(target.comicImage.scroll) || 0)));
+  function restoreScrollLocator(target, notify, liveRange) {
+    var metrics = scrollMetrics();
+    var top = scrollContentInsets().top;
+    var image = comicImageElement(target.comicImage);
+    var hasOffset = Number.isFinite(target.scrollAnchorOffset);
+    var hasFraction = Number.isFinite(target.scrollFraction);
+    var offset = hasOffset ? target.scrollAnchorOffset : 0;
+    var destination;
+    // At chapter start, keep anything before the first text anchor in view
+    // even when a cover or other leading content changes size after reflow.
+    if (target.scrollFraction === 0) {
+      destination = 0;
+    } else if (image) {
+      var imageRect = image.getBoundingClientRect();
+      var imageFraction = Math.max(0, Math.min(1, Number(target.comicImage.scroll) || 0));
+      destination = metrics.scrollY + imageRect.top - top + imageRect.height * imageFraction - offset;
+    } else if (hasOffset || !hasFraction) {
+      var range = liveRange || rangeFromPageLocator(target);
+      if (range) {
+        if (!target.listeningAnchor) range.collapse(true);
+        var rect = range.getClientRects()[0];
+        if (rect && rect.height > 0) {
+          destination = metrics.scrollY + rect.top - top - offset;
+        }
+      }
+    }
+    if (destination === undefined && hasFraction) destination = metrics.maxScrollY * target.scrollFraction;
+    if (destination === undefined) return false;
+    document.body.style.visibility = 'visible';
+    window.scrollTo(0, Math.max(0, Math.min(metrics.maxScrollY, destination)));
+    state.page = scrollPageIndex(scrollMetrics());
+    ++pageNotifySerial;
+    if (notify) post('page', currentPagePayload());
+    return true;
   }
 
   /** 分页完成后应用早于分页到达的恢复锚点（不额外发页通知，由 ready 载荷带回最终页）。 */
@@ -3629,10 +4017,7 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
     var pending = state.pendingLocator;
     if (!pending) return;
     state.pendingLocator = null;
-    var page = pageFromLocator(pending);
-    if (page == null) return;
-    moveToPage(page, false);
-    restoreComicImageScroll(pending);
+    applyLocator(pending, false);
   }
 
   function goToProgression(fraction) {
@@ -3873,33 +4258,41 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
     return rects;
   }
 
-  function textRectsForRange(range) {
-    if (!range || range.collapsed) return [];
-    var common = range.commonAncestorContainer;
-    var root = common.nodeType === Node.TEXT_NODE ? common.parentNode : common;
-    if (!root) return [];
-    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
-    var nodes = [];
-    if (common.nodeType === Node.TEXT_NODE) nodes.push(common);
-    else {
-      var node;
-      while ((node = walker.nextNode())) nodes.push(node);
+  // Locators and gloss matches always have text endpoints. Visit only nodes
+  // between them, even when the common ancestor is a whole chapter.
+  function forEachTextSegment(range, visit) {
+    if (range.collapsed) return;
+    var node = range.startContainer;
+    if (node === range.endContainer) {
+      visit(node, range.startOffset, range.endOffset);
+      return;
     }
-    var rects = [];
-    nodes.forEach(function (node) {
-      if (!node.nodeValue || !range.intersectsNode(node)) return;
+    var walker = document.createTreeWalker(range.commonAncestorContainer, NodeFilter.SHOW_TEXT);
+    walker.currentNode = node;
+    while (node) {
       var start = node === range.startContainer ? range.startOffset : 0;
       var end = node === range.endContainer ? range.endOffset : node.nodeValue.length;
-      start = Math.max(0, Math.min(start, node.nodeValue.length));
-      end = Math.max(start, Math.min(end, node.nodeValue.length));
-      if (start >= end || !node.nodeValue.substring(start, end).trim()) return;
-      var textRange = document.createRange();
+      if (end > start) visit(node, start, end);
+      if (node === range.endContainer) break;
+      node = walker.nextNode();
+    }
+  }
+
+  function textRectsForRange(range) {
+    if (!range || range.collapsed) return [];
+    if (range.lumiTextRects) return range.lumiTextRects;
+    var rects = [];
+    var textRange = document.createRange();
+    forEachTextSegment(range, function (node, start, end) {
+      if (!node.nodeValue.substring(start, end).trim()) return;
       textRange.setStart(node, start);
       textRange.setEnd(node, end);
       Array.prototype.forEach.call(textRange.getClientRects(), function (rect) {
         if (rect.width > 0 && rect.height > 0) rects.push(rect);
       });
     });
+    // Badges, backgrounds and underlines share one short-lived Range.
+    range.lumiTextRects = rects;
     return rects;
   }
 
@@ -4031,7 +4424,7 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
       path.setAttribute('stroke-width', String(g.underlineThickness));
       path.setAttribute('stroke-linecap', 'round');
       svg.appendChild(path);
-      layer.appendChild(svg);
+      layer.pending.appendChild(svg);
       count += 1;
     });
     return count;
@@ -4042,23 +4435,52 @@ html.lumi-paginated body[data-lumi-layout="reflowable"] [data-lumi-floated-media
 // 单个 Kotlin 字符串常量超过 64KB 会被编译器拒绝（UTF8 string too large），
 // 阅读脚本因此拆成多段，运行时再拼接。
 private const val READER_SCRIPT_PART_3 = """
-  function appendHighlightRange(layer, range, color, extraClass, outlineColor, geometry) {
+  function appendHighlightRange(layer, range, color, extraClass, outlineColor, geometry, singleBlock, lineBand) {
     if (!range) return 0;
     var layerRect = layer.getBoundingClientRect();
     var scaleX = layer.offsetWidth > 0 ? layerRect.width / layer.offsetWidth : 1;
     var scaleY = layer.offsetHeight > 0 ? layerRect.height / layer.offsetHeight : scaleX;
     if (!isFinite(scaleX) || scaleX <= 0) scaleX = 1;
     if (!isFinite(scaleY) || scaleY <= 0) scaleY = scaleX;
+    var vertical = state.writingMode.indexOf('vertical') === 0 || state.writingMode.indexOf('sideways') === 0;
+    var paged = state.flow !== 'scrolled' && !state.fixed;
+    var pageBounds = new Map();
     var rects = textRectsForRange(range).map(function (rect) {
-      return {
+      var bounds = {
         left: (rect.left - layerRect.left) / scaleX,
         top: (rect.top - layerRect.top) / scaleY,
         right: (rect.right - layerRect.left) / scaleX,
         bottom: (rect.bottom - layerRect.top) / scaleY
       };
+      if (singleBlock || lineBand) {
+        // Paginated columns share the layer. Keep one frame per page of the spoken range.
+        var page = 0;
+        if (paged) {
+          page = lineBand ? Math.floor((bounds.left + bounds.right) / 2 / Math.max(1, state.pageStep)) :
+            physicalPageForRect({ left: (rect.left + rect.right) / 2 });
+        }
+        var previous = pageBounds.get(page);
+        if (previous) {
+          previous.left = Math.min(previous.left, bounds.left);
+          previous.top = Math.min(previous.top, bounds.top);
+          previous.right = Math.max(previous.right, bounds.right);
+          previous.bottom = Math.max(previous.bottom, bounds.bottom);
+        } else {
+          pageBounds.set(page, bounds);
+        }
+      }
+      return bounds;
     });
-    var vertical = state.writingMode.indexOf('vertical') === 0 || state.writingMode.indexOf('sideways') === 0;
-    var merged = shapeHighlightRects(mergeHighlightRects(rects, vertical), vertical, geometry);
+    var merged = singleBlock || lineBand
+      ? Array.from(pageBounds.values(), function (bounds) {
+          if (!lineBand) return shapeHighlightRects([bounds], vertical, geometry)[0];
+          bounds.left -= vertical ? 3 : 6;
+          bounds.right += vertical ? 3 : 6;
+          bounds.top -= vertical ? 6 : 3;
+          bounds.bottom += vertical ? 6 : 3;
+          return bounds;
+        })
+      : shapeHighlightRects(mergeHighlightRects(rects, vertical), vertical, geometry);
     merged.forEach(function (rect) {
       if (rect.right <= rect.left || rect.bottom <= rect.top) return;
       var block = document.createElement('span');
@@ -4067,74 +4489,147 @@ private const val READER_SCRIPT_PART_3 = """
       block.style.top = rect.top + 'px';
       block.style.width = (rect.right - rect.left) + 'px';
       block.style.height = (rect.bottom - rect.top) + 'px';
-      block.style.backgroundColor = outlineColor ? 'transparent' : color;
+      block.style.backgroundColor = (outlineColor && extraClass !== 'note-frame') || lineBand ? 'transparent' : color;
       if (outlineColor) {
         block.style.border = '1px solid ' + outlineColor;
         block.style.boxSizing = 'border-box';
       }
-      block.style.borderRadius = Math.min(6, (rect.right - rect.left) / 2, (rect.bottom - rect.top) / 2) + 'px';
-      layer.appendChild(block);
+      var radius = Math.min((rect.right - rect.left) / 2, (rect.bottom - rect.top) / 2);
+      block.style.borderRadius = Math.min(lineBand ? 20 : 6, radius) + 'px';
+      if (lineBand === "focus") {
+        block.style.borderRadius = "0";
+        if (vertical) {
+          block.style.top = "0";
+          block.style.height = "100%";
+        } else {
+          block.style.left = Math.floor((rect.left + rect.right) / 2 / Math.max(1, state.pageStep)) * state.pageStep + "px";
+          block.style.width = state.pageStep + "px";
+        }
+        block.style.boxShadow = "0 0 0 200vmax " + color;
+      } else if (lineBand) {
+        block.style.boxShadow = 'inset 0 0 0 2px ' + color + ', inset 0 0 6px ' + color;
+      }
+      layer.pending.appendChild(block);
     });
     return merged.length;
   }
 
   function clearRuleInlineStyles() {
-    Array.from(document.querySelectorAll('[data-lumi-rule-style="true"]')).forEach(function (span) {
+    firstTextByColumn = null;
+    pagedTextIndex = null;
+    var parents = new Set();
+    Array.from(document.querySelectorAll('[data-lumi-rule-style="true"]')).reverse().forEach(function (span) {
       var parent = span.parentNode;
       if (!parent) return;
       while (span.firstChild) parent.insertBefore(span.firstChild, span);
       parent.removeChild(span);
-      parent.normalize();
+      parents.add(parent);
+    });
+    parents.forEach(function (parent) {
+      for (var node = parent.firstChild; node; node = node.nextSibling) {
+        if (node.nodeType !== Node.TEXT_NODE) continue;
+        var next;
+        while ((next = node.nextSibling) && next.nodeType === Node.TEXT_NODE) {
+          var original = node.__lumiOriginalText;
+          var nextOriginal = next.__lumiOriginalText;
+          if (original != null || nextOriginal != null) {
+            node.__lumiOriginalText = (original == null ? node.nodeValue : original) +
+              (nextOriginal == null ? next.nodeValue : nextOriginal);
+          }
+          node.appendData(next.nodeValue);
+          parent.removeChild(next);
+        }
+      }
     });
   }
 
-  function applyRuleInlineStyle(range, style, includePaint) {
+  function splitRuleText(node, offset) {
+    var suffix = node.splitText(offset);
+    var original = node.__lumiOriginalText;
+    if (original == null) return suffix;
+    // Character conversion is one-to-one in code points, even across UTF-16 widths.
+    var source = Array.from(original);
+    var split = Array.from(node.nodeValue).length;
+    node.__lumiOriginalText = source.slice(0, split).join('');
+    suffix.__lumiOriginalText = source.slice(split).join('');
+    return suffix;
+  }
+
+  function needsRuleWrapper(style, includePaint) {
+    return Number(style.fontWeight) >= 600 || style.italic === true || !!style.fontFamily ||
+      (includePaint && /^#[0-9a-f]{6,8}$/i.test(style.textColor || ''));
+  }
+
+  // Resolve every rule before splitting any text. A live Range loses its endpoints
+  // when an earlier match moves the same node under a new wrapper.
+  function collectRuleSegments(range, style, byNode) {
+    forEachTextSegment(range, function (node, start, end) {
+      var segments = byNode.get(node);
+      if (!segments) byNode.set(node, segments = []);
+      segments.push({ start: start, end: end, style: style });
+    });
+  }
+
+  function applyNodeRules(segments, node, includePaint) {
+    if (segments.length === 1 && segments[0].start === 0 && segments[0].end === node.length) {
+      applyRuleInlineStyle(node, segments[0].style, includePaint);
+      return;
+    }
+    // Split from right to left so every remaining boundary is still an offset
+    // in the original node. Overlaps retain the rule order and nested styles.
+    var edges = new Map();
+    function edge(at) {
+      if (!edges.has(at)) edges.set(at, { starts: [], ends: [] });
+      return edges.get(at);
+    }
+    segments.forEach(function (s, order) {
+      s.order = order;
+      edge(s.start).starts.push(s);
+      edge(s.end).ends.push(s);
+    });
+    var active = new Set();
+    var offsets = Array.from(edges.keys()).sort(function (a, b) { return a - b; });
+    if (offsets[offsets.length - 1] < node.length) splitRuleText(node, offsets[offsets.length - 1]);
+    for (var i = offsets.length - 2; i >= 0; i--) {
+      var boundary = edges.get(offsets[i + 1]);
+      boundary.starts.forEach(function (s) { active.delete(s); });
+      boundary.ends.forEach(function (s) { active.add(s); });
+      var start = offsets[i];
+      var target = start ? splitRuleText(node, start) : node;
+      Array.from(active).sort(function (a, b) { return a.order - b.order; }).forEach(function (s) {
+        applyRuleInlineStyle(target, s.style, includePaint);
+      });
+    }
+  }
+
+  function applyRuleInlineStyle(target, style, includePaint) {
     var hasColor = /^#[0-9a-f]{6,8}$/i.test(style.textColor || '');
     var hasFontFamily = typeof style.fontFamily === 'string' && style.fontFamily.length > 0;
-    var needsInline = Number(style.fontWeight) >= 600 || style.italic === true ||
-      hasFontFamily ||
-      (includePaint && hasColor);
-    if (!needsInline) return;
-    var root = range.commonAncestorContainer;
-    var walkerRoot = root.nodeType === Node.TEXT_NODE ? root.parentNode : root;
-    if (!walkerRoot) return;
-    var walker = document.createTreeWalker(walkerRoot, NodeFilter.SHOW_TEXT);
-    var segments = [];
-    var node;
-    while ((node = walker.nextNode())) {
-      var intersects = false;
-      try { intersects = range.intersectsNode(node); } catch (_) {}
-      if (!intersects || !node.nodeValue) continue;
-      var start = node === range.startContainer ? range.startOffset : 0;
-      var end = node === range.endContainer ? range.endOffset : node.nodeValue.length;
-      start = Math.max(0, Math.min(start, node.nodeValue.length));
-      end = Math.max(start, Math.min(end, node.nodeValue.length));
-      if (end > start) segments.push({ node: node, start: start, end: end });
+    var span = document.createElement('span');
+    span.setAttribute('data-lumi-rule-style', 'true');
+    if (hasFontFamily || Number(style.fontWeight) >= 600) span.setAttribute('data-lumi-rule-font', '');
+    if (hasFontFamily || Number(style.fontWeight) >= 600) {
+      var weight = Math.max(100, Math.min(900, Number(style.fontWeight) || 400));
+      span.style.setProperty('font-weight', String(weight), 'important');
     }
-    segments.reverse().forEach(function (segment) {
-      var target = segment.node;
-      if (segment.end < target.nodeValue.length) target.splitText(segment.end);
-      if (segment.start > 0) target = target.splitText(segment.start);
-      var span = document.createElement('span');
-      span.setAttribute('data-lumi-rule-style', 'true');
-      if (hasFontFamily || Number(style.fontWeight) >= 600) span.setAttribute('data-lumi-rule-font', '');
-      if (style.fontUrl || Number(style.fontWeight) >= 600) {
-        var weight = Math.max(100, Math.min(900, Number(style.fontWeight) || 400));
-        span.style.setProperty('font-weight', String(weight), 'important');
+    if (style.italic === true) span.style.setProperty('font-style', 'italic', 'important');
+    if (hasFontFamily) {
+      var family = /^(serif|sans-serif|monospace)$/.test(style.fontFamily)
+        ? style.fontFamily : JSON.stringify(style.fontFamily);
+      if (style.fontUrl) {
+        // Let the original text font supply characters absent from the rule face.
+        var inheritedFamily = getComputedStyle(target.parentElement).fontFamily;
+        if (inheritedFamily && inheritedFamily !== family) family += ', ' + inheritedFamily;
       }
-      if (style.italic === true) span.style.setProperty('font-style', 'italic', 'important');
-      if (hasFontFamily) {
-        var family = /^(serif|sans-serif|monospace)$/.test(style.fontFamily)
-          ? style.fontFamily : JSON.stringify(style.fontFamily);
-        span.style.setProperty('font-family', family, 'important');
-      }
-      if (includePaint && hasColor) span.style.setProperty('color', style.textColor, 'important');
-      target.parentNode.insertBefore(span, target);
-      span.appendChild(target);
-    });
+      span.style.setProperty('font-family', family, 'important');
+    }
+    if (includePaint && hasColor) span.style.setProperty('color', style.textColor, 'important');
+    target.parentNode.insertBefore(span, target);
+    span.appendChild(target);
   }
 
   var ruleStylesDirty = false;
+  var ruleFallbackKey = '';
   var highlightItemsKey = '[]';
   var ruleLayoutKey = '[]';
 
@@ -4165,14 +4660,19 @@ private const val READER_SCRIPT_PART_3 = """
         if (fontStyleElement.textContent !== nextFontCss) fontStyleElement.textContent = nextFontCss;
       } else if (fontStyleElement) fontStyleElement.remove();
       clearRuleInlineStyles();
+      var includePaint = !(window.CSS && CSS.highlights && window.Highlight);
+      var index = null;
+      var byNode = new Map();
       (state.highlightItems || []).forEach(function (item) {
         try {
-          if (!item || !item.ruleStyle) return;
-          var range = rangeFromLocators(item.start, item.end, item.exact) ||
-            (item.exact ? quoteRange(Object.assign({}, item.start || {}, { exact: item.exact })) : null);
-          if (range) applyRuleInlineStyle(range, item.ruleStyle, !(window.CSS && CSS.highlights && window.Highlight));
+          if (!item || !item.ruleStyle || !needsRuleWrapper(item.ruleStyle, includePaint)) return;
+          if (!index) index = textIndex();
+          var range = rangeFromLocators(item.start, item.end, item.exact, index) ||
+            (item.exact && !item.start ? quoteRange({ exact: item.exact }, index) : null);
+          if (range) collectRuleSegments(range, item.ruleStyle, byNode);
         } catch (_) { post('highlightDiagnostic', { stage: 'inline', failed: true }); }
       });
+      byNode.forEach(function (segments, node) { applyNodeRules(segments, node, includePaint); });
     } catch (_) { post('highlightDiagnostic', { stage: 'inline', failed: true }); }
   }
 
@@ -4187,8 +4687,18 @@ private const val READER_SCRIPT_PART_3 = """
   function renderHighlightLayer() {
     if (!document.body) return false;
     applyPendingRuleStyles();
+    // Build the chapter text index once after rule wrappers have been applied.
+    // Bionic reading splits text into many nodes, so rebuilding this index for
+    // every saved highlight made chapter redraw cost grow with both node and
+    // highlight counts.
+    var chapterTextIndex = state.highlightItems.length || state.ttsHighlight ||
+      state.searchHighlight || state.dictionarySelection ? textIndex() : null;
     var layer = annotationLayer('lumi-highlight-layer');
     var underlineLayer = annotationLayer('lumi-underline-layer');
+    // Keep geometry reads together. Inserting each mark before measuring the
+    // next one forces the browser to lay out the page repeatedly.
+    layer.pending = document.createDocumentFragment();
+    underlineLayer.pending = document.createDocumentFragment();
     if (window.CSS && CSS.highlights) {
       Array.from(CSS.highlights.keys()).forEach(function (key) {
         if (String(key).indexOf('lumi-rule-') === 0) CSS.highlights.delete(key);
@@ -4200,13 +4710,38 @@ private const val READER_SCRIPT_PART_3 = """
     (state.highlightItems || []).forEach(function (item, itemIndex) {
       try {
       if (!item) return;
-      var range = rangeFromLocators(item.start, item.end, item.exact);
-      if (!range && item.exact) {
+      var range = rangeFromLocators(item.start, item.end, item.exact, chapterTextIndex);
+      if (!range && !item.start && item.exact) {
         var quote = Object.assign({}, item.start || {}, { exact: item.exact });
-        range = quoteRange(quote);
+        range = quoteRange(quote, chapterTextIndex);
       }
       if (!range) return;
       var color = /^#[0-9a-f]{6,8}$/i.test(item.color || '') ? item.color : '#66ffeb3b';
+      if (item.noteKey) {
+        var lines = textRectsForRange(range);
+        var last = lines[lines.length - 1];
+        if (last) {
+          var origin = layer.getBoundingClientRect();
+          var scale = layer.offsetWidth ? origin.width / layer.offsetWidth : 1;
+          var verticalNote = /vertical|sideways/.test(state.writingMode);
+          var badge = document.createElement('span');
+          badge.className = 'lumi-highlight-block lumi-note-marker';
+          badge.dataset.noteKey = item.noteKey;
+          badge.style.left = ((verticalNote ? last.left : last.right) - origin.left) / (scale || 1) + 'px';
+          badge.style.top = ((verticalNote ? last.bottom : last.top) - origin.top) / (scale || 1) + 'px';
+          badge.style.width = '14px';
+          badge.style.height = '14px';
+          badge.style.opacity = '.58';
+          badge.style.color = getComputedStyle(document.body).color;
+          badge.innerHTML = '<svg width="14" height="14" viewBox="0 0 16 16" stroke="currentColor" fill="none" stroke-width="1.3"><path d="M2 2H14V11H8L5 14V11H2Z M4 5H12 M4 8H10"/></svg>';
+          layer.pending.appendChild(badge);
+        }
+      }
+      if (item.type === 'frame') {
+        appendHighlightRange(layer, range, color.slice(0, 7) + '19', 'note-frame',
+          color.slice(0, 7) + 'd2', state.annotationGeometry);
+        return;
+      }
       if (item.ruleStyle) {
         var style = item.ruleStyle;
         var hasRuleColor = /^#[0-9a-f]{6,8}$/i.test(style.textColor || '');
@@ -4261,13 +4796,16 @@ private const val READER_SCRIPT_PART_3 = """
     }
     if (state.ttsHighlight) {
       var tts = state.ttsHighlight;
-      var ttsRange = rangeAtOffsets(textIndex(), tts.start, tts.end);
+      var ttsRange = rangeAtOffsets(chapterTextIndex, tts.start, tts.end);
+      if (ttsRange && tts.shade) appendHighlightRange(
+        layer, ttsRange, tts.shade, 'lumi-tts-highlight-block', null, null, true, 'focus'
+      );
       if (ttsRange) appendHighlightRange(
-        layer, ttsRange, tts.color, 'lumi-tts-highlight-block'
+        layer, ttsRange, tts.color, 'lumi-tts-highlight-block', null, null, true, tts.lineBand
       );
     }
     if (state.searchHighlight && state.searchHighlight.exact) {
-      var searchRange = quoteRange(state.searchHighlight);
+      var searchRange = quoteRange(state.searchHighlight, chapterTextIndex);
       if (searchRange) appendHighlightRange(
         layer, searchRange, 'rgba(255,193,7,.62)', 'lumi-search-highlight-block'
       );
@@ -4276,12 +4814,317 @@ private const val READER_SCRIPT_PART_3 = """
       var dictionaryRange = rangeFromLocators(
         state.dictionarySelection.start,
         state.dictionarySelection.end,
-        state.dictionarySelection.exact
+        state.dictionarySelection.exact,
+        chapterTextIndex
       );
       if (dictionaryRange) appendHighlightRange(
         layer, dictionaryRange, 'rgba(255,193,7,.42)', 'lumi-dictionary-selection-block'
       );
     }
+    layer.appendChild(layer.pending);
+    underlineLayer.appendChild(underlineLayer.pending);
+    try { renderGlossLayer(); } catch (_) { post('highlightDiagnostic', { stage: 'gloss', failed: true }); }
+    return true;
+  }
+
+  // Foreign-language mode: interlinear glosses. Mirrors vocabulary/WordMatcher.kt and
+  // ReaderGlossPainter.kt so both renderers gloss the same words the same way.
+  var UNSPACED_SCRIPT = /[぀-ヿ㐀-䶿一-鿿฀-๿]/;
+  var GLOSS_TOKEN = /[\p{L}\p{N}\p{M}]+(?:['’\-][\p{L}\p{N}\p{M}]+)*/gu;
+  var GLOSS_PART_BOUNDARY = / (?=[a-z]{1,5}\.)/;
+  var glossKeyCache = null;
+
+  function glossInflections(word) {
+    var out = [];
+    var w = word.replace(/’/g, "'");
+    function add(base) { if (base.length >= 2 && base !== word && out.indexOf(base) < 0) out.push(base); }
+    function undouble(stem) {
+      var last = stem.charAt(stem.length - 1);
+      return stem.length >= 3 && last === stem.charAt(stem.length - 2) && 'aeiouls'.indexOf(last) < 0
+        ? stem.slice(0, -1) : null;
+    }
+    function ends(suffix) { return w.length > suffix.length && w.slice(-suffix.length) === suffix; }
+    function stemmed(cut) {
+      var stem = w.slice(0, -cut);
+      add(stem); add(stem + 'e');
+      var u = undouble(stem);
+      if (u) add(u);
+    }
+    if (ends("'s")) add(w.slice(0, -2));
+    if (ends("s'")) add(w.slice(0, -1));
+    if (w.length < 4) return out;
+    if (ends('ies')) add(w.slice(0, -3) + 'y');
+    if (ends('ves')) { add(w.slice(0, -3) + 'f'); add(w.slice(0, -3) + 'fe'); }
+    if (ends('es')) add(w.slice(0, -2));
+    if (ends('s') && !ends('ss')) add(w.slice(0, -1));
+    if (ends('ied')) add(w.slice(0, -3) + 'y');
+    if (ends('ed')) stemmed(2);
+    if (ends('ying')) add(w.slice(0, -4) + 'ie');
+    if (ends('ing')) stemmed(3);
+    if (ends('ier')) add(w.slice(0, -3) + 'y');
+    if (ends('iest')) add(w.slice(0, -4) + 'y');
+    if (ends('er')) stemmed(2);
+    if (ends('est')) stemmed(3);
+    if (ends('ily')) add(w.slice(0, -3) + 'y');
+    if (ends('ly')) add(w.slice(0, -2));
+    return out;
+  }
+
+  function glossKey(value) {
+    var text = String(value);
+    try { text = text.normalize('NFKC'); } catch (_) {}
+    return text.toLowerCase();
+  }
+
+  function escapeGlossPattern(part) {
+    return part.replace(/[.*+?^$\{\}()|[\]\\]/g, '\\$&');
+  }
+
+  function findGlossMatches(text, forms) {
+    var result = [];
+    var phraseHeads = Object.create(null);
+    var unspaced = [];
+    Object.keys(forms).forEach(function (form) {
+      if (UNSPACED_SCRIPT.test(form)) unspaced.push(form);
+      else if (form.indexOf(' ') > 0) {
+        var head = form.slice(0, form.indexOf(' '));
+        (phraseHeads[head] = phraseHeads[head] || []).push(form);
+      }
+    });
+    Object.keys(phraseHeads).forEach(function (head) {
+      phraseHeads[head].sort(function (a, b) { return b.length - a.length; });
+    });
+    GLOSS_TOKEN.lastIndex = 0;
+    var match;
+    while ((match = GLOSS_TOKEN.exec(text))) {
+      var token = match[0];
+      if (UNSPACED_SCRIPT.test(token)) continue;
+      var start = match.index;
+      var key = glossKey(token);
+      var phrases = phraseHeads[key];
+      var matchedPhrase = false;
+      if (phrases) {
+        for (var p = 0; p < phrases.length && !matchedPhrase; p++) {
+          var pattern = new RegExp(phrases[p].split(' ').map(escapeGlossPattern).join('\\s+') +
+            '(?![\\p{L}\\p{N}])', 'iuy');
+          pattern.lastIndex = start;
+          var phraseMatch = pattern.exec(text);
+          if (phraseMatch) {
+            result.push({ start: start, end: start + phraseMatch[0].length, text: forms[phrases[p]] });
+            GLOSS_TOKEN.lastIndex = start + phraseMatch[0].length;
+            matchedPhrase = true;
+          }
+        }
+      }
+      if (matchedPhrase) continue;
+      var gloss = forms[key];
+      if (gloss == null) {
+        var candidates = glossInflections(key);
+        for (var c = 0; c < candidates.length && gloss == null; c++) gloss = forms[candidates[c]];
+      }
+      if (gloss != null) result.push({ start: start, end: start + token.length, text: gloss });
+    }
+    if (unspaced.length) {
+      unspaced.sort(function (a, b) { return b.length - a.length; });
+      var taken = result.map(function (r) { return [r.start, r.end]; });
+      var lower = text.toLowerCase();
+      unspaced.forEach(function (form) {
+        var from = 0;
+        while (true) {
+          var at = lower.indexOf(form, from);
+          if (at < 0) break;
+          var end = at + form.length;
+          var overlaps = taken.some(function (t) { return at < t[1] && end > t[0]; });
+          if (!overlaps) { result.push({ start: at, end: end, text: forms[form] }); taken.push([at, end]); }
+          from = end;
+        }
+      });
+    }
+    result.sort(function (a, b) { return a.start - b.start; });
+    return result;
+  }
+
+  function glossTextIndex() {
+    var blocks = new WeakMap();
+    blocks.set(document.body, document.body);
+    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+      acceptNode: function (node) {
+        if (node.nodeType === Node.TEXT_NODE) return NodeFilter.FILTER_ACCEPT;
+        if (node.matches('script,style,noscript,rt,rp,#lumi-gloss-layer,#lumi-highlight-layer,#lumi-underline-layer')) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        var display = getComputedStyle(node).display;
+        if (display === 'none') return NodeFilter.FILTER_REJECT;
+        var inline = /^(inline|contents|ruby)$/.test(display);
+        blocks.set(node, inline ? blocks.get(node.parentElement) : node);
+        return node.matches('br,hr') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+      }
+    });
+    var nodes = [];
+    var text = '';
+    var previousBlock = null;
+    var node;
+    while ((node = walker.nextNode())) {
+      if (node.nodeType !== Node.TEXT_NODE) { previousBlock = null; continue; }
+      var value = node.nodeValue;
+      if (!value.length) continue;
+      var block = blocks.get(node.parentElement);
+      // Separate paragraphs and explicit breaks without splitting words across inline markup.
+      if (nodes.length && block !== previousBlock) text += '\u0000';
+      nodes.push({ node: node, start: text.length, end: text.length + value.length });
+      text += value;
+      previousBlock = block;
+    }
+    return { nodes: nodes, text: text };
+  }
+
+  function glossRangeLocator(index) {
+    var nodes = index.nodes;
+    return function (start, end) {
+      var low = 0, high = nodes.length - 1, found = -1;
+      while (low <= high) {
+        var mid = (low + high) >> 1;
+        if (nodes[mid].end <= start) low = mid + 1;
+        else if (nodes[mid].start > start) high = mid - 1;
+        else { found = mid; break; }
+      }
+      if (found < 0) return null;
+      var startInfo = nodes[found];
+      var endInfo = startInfo;
+      for (var i = found; i < nodes.length && nodes[i].start < end; i++) endInfo = nodes[i];
+      if (end > endInfo.end) return null;
+      var range = document.createRange();
+      range.setStart(startInfo.node, start - startInfo.start);
+      range.setEnd(endInfo.node, end - endInfo.start);
+      return range;
+    };
+  }
+
+  function fitGlossText(text, available, measure) {
+    if (available <= 0 || !text) return '';
+    if (measure(text) <= available) return text;
+    var parts = text.split(GLOSS_PART_BOUNDARY);
+    for (var count = parts.length - 1; count >= 1; count--) {
+      var candidate = parts.slice(0, count).join(' ');
+      if (measure(candidate) <= available) return candidate;
+    }
+    var first = parts[0] || text;
+    var low = 0, high = first.length;
+    while (low < high) {
+      var mid = (low + high + 1) >> 1;
+      if (measure(first.slice(0, mid) + '…') <= available) low = mid; else high = mid - 1;
+    }
+    if (low > 0 && /[\uD800-\uDBFF]/.test(first.charAt(low - 1))) low--;
+    if (low > 0) return first.slice(0, low).replace(/\s+$/, '') + '…';
+    return String.fromCodePoint(first.codePointAt(0));
+  }
+
+  function renderGlossLayer() {
+    var old = document.getElementById('lumi-gloss-layer');
+    var style = state.glossStyle;
+    var forms = state.glossForms;
+    var vertical = state.writingMode.indexOf('vertical') === 0 || state.writingMode.indexOf('sideways') === 0;
+    if (!style || !(style.bandPx > 0) || !forms || vertical || state.fixed || !document.body) {
+      if (old) old.remove();
+      return;
+    }
+    var index = glossTextIndex();
+    var matches = findGlossMatches(index.text, forms);
+    if (!matches.length) { if (old) old.remove(); return; }
+    var layer = annotationLayer('lumi-gloss-layer');
+    var layerRect = layer.getBoundingClientRect();
+    var scaleX = layer.offsetWidth > 0 ? layerRect.width / layer.offsetWidth : 1;
+    var scaleY = layer.offsetHeight > 0 ? layerRect.height / layer.offsetHeight : scaleX;
+    if (!isFinite(scaleX) || scaleX <= 0) scaleX = 1;
+    if (!isFinite(scaleY) || scaleY <= 0) scaleY = scaleX;
+    // Text zoom also scales overlay text: calibrate canvas measurement against the DOM once.
+    var fontPx = Number(style.fontPx) || 10;
+    var probe = document.createElement('lumi-gloss');
+    probe.style.fontSize = fontPx + 'px';
+    probe.style.visibility = 'hidden';
+    probe.textContent = 'Mmmmmmmmmm释义';
+    layer.appendChild(probe);
+    var canvas = document.createElement('canvas').getContext('2d');
+    canvas.font = fontPx + 'px sans-serif';
+    var probeWidth = canvas.measureText(probe.textContent).width;
+    var probeRect = probe.getBoundingClientRect();
+    var zoom = probeWidth > 0 ? (probeRect.width / scaleX) / probeWidth : 1;
+    var glossHeight = probeRect.height / scaleY;
+    probe.remove();
+    if (!isFinite(zoom) || zoom <= 0) zoom = 1;
+    var measure = function (value) { return canvas.measureText(value).width * zoom; };
+    var locate = glossRangeLocator(index);
+    var gap = Number(style.gapPx) || 2;
+    var paged = state.flow === 'paginated';
+    var inset = readerBox();
+    var pageStep = Math.max(1, state.pageStep);
+    var items = [];
+    matches.forEach(function (m) {
+      var range = locate(m.start, m.end);
+      if (!range) return;
+      var rects = textRectsForRange(range);
+      if (!rects.length) return;
+      var rect = rects[0];
+      var block = range.startContainer.parentElement;
+      while (block && block !== document.body && getComputedStyle(block).display.indexOf('inline') === 0) {
+        block = block.parentElement;
+      }
+      var blockRect = block ? block.getBoundingClientRect() : rect;
+      var left = (rect.left - layerRect.left) / scaleX;
+      var right = (rect.right - layerRect.left) / scaleX;
+      var top = (rect.bottom - layerRect.top) / scaleY + gap;
+      var limit = (Math.min(blockRect.right, rect.left + state.viewportWidth) - layerRect.left) / scaleX + 12;
+      // A fragmented paragraph's bounding box can span several columns. Use the
+      // word's column in layer coordinates, which stay stable when the page turns.
+      var column = paged ? Math.floor((left + right) / 2 / pageStep) : 0;
+      if (paged) {
+        limit = Math.min(limit, (column + 1) * pageStep - inset.right);
+        if (top + glossHeight > state.viewportHeight - inset.bottom) return;
+      }
+      items.push({
+        column: column, left: left, right: right, top: top, limit: limit,
+        text: m.text
+      });
+    });
+    items.sort(function (a, b) { return (a.column - b.column) || (a.top - b.top) || (a.left - b.left); });
+    var fragment = document.createDocumentFragment();
+    items.forEach(function (item, i) {
+      var next = items[i + 1];
+      var sameLine = next && next.column === item.column && Math.abs(next.top - item.top) < 2 &&
+        next.left > item.left && next.left < item.limit;
+      var limit = sameLine ? next.left - gap * 2 : item.limit;
+      limit = Math.min(Math.max(limit, item.right), item.limit);
+      var available = limit - item.left;
+      var text = fitGlossText(item.text, available, measure);
+      if (!text) return;
+      var width = measure(text);
+      var element = document.createElement('lumi-gloss');
+      element.textContent = text;
+      element.style.left = item.left + 'px';
+      element.style.top = item.top + 'px';
+      element.style.maxWidth = Math.max(available, width) + 'px';
+      element.style.overflow = 'hidden';
+      if (width > available) {
+        element.style.transformOrigin = 'left center';
+        element.style.transform = 'scaleX(' + (available / width) + ')';
+      }
+      element.style.fontSize = fontPx + 'px';
+      element.style.color = String(style.color || 'rgba(0,0,0,.6)');
+      fragment.appendChild(element);
+    });
+    layer.appendChild(fragment);
+  }
+
+  function setGlosses(forms, style) {
+    var nextForms = forms && typeof forms === 'object' ? Object.assign(Object.create(null), forms) : null;
+    var nextStyle = style && typeof style === 'object' && style.bandPx > 0 ? style : null;
+    var key = JSON.stringify([nextStyle, nextForms]);
+    if (key === glossKeyCache) return true;
+    glossKeyCache = key;
+    state.glossForms = nextForms;
+    state.glossStyle = nextStyle;
+    if (!document.body || !state.ready) return true;
+    try { renderGlossLayer(); } catch (_) { post('highlightDiagnostic', { stage: 'gloss', failed: true }); }
     return true;
   }
 
@@ -4292,7 +5135,6 @@ private const val READER_SCRIPT_PART_3 = """
     var key = JSON.stringify([items, nextGeometry]);
     if (key === highlightItemsKey) return true;
     state.annotationGeometry = nextGeometry;
-    var locator = state.ready ? currentLocator() : null;
     var nextLayoutKey = JSON.stringify(items.filter(function (item) {
       return item && item.ruleStyle && (
         Number(item.ruleStyle.fontWeight) >= 600 ||
@@ -4304,9 +5146,15 @@ private const val READER_SCRIPT_PART_3 = """
     ruleLayoutKey = nextLayoutKey;
     highlightItemsKey = key;
     state.highlightItems = items;
-    ruleStylesDirty = true;
-    if (layoutChanged && state.ready && !state.paginating) {
-      if (locator) state.pendingLocator = locator;
+    // Geometry and paint changes leave the same inline text nodes in place.
+    ruleStylesDirty = ruleStylesDirty || layoutChanged || !(window.CSS && CSS.highlights && window.Highlight);
+    if (!state.ready) {
+      // Start font loading now, but wait for real column dimensions to paint marks.
+      applyPendingRuleStyles();
+      return true;
+    }
+    if (layoutChanged && !state.paginating) {
+      state.pendingLocator = currentLocator();
       paginate(state.total > 1 ? state.page / (state.total - 1) : 0);
       return true;
     }
@@ -4316,12 +5164,20 @@ private const val READER_SCRIPT_PART_3 = """
   // Highlight layers are pointer-transparent. Resolve a short tap back to the
   // saved annotation range so the native reader can open its annotation menu.
   function annotationAtPoint(x, y) {
+    var badges = document.querySelectorAll('.lumi-note-marker');
+    var keys = [];
+    for (var n = 0; n < badges.length; n++) {
+      var bounds = badges[n].getBoundingClientRect();
+      if (x >= bounds.left - 5 && x <= bounds.right + 5 && y >= bounds.top - 5 && y <= bounds.bottom + 5)
+        keys.push(badges[n].dataset.noteKey);
+    }
+    if (keys.length) return { noteKeys: keys };
     if (!isScrollContentPoint(y)) return null;
     var items = state.highlightItems || [];
     if (!items.length) return null;
-    var index = textIndex();
+    var index = null;
     var caret = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
-    var position = caret ? textOffsetForBoundary(index, caret.startContainer, caret.startOffset) : -1;
+    var position = -1;
     var hitSlop = 2;
     function rectContains(rect) {
       return x >= rect.left - hitSlop && x <= rect.right + hitSlop &&
@@ -4333,10 +5189,14 @@ private const val READER_SCRIPT_PART_3 = """
       // Rule styling follows normal reader taps. A style snapshot alone does
       // not identify a rule: manual underlines carry one too.
       if (item.generatedByRule === true) continue;
+      if (!index) {
+        index = textIndex();
+        if (caret) position = textOffsetForBoundary(index, caret.startContainer, caret.startOffset);
+      }
       var start = item.start && Number(item.start.textPosition);
       var end = item.end && Number(item.end.textPosition);
-      var range = rangeFromLocators(item.start, item.end, item.exact) ||
-        quoteRange(Object.assign({}, item.start || {}, { exact: item.exact }));
+      var range = rangeFromLocators(item.start, item.end, item.exact, index) ||
+        (!item.start ? quoteRange({ exact: item.exact }, index) : null);
       // A transformed/fixed-layout document can expose a caret one glyph away
       // from the painted highlight. Trust the actual range geometry first.
       if (range) {
@@ -4362,6 +5222,10 @@ private const val READER_SCRIPT_PART_3 = """
   }
 
   function postAnnotationSelection(item, x, y) {
+    if (item && item.noteKeys) {
+      post('noteMarker', { keys: item.noteKeys, x: x / viewportWidth(), y: y / viewportHeight() });
+      return true;
+    }
     var range = rangeFromLocators(item.start, item.end, item.exact) ||
       quoteRange(Object.assign({}, item.start || {}, { exact: item.exact }));
     if (!range) return false;
@@ -4394,7 +5258,7 @@ private const val READER_SCRIPT_PART_3 = """
   function followTtsHighlight() {
     if (state.flow !== 'scrolled' || state.fixed || !state.ttsHighlight ||
         state.ttsFollowSuspended || ttsManualScrollPending) return;
-    var tts = state.ttsHighlight;
+    var tts = state.ttsFollowRange || state.ttsHighlight;
     var range = rangeAtOffsets(textIndex(), tts.start, tts.end);
     if (!range) return;
     var rects = Array.prototype.filter.call(range.getClientRects(), function (rect) {
@@ -4442,8 +5306,14 @@ private const val READER_SCRIPT_PART_3 = """
     }, 100);
   }
 
-  function setTtsHighlight(start, end, color, follow) {
-    if (start == null && end == null && !state.ttsHighlight) return true;
+  function setTtsHighlight(start, end, color, follow, lineBand, focus, followStart, followEnd) {
+    if (typeof lineBand === 'number' && typeof focus === 'number' && followStart == null && followEnd == null) {
+      followStart = lineBand; followEnd = focus; lineBand = false; focus = null;
+    }
+    if (start == null && end == null && !state.ttsHighlight) {
+      state.ttsFollowRange = null;
+      return true;
+    }
     var previousKey = JSON.stringify(state.ttsHighlight);
     var index = textIndex();
     var normalizedStart = Number(start);
@@ -4455,12 +5325,25 @@ private const val READER_SCRIPT_PART_3 = """
         !/^#[0-9a-f]{6,8}$/i.test(normalizedColor)) {
       state.ttsHighlight = null;
     } else {
+      if (typeof focus === "string" && /^#[0-9a-f]{8}$/i.test(focus) && focus.slice(-2) !== "00") {
+        var rgb = getComputedStyle(document.body).color.match(/[0-9]+/g);
+        if (rgb && rgb.length >= 3) {
+          var lightText = rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722 > 150;
+          focus = (lightText ? '#000000' : '#ffffff') + focus.slice(-2);
+        }
+      }
       state.ttsHighlight = {
         start: Math.floor(normalizedStart),
         end: Math.floor(normalizedEnd),
-        color: normalizedColor
+        color: normalizedColor,
+        lineBand: lineBand === true,
+        shade: typeof focus === "string" && /^#[0-9a-f]{8}$/i.test(focus) && focus.slice(-2) !== "00" ? focus : null
       };
     }
+    state.ttsFollowRange = state.ttsHighlight && typeof followStart === 'number' &&
+      typeof followEnd === 'number' && followStart >= normalizedStart &&
+      followEnd > followStart && followEnd <= normalizedEnd
+      ? {start: Math.floor(followStart), end: Math.floor(followEnd)} : null;
     if (previousKey === JSON.stringify(state.ttsHighlight)) {
       if (follow) followTtsHighlight();
       return true;
@@ -4497,6 +5380,7 @@ private const val READER_SCRIPT_PART_3 = """
   }
 
   function setDictionarySelection(start, end, exact) {
+    if ((!start || !end) && !state.dictionarySelection) return true;
     state.dictionarySelection = start && end ? { start: start, end: end, exact: exact } : null;
     rebuildHighlightLayer();
     if (state.dictionarySelection) clearDocumentSelection();
@@ -4709,11 +5593,25 @@ private const val READER_SCRIPT_PART_3 = """
     return image && !image.closest('a[href]') && String(image.getAttribute('alt') || '').trim() ? image : null;
   }
 
+  function weReadFootnote(target) {
+    var marker = target && target.closest ? target.closest('span.reader_footer_note[data-wr-footernote]') : null;
+    return marker && !marker.closest('a[href]') && marker.getAttribute('data-wr-footernote').trim() ? marker : null;
+  }
+
   function markFootnoteMarkers() {
     if (!document.body) return;
     var notes = document.body.querySelectorAll('img.duokan-footnote');
     for (var n = 0; n < notes.length; n++) {
       if (duokanImageNote(notes[n])) notes[n].setAttribute('data-lumi-footnote-marker', 'true');
+    }
+    var markers = document.body.querySelectorAll('span.reader_footer_note[data-wr-footernote]');
+    for (var m = 0; m < markers.length; m++) {
+      var marker = markers[m];
+      if (!weReadFootnote(marker)) continue;
+      marker.setAttribute('data-lumi-footnote-ref', 'true');
+      marker.setAttribute('role', 'button');
+      marker.setAttribute('tabindex', '0');
+      if (!marker.hasAttribute('aria-label')) marker.setAttribute('aria-label', 'Note');
     }
     var anchors = document.body.querySelectorAll('a[href]');
     for (var i = 0; i < anchors.length; i++) {
@@ -4956,20 +5854,32 @@ private const val READER_SCRIPT_PART_3B = """
     return holder;
   }
 
+  // Keep at most one parsed source per WebView. Notes from the same chapter
+  // share both an in-flight request and its result, without expanding the slice.
+  var footnoteSource = null;
   function loadFootnoteTarget(url, fragment, sameDocument) {
-    sameDocument = sameDocument ||
-      (url.origin === location.origin && url.pathname === location.pathname && url.search === location.search);
-    if (sameDocument) return Promise.resolve(footnoteTarget(document, fragment));
+    var current = url.origin === location.origin && url.pathname === location.pathname && url.search === location.search;
+    if (sameDocument || current) {
+      var local = footnoteTarget(document, fragment);
+      if (local || current) return Promise.resolve(local);
+      // A fragment-only href may point beyond this TOC slice. Its absolute
+      // URL resolves via the session's <base> to the complete XHTML chapter.
+    }
     if (url.origin !== location.origin) return Promise.resolve(null);
     var resourceUrl = url.href.replace(/#.*$/, '');
-    return fetch(resourceUrl, { credentials: 'omit' }).then(function (response) {
-      if (!response.ok) return null;
-      return response.text();
-    }).then(function (source) {
-      if (!source) return null;
-      var parsed = new DOMParser().parseFromString(source, 'text/html');
+    if (!footnoteSource || footnoteSource.url !== resourceUrl) {
+      var job = fetch(resourceUrl, { credentials: 'omit' }).then(function (response) {
+        return response.ok ? response.text() : null;
+      }).then(function (source) {
+        return source ? new DOMParser().parseFromString(source, 'text/html') : null;
+      }).catch(function () { return null; });
+      footnoteSource = { url: resourceUrl, job: job };
+    }
+    var entry = footnoteSource;
+    return entry.job.then(function (parsed) {
+      if (!parsed && footnoteSource === entry) footnoteSource = null;
       return footnoteTarget(parsed, fragment);
-    }).catch(function () { return null; });
+    });
   }
 
   /**
@@ -5007,10 +5917,10 @@ private const val READER_SCRIPT_PART_3B = """
     return /^[\s\[［【〔(（\]］】〕)）\d０-９*＊①-⑳※注:：.、，,；;]*$/.test(text);
   }
 
-  function showDuokanImageNote(image) {
-    var popover = createFootnotePopover(image);
-    popover.querySelector('#lumi-footnote-content').textContent = image.getAttribute('alt');
-    positionFootnotePopover(popover, image.getBoundingClientRect());
+  function showPlainFootnote(marker, text) {
+    var popover = createFootnotePopover(marker);
+    popover.querySelector('#lumi-footnote-content').textContent = text;
+    positionFootnotePopover(popover, marker.getBoundingClientRect());
   }
 
   function showFootnotePopover(anchor) {
@@ -5022,9 +5932,11 @@ private const val READER_SCRIPT_PART_3B = """
     var requestSerial = footnoteRequestSerial;
     var sameDocumentUrl = sameDocumentFootnoteUrl(anchor);
     return loadFootnoteTarget(url, fragment, !!sameDocumentUrl).then(function (target) {
+      // A dismissed or superseded request must not trigger fallback navigation.
+      if (requestSerial !== footnoteRequestSerial || !popover.isConnected) return true;
       var body = footnoteContentElement(target);
-      if (!body || requestSerial !== footnoteRequestSerial || !popover.isConnected) {
-        if (popover.isConnected) closeFootnotePopover();
+      if (!body) {
+        closeFootnotePopover();
         return false;
       }
       var content = popover.querySelector('#lumi-footnote-content');
@@ -5056,7 +5968,9 @@ private const val READER_SCRIPT_PART_3B = """
     }
     if (footnoteTouch && event.touches.length > 1) footnoteTouch.axis = 'blocked';
     var existingSelection = window.getSelection();
-    initialSelectionRangeApplied = !!(existingSelection && !existingSelection.isCollapsed);
+    touchStartedWithSelection = !!(existingSelection && !existingSelection.isCollapsed);
+    initialSelectionRangeApplied = touchStartedWithSelection;
+    selectionTouchEndTime = 0;
     cancelImageLongPress();
     imageLongPressTriggered = false;
     touchPaging = false;
@@ -5243,19 +6157,27 @@ private const val READER_SCRIPT_PART_3B = """
     var dx = touch.clientX - touchStartX;
     var dy = touch.clientY - touchStartY;
     var elapsed = Math.max(1, Date.now() - touchStartTime);
+    var selection = window.getSelection && window.getSelection();
+    var hasSelection = !!(selection && !selection.isCollapsed && selection.rangeCount > 0);
+    // WebView can select a word before our tap timeout. The release that
+    // created the selection must reach WebView without dismissing its handles.
+    if (hasSelection && !touchStartedWithSelection) {
+      touchPaging = false;
+      pageStageDurationOverride = 0;
+      selectionTouchEndTime = Date.now();
+      return;
+    }
     var velocityX = Math.abs(touchVelocityX) > 0.01 ? touchVelocityX : dx / elapsed;
     var anchor = event.target && event.target.closest ? event.target.closest('a[href],area[href]') : null;
     var interactiveTarget = interactiveFromTarget(event.target);
     var tappedImage = imageFromTarget(event.target);
     var footnoteAnchor = anchor && isFootnoteReference(anchor);
-    if (duokanImageNote(event.target)) footnoteAnchor = true;
+    if (duokanImageNote(event.target) || weReadFootnote(event.target)) footnoteAnchor = true;
 
     if (state.flow === 'scrolled' && !state.fixed) {
       pageStageDurationOverride = 0;
-      var scrolledTapSelection = window.getSelection && window.getSelection();
       var scrolledTap = !scrollChapterDragDirection && !touchPaging && elapsed < 520 &&
-        Math.abs(dx) < 12 && Math.abs(dy) < 12 &&
-        (!scrolledTapSelection || scrolledTapSelection.isCollapsed);
+        Math.abs(dx) < 12 && Math.abs(dy) < 12 && !hasSelection;
       if (scrolledTap && !footnoteAnchor) {
         var scrolledAnnotation = annotationAtPoint(touch.clientX, touch.clientY);
         if (scrolledAnnotation && postAnnotationSelection(scrolledAnnotation, touch.clientX, touch.clientY)) {
@@ -5301,8 +6223,6 @@ private const val READER_SCRIPT_PART_3B = """
     var isTap = !footnoteAnchor && !touchPaging && !shouldTurn && (!anchor || coverImageTap) &&
       (!interactiveTarget || coverImageTap) && elapsed < 520 &&
       Math.abs(dx) < 12 && Math.abs(dy) < 12;
-    var selection = window.getSelection && window.getSelection();
-    var hasSelection = !!(selection && !selection.isCollapsed && selection.rangeCount > 0);
     if (touchPaging || shouldTurn || imageTap || isTap) event.preventDefault();
     var wasPaging = touchPaging;
     touchPaging = false;
@@ -5338,6 +6258,11 @@ private const val READER_SCRIPT_PART_3B = """
     if (isTap && (!window.getSelection || window.getSelection().isCollapsed)) {
       var ratio = tapRatio;
       state.suppressClickUntil = Date.now() + 450;
+      if (state.customTapZones) {
+        pageStageDurationOverride = 0;
+        post('tap', { zone: 'custom', x: ratio, y: touch.clientY / viewportHeight() });
+        return;
+      }
       if (state.flow === 'scrolled' && (ratio < 0.3 || ratio > 0.7)) return;
       if (ratio < 0.3) {
         if (state.nativePaging) post('tap', { zone: 'left' });
@@ -5372,9 +6297,15 @@ private const val READER_SCRIPT_PART_3B = """
   }, { passive: true });
 
   document.addEventListener('submit', function (event) { event.preventDefault(); }, true);
+  document.addEventListener('keydown', function (event) {
+    var marker = weReadFootnote(event.target);
+    if (!marker || (event.key !== 'Enter' && event.key !== ' ')) return;
+    event.preventDefault();
+    if (!event.repeat) marker.click();
+  }, true);
 
   document.addEventListener('contextmenu', function (event) {
-    if (duokanImageNote(event.target)) { event.preventDefault(); return; }
+    if (duokanImageNote(event.target) || weReadFootnote(event.target)) { event.preventDefault(); return; }
     var image = previewImageAt(event.target, event.clientX, event.clientY);
     if (!image) return;
     event.preventDefault();
@@ -5389,6 +6320,16 @@ private const val READER_SCRIPT_PART_3B = """
 
   document.addEventListener('click', function (event) {
     if (Date.now() < state.suppressClickUntil) { event.preventDefault(); return; }
+    // Some WebViews expose the new range only after touchend, or cancel the
+    // touch stream before delivering its compatibility click.
+    var activeSelection = window.getSelection && window.getSelection();
+    var fromTouch = event.sourceCapabilities ? event.sourceCapabilities.firesTouchEvents :
+      selectionTouchEndTime > 0 && Date.now() - selectionTouchEndTime < 450;
+    if (fromTouch && !touchStartedWithSelection && activeSelection && !activeSelection.isCollapsed) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     var activePopover = document.getElementById('lumi-footnote-popover');
     var insidePopover = event.target && event.target.closest && event.target.closest('#lumi-footnote-popover');
     if (insidePopover) return;
@@ -5404,7 +6345,14 @@ private const val READER_SCRIPT_PART_3B = """
     if (imageNote) {
       event.preventDefault();
       event.stopPropagation();
-      showDuokanImageNote(imageNote);
+      showPlainFootnote(imageNote, imageNote.getAttribute('alt'));
+      return;
+    }
+    var weReadNote = weReadFootnote(event.target);
+    if (weReadNote) {
+      event.preventDefault();
+      event.stopPropagation();
+      showPlainFootnote(weReadNote, weReadNote.getAttribute('data-wr-footernote'));
       return;
     }
     if (anchor) {
@@ -5420,7 +6368,6 @@ private const val READER_SCRIPT_PART_3B = """
       return;
     }
     if (interactiveFromTarget(event.target)) return;
-    var activeSelection = window.getSelection && window.getSelection();
     if (activeSelection && !activeSelection.isCollapsed) {
       clearDocumentSelection();
       post('selectionCleared', {});
@@ -5435,6 +6382,10 @@ private const val READER_SCRIPT_PART_3B = """
       return;
     }
     var ratio = event.clientX / viewportWidth();
+    if (state.customTapZones) {
+      post('tap', { zone: 'custom', x: ratio, y: event.clientY / viewportHeight() });
+      return;
+    }
     if (state.flow === 'scrolled' && (ratio < 0.3 || ratio > 0.7)) return;
     if (ratio < 0.3) {
       if (state.nativePaging) post('tap', { zone: 'left' });
@@ -5596,32 +6547,48 @@ private const val READER_SCRIPT_PART_3B = """
     scheduleRepagination('resize');
   });
 
+  function scrollPageIndex(metrics) {
+    return Math.max(0, Math.min(state.total - 1,
+      Math.floor((metrics.scrollY + metrics.clientHeight * 0.42) / metrics.clientHeight)));
+  }
+
+  var lastReportedScrollY = null;
+  function flushScrollPosition() {
+    clearTimeout(scrollNotifyTimer);
+    scrollNotifyTimer = 0;
+    if (state.flow !== 'scrolled' || state.fixed || !state.ready || state.paginating) return null;
+    var metrics = scrollMetrics();
+    applyScrollability(metrics);
+    state.total = metrics.pageCount;
+    var previousPage = state.page;
+    state.page = scrollPageIndex(metrics);
+    var payload = currentPagePayload();
+    var numberingPage = payload.locator.numberingPageIndex;
+    if (metrics.scrollY !== lastReportedScrollY ||
+        state.page !== previousPage || numberingPage !== state.lastNumberingPage) {
+      lastReportedScrollY = metrics.scrollY;
+      state.lastNumberingPage = numberingPage;
+      payload.pageSerial = ++pageNotifySerial;
+      post('page', payload);
+    }
+    return payload;
+  }
+
   window.addEventListener('scroll', function () {
     if (state.fixed || state.scrollGuard) return;
     if (state.flow === 'scrolled') {
       if (ttsManualScrollPending && state.ttsHighlight) {
-        var spoken = state.ttsHighlight;
+        var spoken = state.ttsFollowRange || state.ttsHighlight;
         var visible = isTtsRangeVisible(spoken.start, spoken.end);
         if (visible !== null) post('ttsVisibility', { start: spoken.start, end: spoken.end, visible: visible });
       }
       scheduleTtsScrollSettled();
-      clearTimeout(scrollNotifyTimer);
-      scrollNotifyTimer = setTimeout(function () {
-        var metrics = scrollMetrics();
-        applyScrollability(metrics);
-        state.total = metrics.pageCount;
-        var nextPage = Math.max(0, Math.min(state.total - 1,
-          Math.floor((metrics.scrollY + metrics.clientHeight * 0.42) / metrics.clientHeight)));
-        var previousPage = state.page;
-        state.page = nextPage;
-        var payload = currentPagePayload();
-        var numberingPage = payload.locator.numberingPageIndex;
-        if (nextPage !== previousPage || numberingPage !== state.lastNumberingPage) {
-          state.lastNumberingPage = numberingPage;
-          ++pageNotifySerial;
-          post('page', currentPagePayload());
-        }
-      }, 70);
+      if (!state.autoScrollSpeed || autoReadingTouchDown || Date.now() < autoReadingResumeAfter) {
+        clearTimeout(scrollNotifyTimer);
+        scrollNotifyTimer = setTimeout(flushScrollPosition, 70);
+      } else if (!scrollNotifyTimer) {
+        scrollNotifyTimer = setTimeout(flushScrollPosition, 350);
+      }
       return;
     }
     if (window.scrollX === 0 && window.scrollY === 0) return;
@@ -5666,7 +6633,18 @@ private const val READER_SCRIPT_PART_3B = """
     goToPage: function (page) { moveToPage(page, true); },
     goToProgression: goToProgression,
     currentPosition: function () { return currentPagePayload(); },
+    paginationMeasurement: function (generation) {
+      if (!state.ready || state.paginating || state.typographyPreview ||
+          state.configurationGeneration !== generation ||
+          state.stableLayoutRevision !== state.layoutRevision) return null;
+      return state.flow === 'scrolled'
+        ? (state.fixed || isMediaOnlyPage() ? 1 : (state.numberingStarts || []).length)
+        : state.total;
+    },
     setAutoScrollSpeed: setAutoScrollSpeed,
+    stopAutoScroll: function () {
+      return state.autoScrollSpeed ? setAutoScrollSpeed(0) : flushScrollPosition();
+    },
     syncToPage: syncToPage,
     preparePage: preparePage,
     goToFragment: function (fragment) {
@@ -5683,6 +6661,7 @@ private const val READER_SCRIPT_PART_3B = """
     restore: restore,
     currentLocator: currentLocator,
     setHighlights: setHighlights,
+    setGlosses: setGlosses,
     setDictionarySelection: setDictionarySelection,
     setTtsHighlight: setTtsHighlight,
     isTtsRangeVisible: isTtsRangeVisible,
@@ -5704,10 +6683,6 @@ private const val READER_SCRIPT_PART_3B = """
     }
   };
 
-  settleMedia().then(function () {
-    state.mediaSettled = true;
-    if (state.configured) paginate(state.pendingProgression);
-  });
 })();
 """
 }

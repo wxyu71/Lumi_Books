@@ -37,7 +37,7 @@ class AnnotationTagSheetTest {
         val available = mutableStateOf(emptyList<String>())
         var dismissed = false
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", darkTheme = false) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = false) {
                 AnnotationTagSheet(emptyList(), available.value, {}, { dismissed = true },
                     managementOnly = true, onCreate = { available.value = available.value + it })
             }
@@ -55,7 +55,7 @@ class AnnotationTagSheetTest {
         var saves = 0
         var dismissed = false
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", darkTheme = false) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = false) {
                 CompositionLocalProvider(LocalMotionEnabled provides false) {
                     AnnotationTagSheet(listOf("Alpha"), listOf("Alpha"), {
                         saves++
@@ -76,7 +76,7 @@ class AnnotationTagSheetTest {
     @Config(qualifiers = "en-w360dp-h800dp-mdpi")
     fun shortTagListWrapsContentAndKeepsMoreButtonsComfortableToTap() {
         compose.setContent {
-            EBookReaderTheme(appTheme = "liquid_glass", darkTheme = false) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "liquid_glass", darkTheme = false) {
                 CompositionLocalProvider(LocalAppTheme provides "liquid_glass",
                     LocalMotionEnabled provides false) {
                     AnnotationTagSheet(emptyList(), listOf("Alpha", "Beta"), {}, {}, onRename = { _, _ -> })
@@ -95,7 +95,7 @@ class AnnotationTagSheetTest {
         var saved: List<String>? = null
         val tags = (1..20).map { "Reading tag %02d with a very long descriptive name".format(it) }
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", darkTheme = false) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = false) {
                 CompositionLocalProvider(LocalDensity provides Density(1f, 1.5f)) {
                     AnnotationTagSheet(listOf(tags.first()), tags, { saved = it }, {})
                 }
@@ -115,7 +115,7 @@ class AnnotationTagSheetTest {
         var saves = 0
         var dismissed = false
         compose.setContent {
-            EBookReaderTheme(appTheme = "liquid_glass", darkTheme = true) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "liquid_glass", darkTheme = true) {
                 CompositionLocalProvider(LocalDensity provides Density(1f, 1.3f),
                     LocalAppTheme provides "liquid_glass",
                     LocalLiquidGlassCapability provides LiquidGlassCapability(true, false),
@@ -136,7 +136,7 @@ class AnnotationTagSheetTest {
         val tags = (1..500).map { "Tag %03d".format(it) }
         var saved: List<String>? = null
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", darkTheme = false) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = false) {
                 CompositionLocalProvider(LocalMotionEnabled provides false) {
                     AnnotationTagSheet(emptyList(), tags, { saved = it }, {})
                 }
@@ -157,7 +157,7 @@ class AnnotationTagSheetTest {
         val tags = (1..500).map { "Note tag $it" }
         var edits = 0
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", darkTheme = false) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = false) {
                 AnnotationTagChips(tags, onEdit = { edits++ })
             }
         }
@@ -175,7 +175,7 @@ class AnnotationTagSheetTest {
         var removed: String? = null
         var saved: List<String>? = null
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", darkTheme = false) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = false) {
                 AnnotationTagSheet(listOf("Alpha"), available.value, { saved = it }, {},
                     onRename = { old, next -> rename = old to next; available.value = listOf(next) },
                     onDelete = { removed = it; available.value = emptyList() })

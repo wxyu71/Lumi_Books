@@ -34,7 +34,7 @@ class BookshelfTagSectionHeadingTest {
 
     private fun assertDirectBookTagRoute(compact: Boolean) {
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
                 BookshelfTagSectionHeading(compact = compact)
             }
         }

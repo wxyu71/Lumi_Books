@@ -17,6 +17,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.huangder.lumibooks.R
 import com.huangder.lumibooks.ui.theme.EBookReaderTheme
 import java.io.File
 import org.junit.Rule
@@ -41,7 +42,7 @@ class ReaderThemeSettingsRenderTest {
         val mask = mutableStateOf(0f)
         compose.setContent {
             view = LocalView.current
-            EBookReaderTheme(appTheme = theme, darkTheme = dark) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = theme, darkTheme = dark) {
                 Box(Modifier.fillMaxSize().testTag("reader-preview-root")) {
                     Column(Modifier.fillMaxSize()
                         .background(if (dark) Color(0xFF17191D) else Color(0xFFF7F4ED))
@@ -114,4 +115,48 @@ class ReaderThemeSettingsRenderTest {
 
     @Test fun light() = render("lumi")
     @Test fun dark() = render("lumi", dark = true)
+
+    @Test fun bookLayoutWeightFollowsReaderNightModeEvenInALightApp() {
+        val night = mutableStateOf(true)
+        val editing = mutableStateOf(false)
+        val lightWeight = mutableStateOf(400f)
+        val darkWeight = mutableStateOf(550f)
+        compose.setContent {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = false) {
+                val weight = if (editing.value) darkWeight else lightWeight
+                ThemeSettingsSheet(visible = true, currentFontSize = 20f,
+                    currentTheme = "publisher", isAppDark = false, supportsBookLayout = true,
+                    currentRenderMode = com.huangder.lumibooks.util.epub.EpubRenderMode.BOOK_LAYOUT,
+                    nightDisplay = night.value, editingDark = editing.value,
+                    onModeChange = { editing.value = it },
+                    currentBodyFontWeight = weight.value, onBodyFontWeightChange = { weight.value = it },
+                    onFontSizeChange = {}, onThemeChange = {}, onOpenAdvanced = {}, onDismiss = {})
+            }
+        }
+        compose.runOnIdle { org.junit.Assert.assertTrue(editing.value) }
+        compose.onNodeWithTag("reader-font-weight-slider").performTouchInput {
+            swipe(center, centerRight - Offset(12f, 0f))
+        }
+        compose.runOnIdle {
+            org.junit.Assert.assertTrue(darkWeight.value > 550f)
+            org.junit.Assert.assertEquals(400f, lightWeight.value, 0f)
+            night.value = false
+        }
+        compose.runOnIdle { org.junit.Assert.assertFalse(editing.value) }
+    }
+
+    @Test fun epubOffersOnlyTheTwoLayoutChoices() {
+        compose.setContent {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = false) {
+                ThemeSettingsSheet(visible = true, currentFontSize = 20f,
+                    currentTheme = "day", isAppDark = false, supportsBookLayout = true,
+                    currentRenderMode = com.huangder.lumibooks.util.epub.EpubRenderMode.BOOK_LAYOUT,
+                    onFontSizeChange = {}, onThemeChange = {}, onOpenAdvanced = {}, onDismiss = {})
+            }
+        }
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        compose.onNodeWithText(app.getString(R.string.epub_book_layout)).assertExists()
+        compose.onNodeWithText(app.getString(R.string.epub_reader_layout)).assertExists()
+        compose.onNodeWithTag("epub-renderer-status").assertDoesNotExist()
+    }
 }

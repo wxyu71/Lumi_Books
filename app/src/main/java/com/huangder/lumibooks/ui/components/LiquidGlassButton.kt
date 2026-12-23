@@ -51,10 +51,12 @@ fun LiquidGlassButton(
     val verticalPadding = if (compact) 4.dp else 6.dp
 
     if (!isLiquidGlass) {
+        val press = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
         TextButton(
+            interactionSource = press,
             onClick = onClick,
             enabled = enabled,
-            modifier = modifier.heightIn(min = minHeight).widthIn(min = minWidth),
+            modifier = modifier.lumiPress(press).heightIn(min = minHeight).widthIn(min = minWidth),
             contentPadding = PaddingValues(horizontal = horizontalPadding, vertical = verticalPadding),
             shape = shape,
             colors = ButtonDefaults.textButtonColors(
@@ -68,16 +70,23 @@ fun LiquidGlassButton(
         return
     }
 
+    // Card and gray fills are solid-theme defaults. Keep explicit foreground
+    // contrast and semantic colors intact when switching to floating glass.
+    val neutral = (tintedColor == AppColors.CardBg || tintedColor == AppColors.BgGray) &&
+        (contentColor == AppColors.TextPrimary || contentColor == AppColors.TextSecondary ||
+            contentColor == AppColors.Destructive)
+    val glassTint = tintedColor.takeUnless { neutral }
     LiquidGlassSurface(
+        floatingGlass = FloatingGlass.Filter,
         controlEdge = true,
         shape = shape,
-        fallbackColor = tintedColor ?: AppColors.CardBg,
-        contentScrimColor = if (tintedColor == null) {
+        fallbackColor = glassTint ?: AppColors.CardBg,
+        contentScrimColor = if (glassTint == null) {
             AppColors.CardBg.copy(alpha = 0.24f)
         } else {
             Color.Transparent
         },
-        tintColor = tintedColor,
+        tintColor = glassTint,
         enabled = enabled,
         onClick = onClick,
         decorationModifier = decorationModifier ?: Modifier,
@@ -117,7 +126,7 @@ fun LiquidGlassTextButton(
         prominentShadow = prominentShadow,
         contentColor = contentColor
     ) {
-        Text(
+        LumiMorphText(
             text = text,
             color = contentColor,
             fontSize = AppType.BodySmall,

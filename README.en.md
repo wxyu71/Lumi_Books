@@ -8,7 +8,7 @@
 
 **Keep your reading to yourself.**
 
-[![Version](https://img.shields.io/badge/version-2.3.12--beta.1-coral)](https://github.com/wxyu71/Lumi_Books/releases)
+[![GitHub Release](https://img.shields.io/github/v/release/wxyu71/Lumi_Books?include_prereleases)](https://github.com/wxyu71/Lumi_Books/releases)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
 [![Android](https://img.shields.io/badge/Android-8.0%2B-blue)](https://developer.android.com)
 
@@ -94,13 +94,13 @@ Lumi is a local e-book reader for Android. Books and reading data are stored on 
 
 ## Download
 
-Signed Community Beta APKs and `SHA256SUMS.txt` are published as **Pre-releases** at [this fork's GitHub Releases](https://github.com/wxyu71/Lumi_Books/releases). There is no publicly downloadable official Community Beta until its verified release workflow succeeds. Do not install an upstream or mirror APK as a Community Beta.
+Signed Community Beta APKs and `SHA256SUMS.txt` are published as **Pre-releases** at [this fork's GitHub Releases](https://github.com/wxyu71/Lumi_Books/releases). Unpublished candidates are CI artifacts, not public releases. Do not install an upstream or mirror APK as a Community Beta.
 
 **Signing and upgrades:** Community Betas use one persistent signing key, allowing in-place upgrades with increasing `versionCode`. When switching from an older debug or temporary-signed build, back up data before uninstalling it and installing the fixed-key release.
 
 ## Community Beta
 
-This is an independent, unofficial OSS fork (`io.github.wxyu71.lumibooks`, `2.3.12-beta.1`). It includes community tags, opt-in local reading journal and TXT/Markdown exports without private Premium features. See [COMMUNITY.md](COMMUNITY.md).
+This is an independent, unofficial OSS fork (`io.github.wxyu71.lumibooks`). It includes community tags, opt-in local reading journal and TXT/Markdown exports without private Premium features. See [COMMUNITY.md](COMMUNITY.md).
 
 ## License
 

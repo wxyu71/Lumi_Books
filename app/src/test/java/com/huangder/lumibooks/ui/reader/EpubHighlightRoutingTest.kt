@@ -1,6 +1,9 @@
 package com.huangder.lumibooks.ui.reader
 
 import com.huangder.lumibooks.domain.model.Note
+import com.huangder.lumibooks.ui.reader.engine.ReaderAnnotationStyle
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -8,13 +11,22 @@ import org.junit.Test
 
 class EpubHighlightRoutingTest {
     @Test
-    fun styledNotesUseWebViewWhilePlainNotesKeepNativeRendering() {
-        val styled = note().copy(styleSnapshotJson = """{"fontType":"kaiti"}""")
-        assertFalse(nativeEpubDecorationsSupported(listOf(styled), 0))
-        assertTrue(nativeEpubDecorationsSupported(listOf(note()), 0))
-        assertTrue(nativeEpubDecorationsSupported(listOf(styled.copy(isStale = true)), 0))
-        assertTrue(nativeEpubDecorationsSupported(listOf(styled), 1))
-        assertTrue(nativeEpubDecorationsSupported(emptyList(), 0))
+    fun reusesCommandsAcrossPageTurnsAndInvalidatesChanges() {
+        val cache = EpubHighlightCommands()
+        val notes = mutableListOf(note().copy(styleSnapshotJson = """{"fontType":"serif"}"""))
+        val fonts = mutableMapOf("serif" to EpubRuleFont("first.ttf"))
+        val style = ReaderAnnotationStyle()
+        val first = cache.script(notes, fonts, style)
+        assertSame(first, cache.script(notes.toList(), fonts.toMap(), style.copy()))
+        fonts["serif"] = EpubRuleFont("second.ttf")
+        val updated = cache.script(notes, fonts, style)
+        assertTrue(updated.contains("second.ttf"))
+        assertNotSame(updated, cache.script(notes, fonts, style.copy(highlightHeightDp = 2f)))
+        notes.clear()
+        val empty = cache.script(notes, fonts, style)
+        assertTrue(empty.contains("setHighlights([],"))
+        cache.clear()
+        assertNotSame(empty, cache.script(notes, fonts, style))
     }
 
     @Test

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tts_pause_duration">间隔时长</string>
+    <string name="tts_pause_standard">标准</string>
+    <string name="tts_pause_long">长</string>
+    <string name="tts_pause_short">短</string>
+    <string name="tts_pause_very_short">极短</string>
+</resources>

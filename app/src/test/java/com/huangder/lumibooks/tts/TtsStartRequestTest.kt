@@ -99,16 +99,20 @@ class TtsStartRequestTest {
 
     private class Settings(position: TtsListeningPosition?) : TtsSettingsStore {
         override suspend fun saveBookPositionUse(bookId: String, use: com.huangder.lumibooks.domain.model.BookPositionUse) = Unit
+        override val ttsPauseDuration = flowOf(TtsPauseDuration.STANDARD)
+        override suspend fun saveTtsPauseDuration(duration: TtsPauseDuration) = Unit
         override val ttsProsodySettings = flowOf(TtsProsodySettings())
         override val ttsProviderSelection = flowOf(TtsProviderSelection.SystemDefault)
         override val externalTtsSettings = flowOf(ExternalTtsSettings())
         override val ttsStartChoice = MutableStateFlow<TtsStartChoice?>(null)
+        override val resumableTtsBookId = flowOf<String?>(null)
         private val listening = MutableStateFlow(position)
         var legacyPosition: ExternalTtsResumePosition? = null
         override fun ttsListeningPosition(bookId: String) = listening
         override fun externalTtsResumePosition(bookId: String) = flowOf(legacyPosition)
         override suspend fun saveTtsStartChoice(choice: TtsStartChoice?) { ttsStartChoice.value = choice }
         override suspend fun saveTtsListeningPosition(position: TtsListeningPosition) { listening.value = position }
+        override suspend fun saveResumableTtsSession(position: TtsListeningPosition?) = Unit
         override suspend fun saveTtsProsodySettings(settings: TtsProsodySettings) = Unit
         override suspend fun saveTtsProviderSelection(selection: TtsProviderSelection) = Unit
         override suspend fun saveExternalTtsResumePosition(position: ExternalTtsResumePosition) = Unit

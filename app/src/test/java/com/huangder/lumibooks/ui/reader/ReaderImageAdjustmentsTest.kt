@@ -13,10 +13,12 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.LooperMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
+@LooperMode(LooperMode.Mode.INSTRUMENTATION_TEST)
 class ReaderImageAdjustmentsTest {
     private fun edgeBitmap(): Bitmap = Bitmap.createBitmap(5, 3, Bitmap.Config.ARGB_8888).apply {
         for (y in 0..2) for (x in 0..4) {
@@ -147,6 +149,43 @@ class ReaderImageAdjustmentsTest {
             } while (Color.red(frame.getPixel(1, 1)) >= 80 && System.nanoTime() < deadline)
             assertTrue("real edge pixels replace the placeholder", Color.red(frame.getPixel(1, 1)) < 80)
             assertEquals("source pixels remain intact", 80, Color.red(pixels.getPixel(1, 1)))
+        } finally { scope.cancel(); frame.recycle() }
+    }
+
+    @Test fun galleryDefersIOAndSharesOneDecodeAcrossDisplayAndSharpening() {
+        val reads = java.util.concurrent.atomic.AtomicInteger()
+        val pixels = edgeBitmap()
+        val source = object : android.graphics.drawable.Drawable(),
+            com.huangder.lumibooks.util.parser.ReaderImagePixelSource {
+            override fun acquireReaderBitmap(): Bitmap {
+                check(android.os.Looper.myLooper() != android.os.Looper.getMainLooper())
+                reads.incrementAndGet()
+                return pixels
+            }
+            override fun draw(canvas: Canvas) = error("No ZIP reads from draw")
+            override fun setAlpha(alpha: Int) = Unit
+            override fun setColorFilter(filter: ColorFilter?) = Unit
+            @Deprecated("Deprecated in Java") override fun getOpacity() = PixelFormat.OPAQUE
+        }.apply { setBounds(0, 0, 5, 3) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val drawable = AdjustedReaderDrawable(source)
+        val frame = Bitmap.createBitmap(5, 3, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(frame)
+        try {
+            repeat(2) { pass ->
+                drawable.update(ReaderImageAdjustments(sharpen = 1f), scope, eager = false) {}
+                assertEquals(pass, reads.get())
+                frame.eraseColor(Color.WHITE)
+                val deadline = System.nanoTime() + 5_000_000_000L
+                do {
+                    drawable.draw(canvas)
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    Thread.sleep(8)
+                } while (Color.red(frame.getPixel(1, 1)) >= 80 && System.nanoTime() < deadline)
+                assertTrue(Color.red(frame.getPixel(1, 1)) < 80)
+                assertEquals(pass + 1, reads.get())
+                drawable.releasePixels()
+            }
         } finally { scope.cancel(); frame.recycle() }
     }
 

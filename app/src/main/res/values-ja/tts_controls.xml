@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tts_highlight_style">ハイライトのスタイル</string>
+    <string name="tts_highlight_text">文字のハイライト</string>
+    <string name="tts_highlight_line_band">行のハイライト</string>
+    <string name="home_bar_expand">ナビゲーションバーを展開</string>
+    <string name="listening_mini_player_desc">聴いています：%1$s</string>
+    <string name="tts_pause_duration">間隔の長さ</string>
+    <string name="tts_pause_standard">標準</string>
+    <string name="tts_pause_long">長い</string>
+    <string name="tts_pause_short">短い</string>
+    <string name="tts_pause_very_short">非常に短い</string>
+</resources>

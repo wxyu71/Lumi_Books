@@ -46,9 +46,10 @@ class ReadingJournalRecorder @Inject constructor(
     private val settings: ReadingJournalSettings,
     private val identity: SyncIdentityStore
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
     private val mutex = Mutex()
     private val openSessions = mutableMapOf<Boolean, ReadingJournalEventEntity>()
+    private var openSessionsConsentEpoch = 0L
     private val started = AtomicBoolean(false)
     private var deviceId: String? = null
 
@@ -56,7 +57,14 @@ class ReadingJournalRecorder @Inject constructor(
     private var state = ReadingJournalState()
 
     init {
-        scope.launch { settings.state.collect { state = it } }
+        scope.launch {
+            settings.state.collect { updated ->
+                mutex.withLock {
+                    if (!updated.enabled || updated.enabledAt != state.enabledAt) openSessions.clear()
+                    state = updated
+                }
+            }
+        }
     }
 
     /** Starts milestone detection and the daily retention cleanup. Safe to call repeatedly. */
@@ -104,6 +112,10 @@ class ReadingJournalRecorder @Inject constructor(
                             now = System.currentTimeMillis()
                         )
                     ) return@withLock
+                    if (openSessionsConsentEpoch != consentEpoch) {
+                        openSessions.clear()
+                        openSessionsConsentEpoch = consentEpoch
+                    }
                     if (readingMs > 0) appendSession(bookId, false, startTime, endTime, readingMs)
                     if (listeningMs > 0) appendSession(bookId, true, startTime, endTime, listeningMs)
                 }
@@ -112,12 +124,14 @@ class ReadingJournalRecorder @Inject constructor(
     }
 
     private suspend fun appendSession(bookId: String, listening: Boolean, start: Long, end: Long, duration: Long) {
-        // Re-read so a cleanup, restore or "delete all" since the last write starts a fresh row.
-        val open = openSessions[listening]?.let { dao.getById(it.id) }
+        // Pending short sessions exist only in memory. Re-read saved rows after cleanup or restore.
+        val open = openSessions[listening]?.let {
+            if (JournalSessionMerger.shouldPersist(it)) dao.getById(it.id) else it
+        }
         val next = JournalSessionMerger.extend(
             open, bookId, listening, start, end, duration, deviceId(), { UUID.randomUUID().toString() }
         )
-        dao.upsert(next)
+        if (JournalSessionMerger.shouldPersist(next)) dao.upsert(next)
         openSessions[listening] = next
     }
 

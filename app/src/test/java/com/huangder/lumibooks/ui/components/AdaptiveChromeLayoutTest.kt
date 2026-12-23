@@ -35,7 +35,7 @@ class AdaptiveChromeLayoutTest {
 
     @Composable
     private fun Themed(appTheme: String, content: @Composable () -> Unit) {
-        EBookReaderTheme(appTheme = appTheme, darkTheme = false) {
+        EBookReaderTheme(cardOutlinesEnabled = false, appTheme = appTheme, darkTheme = false) {
             CompositionLocalProvider(
                 LocalAppTheme provides appTheme,
                 LocalLiquidGlassCapability provides LiquidGlassCapability(true, false),

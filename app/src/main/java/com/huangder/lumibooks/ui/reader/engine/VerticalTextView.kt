@@ -1,6 +1,7 @@
 package com.huangder.lumibooks.ui.reader.engine
 import com.huangder.lumibooks.domain.model.LongPressSelectionRange
 import com.huangder.lumibooks.domain.model.selectionRangeAt
+import com.huangder.lumibooks.tts.TtsHighlightStyle
 
 import android.content.Context
 import android.graphics.Canvas
@@ -38,7 +39,6 @@ internal class VerticalTextView(context: Context) : View(context) {
     private var text: Spannable? = null
     private var geometry: VerticalPageGeometry? = null
     private var chapterStartOffset: Int = 0
-    private var ttsHighlight: Triple<Int, Int, Int>? = null
     private var draggingStartHandle = false
     private var draggingEndHandle = false
 
@@ -86,18 +86,6 @@ internal class VerticalTextView(context: Context) : View(context) {
         invalidate()
     }
 
-    fun setTtsHighlight(start: Int, end: Int, color: Int) {
-        if (ttsHighlight?.first == start && ttsHighlight?.second == end && ttsHighlight?.third == color) return
-        ttsHighlight = Triple(start, end, color)
-        invalidate()
-    }
-
-    fun clearTtsHighlight() {
-        if (ttsHighlight == null) return
-        ttsHighlight = null
-        invalidate()
-    }
-
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val spannable = text ?: return
@@ -116,6 +104,7 @@ internal class VerticalTextView(context: Context) : View(context) {
         drawVerticalUnderlines(canvas, spannable, page)
         noteMarkers = collectNoteMarkers(spannable, page)
         noteMarkers.forEach { ReaderNoteMarkers.draw(canvas, it.rect, defaultTextColor) }
+        drawTtsHighlightBackground(canvas, spannable, page, foreground = true)
         drawSelection(canvas, spannable, page)
         canvas.restoreToCount(save)
     }
@@ -173,41 +162,36 @@ internal class VerticalTextView(context: Context) : View(context) {
         resetPaint()
     }
 
-    private fun drawTtsHighlightBackground(canvas: Canvas, spannable: Spannable, page: VerticalPageGeometry) {
-        val tts = ttsHighlight ?: return
-        val start = tts.first.coerceIn(0, spannable.length)
-        val end = tts.second.coerceIn(start, spannable.length)
+    private fun drawTtsHighlightBackground(canvas: Canvas, spannable: Spannable, page: VerticalPageGeometry, foreground: Boolean = false) {
+        val span = spannable.getSpans(0, spannable.length, TtsSentenceHighlightSpan::class.java).firstOrNull() ?: return
+        if (foreground && !span.appearance.style.focus) return
+        val start = chapterStartOffset + spannable.getSpanStart(span)
+        val end = chapterStartOffset + spannable.getSpanEnd(span)
         if (start >= end) return
         val density = resources.displayMetrics.density
-        val gap = 1.5f * density
-        val radius = 12f * density
-        var minLeft = Float.MAX_VALUE
-        var minTop = Float.MAX_VALUE
-        var maxRight = Float.MIN_VALUE
-        var maxBottom = Float.MIN_VALUE
-        var found = false
+        val bounds = RectF()
         page.glyphs.forEach { glyph ->
-            val localStart = glyph.startOffset - chapterStartOffset
-            val localEnd = glyph.endOffset - chapterStartOffset
-            if (localEnd > start && localStart < end) {
-                found = true
-                minLeft = minOf(minLeft, glyph.bounds.left)
-                minTop = minOf(minTop, glyph.bounds.top)
-                maxRight = maxOf(maxRight, glyph.bounds.right)
-                maxBottom = maxOf(maxBottom, glyph.bounds.bottom)
+            if (glyph.endOffset > start && glyph.startOffset < end) {
+                bounds.union(glyph.bounds.left, glyph.bounds.top, glyph.bounds.right, glyph.bounds.bottom)
             }
         }
-        if (!found) return
-        minTop += gap
-        maxBottom -= gap
-        if (maxBottom <= minTop) return
+        if (bounds.isEmpty) return
+        if (foreground) return drawListeningFocus(canvas, bounds, span.appearance.shade, vertical = true)
+        if (span.appearance.style.lineBand) {
+            bounds.inset(0f, -6f * density)
+            drawReaderGuideBand(canvas, bounds, density, span.appearance.color)
+            return
+        }
+        val gap = 1.5f * density
+        val inlinePadding = 3f * density
+        bounds.set(bounds.left + gap, (bounds.top - inlinePadding).coerceAtLeast(0f),
+            bounds.right - gap, (bounds.bottom + inlinePadding).coerceAtMost(page.height))
+        if (bounds.isEmpty) return
         val oldColor = paint.color
         paint.style = Paint.Style.FILL
-        paint.color = tts.third
-        canvas.drawRoundRect(
-            android.graphics.RectF(minLeft, minTop, maxRight, maxBottom),
-            radius, radius, paint
-        )
+        paint.color = span.appearance.color
+        val radius = minOf(6f * density, bounds.width() / 2f, bounds.height() / 2f)
+        canvas.drawRoundRect(bounds, radius, radius, paint)
         paint.color = oldColor
     }
 
@@ -220,6 +204,7 @@ internal class VerticalTextView(context: Context) : View(context) {
             val columnIndex: Int,
             val color: Int,
             val styled: Boolean,
+            val frame: Boolean,
             var lastOffset: Int,
             var left: Float,
             var top: Float,
@@ -237,10 +222,11 @@ internal class VerticalTextView(context: Context) : View(context) {
             // 只有笔记/规则高亮（且没有被搜索高亮覆盖）才套用用户几何参数。
             val styled = spannable.getSpans(localStart, localEnd, ReaderSearchHighlightSpan::class.java).isEmpty() &&
                 spannable.getSpans(localStart, localEnd, ReaderHighlightSpan::class.java).isNotEmpty()
+            val frame = styled && spannable.getSpans(localStart, localEnd, ReaderHighlightSpan::class.java).any { it.frame }
             val current = runs.lastOrNull()
             if (
                 current != null && current.columnIndex == glyph.columnIndex &&
-                current.color == color && current.styled == styled && current.lastOffset == glyph.startOffset
+                current.frame == frame && current.color == color && current.styled == styled && current.lastOffset == glyph.startOffset
             ) {
                 current.lastOffset = glyph.endOffset
                 current.left = minOf(current.left, glyph.bounds.left)
@@ -251,7 +237,7 @@ internal class VerticalTextView(context: Context) : View(context) {
                 runs += Run(
                     columnIndex = glyph.columnIndex,
                     color = color,
-                    styled = styled,
+                    styled = styled, frame = frame,
                     lastOffset = glyph.endOffset,
                     left = glyph.bounds.left,
                     top = glyph.bounds.top,
@@ -278,6 +264,10 @@ internal class VerticalTextView(context: Context) : View(context) {
                 (run.bottom + inline).coerceAtMost(page.height)
             )
             if (bounds.width() <= 0f || bounds.height() <= 0f) return@forEach
+            if (run.frame) {
+                drawNoteFrame(canvas, bounds, run.color, density)
+                return@forEach
+            }
             paint.color = run.color
             val radius = minOf(maxRadius, bounds.width() / 2f, bounds.height() / 2f)
             canvas.drawRoundRect(bounds, radius, radius, paint)

@@ -207,7 +207,6 @@ fun HiddenLibraryScreen(
                         books = books,
                         tagNamesByBook = emptyMap(),
                         isLoading = uiState.isLoading,
-                        playEntranceAnimation = false,
                         deletingBookIds = leavingIds,
                         isEditing = isEditing,
                         selectedBookIds = selectedIds,
@@ -279,7 +278,10 @@ fun HiddenLibraryScreen(
             onDismiss = { pendingDelete = emptyList() },
             onDelete = { mode ->
                 pendingDelete = emptyList()
-                delete(targets, mode)
+                // Removing only the cloud copy keeps the books here, so nothing fades out.
+                if (mode == com.huangder.lumibooks.domain.model.BookDeleteMode.CLOUD_ONLY) {
+                    viewModel.deleteBooks(targets, mode)
+                } else delete(targets, mode)
             }
         )
     }

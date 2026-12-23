@@ -28,12 +28,12 @@ Base64 只是编码，不是加密。不要把原始密钥、Base64 或密码提
 
 ## 发布工作流的权限边界
 
-Beta 发布不再二次构建 APK。主 CI 的 P3 `release` job 在 JVM、Lint 通过后构建唯一的 unsigned universal Release APK，用 `aapt` 核对包名/版本，并在同一 Actions run 中上传名为 `lumi-community-unsigned-release` 的 1 天不可变 artifact。
+Beta 发布不再二次构建 APK。主 CI 的 P3 `release` job 在静态分析通过后与其他验证任务并行构建arm64-v8a 和 armeabi-v7a 两个 unsigned Release APK，用 `aapt` 核对包名、版本及各自 ABI，并在同一 Actions run 中上传名为 `lumi-community-unsigned-release` 的 1 天不可变 artifact。
 
 完整 gate（包括 API 33/35 emulator）通过后，caller 才调用 `.github/workflows/android-release.yml`：
 
 1. **Verify gated Release artifact**：`contents: read` + `actions: read`，没有签名 Secrets。它检出同一 `github.sha`，确认仍是最新 `main`、版本/Tag 可发布，然后下载同一 run 的 P3 artifact。
-2. **Sign and create GitHub Pre-release**：只有 verify 成功且确实需要发布时才运行。它再次下载同一个不可变 artifact，才读取固定签名 Secrets，执行 `zipalign` / `apksigner`、验证 APK 元数据并生成 `SHA256SUMS.txt`，最后使用 `contents: write` 创建 Tag 和 Pre-release。
+2. **Sign and create GitHub Pre-release**：只有 verify 成功且确实需要发布时才运行。它再次下载同一个不可变 artifact，才读取固定签名 Secrets，执行 `zipalign` / `apksigner`、验证两个 APK 的元数据、ABI 和一致的签名证书并生成 `SHA256SUMS.txt`，最后使用 `contents: write` 创建 Tag 和 Pre-release。
 
 reusable release workflow **完全不运行 Gradle**；最终被签名的就是完整主 CI 已经构建、验证并通过后续 gate 的 Release artifact。
 
@@ -45,7 +45,7 @@ reusable release workflow **完全不运行 Gradle**；最终被签名的就是�
 - `app/src/main/assets/changelog.md` 只描述本次可见变化，且没有 Premium/上游付费营销；
 - 两个固定签名 Secrets 已配置，原始 PKCS12 已离线备份；
 - 当前 PR 的编译、JVM/Robolectric、Lint、Debug/Diagnostic/Release 和 API 33/35 emulator 全部通过；
-- 首次从 Debug/临时签名包迁移的设备已备份数据，明确需要卸载旧签名版本后再安装 Beta1。
+- 首次从 Debug/临时签名包迁移的设备已备份数据，明确需要卸载旧签名版本后再安装固定签名版。
 
 **手动实机验证在 Beta 发布后进行。** 使用已签名的公开 APK 检查安装升级、实际设备手势和视觉表现；未完成这些手动检查不阻塞 Beta 发布，也不能记为通过。编译、JVM/Robolectric、Lint、各 APK 构建、API 33/35 模拟器与固定签名仍是发布门槛。
 
@@ -55,7 +55,8 @@ reusable release workflow **完全不运行 Gradle**；最终被签名的就是�
 
 最终 Release 包含：
 
-- `Lumi-Community-vX.Y.Z-beta.N-universal.apk`
+- `Lumi-Community-vX.Y.Z-beta.N-arm64-v8a.apk`
+- `Lumi-Community-vX.Y.Z-beta.N-armeabi-v7a.apk`
 - `SHA256SUMS.txt`
 
 相同 applicationId、相同固定签名且更高 `versionCode` 的后续 Beta 通常可直接覆盖升级。Debug 或旧临时密钥签名包与固定 Community Beta 签名不兼容。

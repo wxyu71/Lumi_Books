@@ -126,6 +126,14 @@ fun BookNotesScreen(
     var selectedTab by rememberSaveable(initialTab) {
         mutableIntStateOf(initialTab.coerceIn(0, 3))
     }
+    var savingFile by remember { mutableStateOf(false) }
+    var savedFile by remember { mutableStateOf(false) }
+    LaunchedEffect(savedFile) {
+        if (savedFile) {
+            kotlinx.coroutines.delay(1500)
+            savedFile = false
+        }
+    }
     var pendingExportText by remember { mutableStateOf<String?>(null) }
     var showExportFormat by remember { mutableStateOf(false) }
     var editingBookmarkRemark by remember { mutableStateOf<Bookmark?>(null) }
@@ -153,6 +161,8 @@ fun BookNotesScreen(
         val exportText = pendingExportText
         pendingExportText = null
         if (uri != null && exportText != null) {
+            savingFile = true
+            savedFile = false
             scope.launch {
                 val result = withContext(Dispatchers.IO) {
                     runCatching {
@@ -161,6 +171,8 @@ fun BookNotesScreen(
                         output.bufferedWriter(Charsets.UTF_8).use { writer -> writer.write(exportText) }
                     }
                 }
+                savingFile = false
+                savedFile = result.isSuccess
                 Toast.makeText(context,
                     if (result.isSuccess) R.string.export_bookmarks_success else R.string.export_bookmarks_failed,
                     Toast.LENGTH_SHORT).show()
@@ -331,7 +343,8 @@ fun BookNotesScreen(
         ) {
             ExportBookmarksButton(
                 isLiquidGlass = isLiquidGlass,
-                isExporting = uiState.isExporting,
+                isExporting = uiState.isExporting || savingFile,
+                saved = savedFile,
                 enabled = uiState.book?.isHidden == false &&
                     com.huangder.lumibooks.edition.canOpenBookNotesExport(
                         uiState.bookmarks.isNotEmpty() || uiState.notes.isNotEmpty()
@@ -390,7 +403,6 @@ fun BookNotesScreen(
             onDismiss = { editingBookmarkRemark = null; bookmarkRemarkText = "" },
             title = stringResource(R.string.bookmark_remark_title),
             placeholder = stringResource(R.string.bookmark_remark_placeholder),
-            footer = stringResource(R.string.bookmark_remark_setting_hint)
         )
         editingNoteTags?.let { note ->
             AnnotationTagSheet(
@@ -441,7 +453,7 @@ internal fun SegmentedTabBar(
             trackPadding = 2.dp,
             backdrop = backdrop
         ) { index, isSelected ->
-            Text(
+            com.huangder.lumibooks.ui.components.LumiMorphText(
                 text = tabs[index],
                 fontSize = labelFontSize,
                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
@@ -640,6 +652,7 @@ internal fun HighlightNoteItem(
                 Text(stringResource(R.string.markdown_original_changed), fontSize = AppType.Caption, color = AppColors.Accent)
             }
             // 笔记内容（如果有）
+            com.huangder.lumibooks.ui.reader.NotePhotoStrip(note.photos)
             if (note.note.isNotBlank()) {
                 Spacer(Modifier.height(AppSpace.sm))
                 Text(
@@ -749,6 +762,7 @@ internal fun BookmarkItem(
 private fun ExportBookmarksButton(
     isLiquidGlass: Boolean,
     isExporting: Boolean,
+    saved: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -762,6 +776,13 @@ private fun ExportBookmarksButton(
                 color = Color.White,
                 strokeWidth = 2.4.dp
             )
+        } else if (saved) {
+            val mark = remember { androidx.compose.animation.core.Animatable(0f) }
+            val motion = LocalMotionEnabled.current
+            LaunchedEffect(motion) {
+                if (motion) mark.animateTo(1f, tween(200)) else mark.snapTo(1f)
+            }
+            com.huangder.lumibooks.ui.components.DrawnCheck(Color.White, 22.dp, mark.value)
         } else {
             ControlIcon(
                 imageVector = AppIcons.DownloadSimple,

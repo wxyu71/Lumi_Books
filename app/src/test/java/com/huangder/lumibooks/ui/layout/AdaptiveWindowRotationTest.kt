@@ -47,7 +47,7 @@ class AdaptiveWindowRotationTest {
                 screenHeightDp = 800
             }
             CompositionLocalProvider(LocalConfiguration provides staleConfig, LocalWindowInfo provides staleWindow) {
-                EBookReaderTheme(appTheme = "lumi", darkTheme = false) {
+                EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = false) {
                     AdaptiveWindowLayout(Modifier.size(frame).testTag("root")) {
                         observed = currentAdaptiveWindowInfo()
                         FloatingTabBar(selectedIndex = 0, onTabSelected = {}, vertical = observed.usesSideChrome)
@@ -87,7 +87,7 @@ class AdaptiveWindowRotationTest {
                 screenHeightDp = 900
             }
             CompositionLocalProvider(LocalConfiguration provides staleConfig, LocalWindowInfo provides window) {
-                EBookReaderTheme(appTheme = "lumi", darkTheme = false) {
+                EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = false) {
                     observed = currentAdaptiveWindowInfo()
                     Box(Modifier.size(window.containerDpSize).testTag("root")) {
                         Box(adaptiveSheetFrame(heightFraction = 0.3f).testTag("sheet"))

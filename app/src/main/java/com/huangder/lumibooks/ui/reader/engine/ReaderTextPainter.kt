@@ -26,10 +26,9 @@ internal fun readerImageTop(layout: Layout, line: Int, span: ImageSpan): Float {
     val isMarker = (span.drawable as? InlineFootnoteMarkerDrawable)?.isInlineFootnoteMarker == true
     val text = layout.text as? Spanned
     if (!isMarker && span.verticalAlignment == DynamicDrawableSpan.ALIGN_BOTTOM && text != null) {
-        val start = text.getSpanStart(span)
-        val end = text.getSpanEnd(span)
+        // Page wrappers may replace the ImageSpan while keeping identical line breaks.
         if ((layout.getLineStart(line) until layout.getLineEnd(line)).all {
-                it in start until end || text[it].isWhitespace()
+                text[it] == '\uFFFC' || text[it].isWhitespace()
             }) {
             return layout.getLineTop(line).toFloat()
         }
@@ -99,10 +98,14 @@ internal class ReaderTextPainter {
              lines: Iterable<Int> = readerVisibleLines(canvas, layout), drawSpanBackgrounds: Boolean = false) {
         val saved = canvas.save()
         canvas.clipRect(-imageBleedLeft.toFloat(), 0f, (layout.width + imageBleedRight).toFloat(), layout.height.toFloat())
+        drawReaderIllustrations(canvas, layout, text)
         for (line in lines) {
             val native = geometry.nativeLine(line)
             if (native != null) {
+                val shift = geometry.imageShift(line)
+                if (shift != 0f) canvas.translate(-shift, 0f)
                 native.draw(canvas)
+                if (shift != 0f) canvas.translate(shift, 0f)
                 continue
             }
             val start = layout.getLineStart(line)
@@ -131,12 +134,20 @@ internal class ReaderTextPainter {
                 if (replacement != null) {
                     val spanStart = text.getSpanStart(replacement)
                     val spanEnd = text.getSpanEnd(replacement).coerceAtMost(end)
+                    if (replacement is ImageSpan && text.getSpans(index, index + 1, ReaderFloat::class.java)
+                            .any { text.getSpanStart(it) == index }) {
+                        index = maxOf(index + 1, spanEnd)
+                        continue
+                    }
                     if (spanStart == index && spanEnd > index) {
                         val paint = readerGlyphPaint(layout.paint, text, index, spanEnd, glyphPaint)
                         val range = geometry.horizontalRange(line, index, spanEnd)
                         if (range != null) {
                             if (replacement is ImageSpan && !frameworkImagePlacement) {
                                 drawImage(canvas, layout, line, replacement, range.left, layout.paint.textSize)
+                            } else if (replacement is ReaderOpeningInset) {
+                                // The shared range already starts at the ink, after the indent.
+                                canvas.drawText(text, index, spanEnd, range.left, baseline, paint)
                             } else {
                                 replacement.draw(canvas, text, index, spanEnd, range.left,
                                     layout.getLineTop(line), baseline.toInt(), layout.getLineBottom(line), paint)
@@ -150,13 +161,14 @@ internal class ReaderTextPainter {
                 var next = if (nextBoundary == BreakIterator.DONE) end else start + nextBoundary
                 // Joining scripts must be painted as a complete style/bidi run, not
                 // once per grapheme (a ligature can cover multiple graphemes).
-                // Latin uses shaped clusters below: drawing a whole word from
-                // Layout's unexpanded selection path bypasses reader justification
-                // and puts its ink at different coordinates from punctuation/touches.
+                // Latin, Greek and Cyrillic use shaped clusters below so their
+                // ink follows the same justified coordinates as punctuation and touch.
                 val script = Character.UnicodeScript.of(Character.codePointAt(text, index))
                 val joining = script != Character.UnicodeScript.HAN &&
                     script != Character.UnicodeScript.COMMON &&
                     script != Character.UnicodeScript.LATIN &&
+                    script != Character.UnicodeScript.GREEK &&
+                    script != Character.UnicodeScript.CYRILLIC &&
                     script != Character.UnicodeScript.HIRAGANA && script != Character.UnicodeScript.KATAKANA &&
                     script != Character.UnicodeScript.HANGUL
                 if (joining) {
@@ -216,7 +228,7 @@ internal class ReaderTextPainter {
                         layout.getSelectionPath(index, next, runPath)
                         runPath.computeBounds(runBounds, true)
                         canvas.drawTextRun(text, index, next, index, next,
-                            runBounds.left,
+                            runBounds.left - geometry.imageShift(line),
                             baseline + paint.baselineShift, rtl, paint)
                     } else if (context != null) {
                         canvas.drawTextRun(lineChars, index - start, next - index,

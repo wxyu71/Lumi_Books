@@ -4,6 +4,9 @@ import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.View
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.cancel
+import org.junit.After
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.graphics.Color
@@ -36,11 +39,32 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ReadingInsightsScreenTest {
     @get:Rule val compose=createComposeRule()
+    private lateinit var model: StatisticsViewModel
+
+    @After fun cancelModelScope() {
+        if (::model.isInitialized) model.viewModelScope.cancel()
+    }
+
+    private fun awaitStatistics(condition: () -> Boolean) {
+        compose.waitUntil(10_000) { compose.runOnIdle(condition) }
+    }
+
+    @Test
+    fun statisticsCanPrepareContentBeforeThePageIsComposed() {
+        model = StatisticsViewModel.forTesting(
+            ReadingInsightsFixtures.repository, ReadingInsightsFixtures.library,
+            flowOf(30), flowOf(ReadingInsightsFixtures.today)
+        )
+
+        compose.runOnIdle { model.prepare() }
+
+        awaitStatistics { model.uiState.value.insights != null && model.uiState.value.charts != null }
+    }
 
     @Test @Config(sdk=[31])
     fun glassStatisticsNeverSamplesTheNavigationLayerContainingIt() {
         val context = RuntimeEnvironment.getApplication()
-        val model = StatisticsViewModel.forTesting(
+        model = StatisticsViewModel.forTesting(
             ReadingInsightsFixtures.repository, ReadingInsightsFixtures.library,
             flowOf(30), flowOf(ReadingInsightsFixtures.today)
         )
@@ -56,15 +80,15 @@ class ReadingInsightsScreenTest {
         lateinit var view: View
         compose.setContent {
             view = LocalView.current
-            EBookReaderTheme(appTheme="liquid_glass", motionPreference=MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme="liquid_glass", motionPreference=MotionPreference.REDUCED) {
                 CompositionLocalProvider(
                     LocalAppTheme provides "liquid_glass",
                     LocalLiquidGlassCapability provides LiquidGlassCapability(true, false),
                     LocalLiquidGlassBackdrop provides parent
-                ) { StatisticsScreen(viewModel=model) }
+                ) { StatisticsScreen(viewModel = model, readingReviewEntry = { _, _ -> }, readingJournalCard = null, vocabularyCard = null) }
             }
         }
-        compose.waitUntil(10_000) { model.uiState.value.insights != null }
+        awaitStatistics { model.uiState.value.insights != null }
         for (scope in listOf(R.string.insights_all, R.string.tab_week, R.string.tab_month, R.string.tab_year)) {
             compose.onNodeWithText(context.getString(scope)).performClick().assertIsSelected()
             compose.waitForIdle()
@@ -81,7 +105,7 @@ class ReadingInsightsScreenTest {
     // supported blur path for software screenshots and verify refraction on-device.
     @Test @Config(sdk=[31]) fun overviewWorksAcrossThemesAndLargeText() {
         val context=RuntimeEnvironment.getApplication()
-        val model=StatisticsViewModel.forTesting(
+        model=StatisticsViewModel.forTesting(
             ReadingInsightsFixtures.repository, ReadingInsightsFixtures.library,
             flowOf(30), flowOf(ReadingInsightsFixtures.today)
         )
@@ -92,11 +116,11 @@ class ReadingInsightsScreenTest {
         lateinit var view:View
         compose.setContent {
             view=LocalView.current
-            EBookReaderTheme(appTheme=theme,darkTheme=dark,eInkMode=eInk,appFontSize=if(large) AppFontSize.EXTRA_LARGE else AppFontSize.STANDARD,motionPreference=MotionPreference.REDUCED) {
-                StatisticsScreen(viewModel=model)
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme=theme,darkTheme=dark,eInkMode=eInk,appFontSize=if(large) AppFontSize.EXTRA_LARGE else AppFontSize.STANDARD,motionPreference=MotionPreference.REDUCED) {
+                StatisticsScreen(viewModel = model, readingReviewEntry = { _, _ -> }, readingJournalCard = null, vocabularyCard = null)
             }
         }
-        compose.waitUntil(10_000) { model.uiState.value.insights!=null }
+        awaitStatistics { model.uiState.value.insights!=null }
         compose.onNodeWithText(context.getString(R.string.insights_all)).assertIsSelected()
         compose.onAllNodes(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Tab)).assertCountEquals(4)
         val output=File("build/reading-insights-qa").apply { mkdirs() }
@@ -117,7 +141,7 @@ class ReadingInsightsScreenTest {
         compose.onNodeWithContentDescription(ReadingInsightsFixtures.today.toString()).assertHasClickAction()
         compose.onNodeWithText(context.getString(R.string.tab_month)).performClick()
         compose.onNodeWithText(context.getString(R.string.tab_month)).assertIsSelected()
-        compose.waitUntil(10_000) { model.uiState.value.selection.scope == StatisticsScope.MONTH && model.uiState.value.insights != null }
+        awaitStatistics { model.uiState.value.selection.scope == StatisticsScope.MONTH && model.uiState.value.insights != null }
         compose.onNodeWithText(context.getString(R.string.insights_overview)).assertExists()
     }
 
@@ -125,15 +149,15 @@ class ReadingInsightsScreenTest {
     @Config(qualifiers="en-w960dp-h480dp-mdpi")
     fun landscapeStatisticsCanNavigateToAnHistoricalPeriod() {
         val context = RuntimeEnvironment.getApplication()
-        val model = StatisticsViewModel.forTesting(
+        model = StatisticsViewModel.forTesting(
             ReadingInsightsFixtures.repository, ReadingInsightsFixtures.library,
             flowOf(30), flowOf(ReadingInsightsFixtures.today)
         )
         lateinit var view: View
         compose.setContent {
             view = LocalView.current
-            EBookReaderTheme(appTheme="lumi", motionPreference=MotionPreference.REDUCED) {
-                StatisticsScreen(viewModel=model)
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme="lumi", motionPreference=MotionPreference.REDUCED) {
+                StatisticsScreen(viewModel = model, readingReviewEntry = { _, _ -> }, readingJournalCard = null, vocabularyCard = null)
             }
         }
         // Flush the initial stateIn/WhileSubscribed collection before reading

@@ -32,7 +32,7 @@ class FullscreenTagOverlayTest {
         var backgroundClicks = 0
         var saves = 0
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
                 FullscreenOverlayHost {
                     Box(Modifier.fillMaxSize()) {
                         if (show) AnnotationTagSheet(emptyList(), listOf("Alpha"),

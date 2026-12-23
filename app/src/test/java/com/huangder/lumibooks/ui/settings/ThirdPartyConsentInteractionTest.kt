@@ -28,7 +28,7 @@ class ThirdPartyConsentInteractionTest {
     @Test fun externalTtsCanBeEnabledImmediatelyAfterExplicitAcknowledgement() {
         var accepts = 0
         compose.setContent {
-            EBookReaderTheme {
+            EBookReaderTheme(cardOutlinesEnabled = false) {
                 ExternalTtsConsentSheet(
                     allowHttp = false,
                     onDismiss = {},
@@ -49,7 +49,7 @@ class ThirdPartyConsentInteractionTest {
     @Test fun mineruCanBeEnabledImmediatelyAfterExplicitAcknowledgement() {
         var accepts = 0
         compose.setContent {
-            EBookReaderTheme {
+            EBookReaderTheme(cardOutlinesEnabled = false) {
                 MineruConsentSheet(
                     onDismiss = {},
                     onAccept = { accepts++ }

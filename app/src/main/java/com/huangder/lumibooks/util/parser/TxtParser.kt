@@ -117,6 +117,7 @@ class TxtParser(private val context: Context? = null) : BookParser {
      * Compatible (third-party dialect) rules. They are only consulted when native detection finds
      * fewer than two headings, so importing them never re-splits books that already worked.
      */
+    var customTocRules: List<TxtTocRule> = emptyList()
     var thirdPartyTocRules: List<TxtTocRule> = emptyList()
     /**
      * Salt folded into the automatic index namespace. It changes when the installed compatible
@@ -217,6 +218,7 @@ class TxtParser(private val context: Context? = null) : BookParser {
         val worker = TxtParser(context).apply {
             selectedEncoding = this@TxtParser.selectedEncoding
             selectedTocRule = this@TxtParser.selectedTocRule
+            customTocRules = this@TxtParser.customTocRules
             thirdPartyTocRules = this@TxtParser.thirdPartyTocRules
             autoRuleSalt = this@TxtParser.autoRuleSalt
         }
@@ -540,6 +542,10 @@ class TxtParser(private val context: Context? = null) : BookParser {
             if (payload.optString("localeTag") != ctx.resources.configuration.locales[0].toLanguageTag()) {
                 return null
             }
+            payload.optJSONObject("matchedRule")?.let {
+                lastTocDiagnostics = listOf(TxtTocRuleDiagnostics(it.getString("id"), it.getString("name"),
+                    it.getInt("chapters"), it.getInt("volumes"), it.getInt("lines"), 0, true))
+            }
             val charset = Charset.forName(payload.getString("charset"))
             val contentStart = payload.getLong("contentStart")
             val encoding = EncodingInfo(charset, contentStart)
@@ -594,6 +600,10 @@ class TxtParser(private val context: Context? = null) : BookParser {
             .put("charset", encoding.charset.name())
             .put("contentStart", encoding.contentStart)
             .put("chapters", chapterArray)
+            .put("matchedRule", lastTocDiagnostics.singleOrNull { it.accepted }?.let {
+                JSONObject().put("id", it.ruleId).put("name", it.ruleName).put("chapters", it.chapterMatches)
+                    .put("volumes", it.volumeMatches).put("lines", it.nonBlankLines)
+            })
         runCatching {
             ReaderCacheStore.get(ctx).writeMetadata(txtIndexNamespace(), fingerprint, payload)
         }
@@ -702,10 +712,21 @@ class TxtParser(private val context: Context? = null) : BookParser {
     private fun findChapterHeadings(file: File, encoding: EncodingInfo): List<Heading> {
         selectedTocRule?.let { rule -> return scanWithFixedRule(file, encoding, rule) }
 
-        val native = findNativeChapterHeadings(file, encoding)
-        if (native.size >= 2) return native
+        val candidates = customTocRules.filter { it.enabled }.sortedBy { it.order }
+        if (candidates.isNotEmpty()) {
+            val sample = ArrayList<String>()
+            forEachLinePrefix(file, encoding, encoding.contentStart, file.length()) { _, _, prefix ->
+                if (sample.size < THIRD_PARTY_SAMPLE_LINES && prefix.isNotBlank()) sample += normalizeTxtHeadingLine(prefix)
+            }
+            for (candidate in candidates) {
+                if (TxtTocRuleSelector.choose(listOf(candidate), sample.asSequence()).first == null) continue
+                val matches = scanWithFixedRule(file, encoding, candidate)
+                if (matches.size >= 2) return applyEmbeddedTocDetection(file, encoding, matches)
+            }
+        }
         val compatible = findThirdPartyChapterHeadings(file, encoding)
-        return if (compatible != null && compatible.size >= 2) compatible else native
+        if (compatible != null && compatible.size >= 2) return compatible
+        return findNativeChapterHeadings(file, encoding)
     }
 
     /** Native detection: Lumi's own heuristics and built-in rules. */
@@ -1897,7 +1918,8 @@ class TxtParser(private val context: Context? = null) : BookParser {
     /** Applies editor operations in one streaming rewrite. */
     fun rewriteWithOperations(
         operations: List<TxtEditOperation>,
-        reparseAfterWrite: Boolean = true
+        reparseAfterWrite: Boolean = true,
+        readingPosition: Pair<Int, Int>? = null
     ): TxtRewriteResult {
         val location = synchronized(parserStateLock) {
             sourceLocation.ifBlank { sourceFile?.absolutePath.orEmpty() }
@@ -1905,7 +1927,7 @@ class TxtParser(private val context: Context? = null) : BookParser {
         return synchronized(parseLock(location)) {
             synchronized(parserStateLock) {
                 ensureWritableSourceLocked()
-                rewriteWithOperationsLocked(operations, reparseAfterWrite)
+                rewriteWithOperationsLocked(operations, reparseAfterWrite, readingPosition)
             }
         }
     }
@@ -1930,7 +1952,8 @@ class TxtParser(private val context: Context? = null) : BookParser {
 
     private fun rewriteWithOperationsLocked(
         operations: List<TxtEditOperation>,
-        reparseAfterWrite: Boolean
+        reparseAfterWrite: Boolean,
+        readingPosition: Pair<Int, Int>?
     ): TxtRewriteResult {
         if (operations.isEmpty()) return TxtRewriteResult(success = true)
         val file = sourceFile ?: return TxtRewriteResult(false, errorMessage = "TXT source is unavailable")
@@ -1938,6 +1961,7 @@ class TxtParser(private val context: Context? = null) : BookParser {
         val buffer = ByteArray(STREAM_BUFFER_SIZE)
         val temporary = File(file.parentFile, file.name + ".editor.tmp")
         var changedChapterCount = 0
+        var readingByteOffset: Long? = null
         val affectsEveryChapter = operations.any {
             it is TxtReplaceText && it.chapterIndex == null
         }
@@ -1963,7 +1987,8 @@ class TxtParser(private val context: Context? = null) : BookParser {
                     var copiedUntil = 0L
                     entries.forEach { entry ->
                         copyRange(input, output, copiedUntil, entry.startByte, buffer)
-                        if (!affectsEveryChapter && entry.index !in affectedChapterIndexes) {
+                        val readingCharacter = readingPosition?.takeIf { it.first == entry.index }?.second
+                        if (readingCharacter == null && !affectsEveryChapter && entry.index !in affectedChapterIndexes) {
                             copyRange(input, output, entry.startByte, entry.endByte, buffer)
                             copiedUntil = entry.endByte
                             return@forEach
@@ -1977,7 +2002,20 @@ class TxtParser(private val context: Context? = null) : BookParser {
                             .let { if (it < 0) rawText.length else it }
                         val visibleEnd = rawText.indexOfLast { it != '\uFEFF' && it != '\r' && it != '\n' } + 1
                         val originalText = rawText.substring(visibleStart, visibleEnd.coerceAtLeast(visibleStart))
-                        val editedText = applyTxtEditOperations(entry.index, originalText, operations)
+                        var mappedCharacter = readingCharacter?.coerceIn(0, originalText.length) ?: 0
+                        val trackReplacement: ((TxtOffsetMigrationStep) -> Unit)? = if (readingCharacter != null) {
+                            { step -> mappedCharacter = mapTxtOffsetThroughSteps(mappedCharacter, listOf(step), false) }
+                        } else null
+                        val editedText = applyTxtEditOperations(entry.index, originalText, operations, trackReplacement)
+                        if (readingCharacter != null) {
+                            var offset = mappedCharacter.coerceIn(0, editedText.length)
+                            if (offset > 0 && offset < editedText.length && editedText[offset].isLowSurrogate()) offset--
+                            readingByteOffset = runCatching {
+                                output.channel.position() +
+                                    strictEncode(rawText.substring(0, visibleStart), charset).size +
+                                    strictEncode(editedText.substring(0, offset), charset).size
+                            }.getOrNull()
+                        }
 
                         if (editedText == originalText) {
                             output.write(rawBytes)
@@ -2023,6 +2061,7 @@ class TxtParser(private val context: Context? = null) : BookParser {
             TxtIndexCoordinator.invalidate(semanticIndexKey(sourceLocation).sourceIdentity)
             synchronized(contentCache) { contentCache.clear() }
             synchronized(htmlCache) { htmlCache.clear() }
+            context?.let(com.huangder.lumibooks.data.sync.WebdavSyncChanges::markLocalChanged)
             val reparseError = if (reparseAfterWrite) {
                 runCatching {
                     parse(sourceLocation.ifBlank { file.absolutePath })
@@ -2033,6 +2072,7 @@ class TxtParser(private val context: Context? = null) : BookParser {
             TxtRewriteResult(
                 success = true,
                 changedChapterCount = changedChapterCount,
+                readingByteOffset = readingByteOffset,
                 errorMessage = reparseError?.let {
                     "TXT was saved, but its index could not be refreshed: " +
                         (it.message ?: it.javaClass.simpleName)

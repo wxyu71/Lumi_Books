@@ -5,6 +5,77 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.huangder.lumibooks.domain.model.AnnotationTags
 
 object DatabaseMigrations {
+    val MIGRATION_32_33 = object : Migration(32, 33) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("ALTER TABLE notes ADD COLUMN photoIds TEXT NOT NULL DEFAULT ''")
+        }
+    }
+
+    /** LUMI Space: everything pinned to the handbook wall. */
+    val MIGRATION_31_32 = object : Migration(31, 32) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS space_wall_items (" +
+                    "id TEXT NOT NULL PRIMARY KEY, type TEXT NOT NULL, refId TEXT, text TEXT, " +
+                    "x REAL NOT NULL, y REAL NOT NULL, rotation REAL NOT NULL, scale REAL NOT NULL, " +
+                    "z INTEGER NOT NULL, clip TEXT, clipOffset REAL NOT NULL, styleJson TEXT NOT NULL, " +
+                    "locked INTEGER NOT NULL, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, " +
+                    "deleted INTEGER NOT NULL)"
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_space_wall_items_refId ON space_wall_items (refId)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_space_wall_items_updatedAt ON space_wall_items (updatedAt)")
+        }
+    }
+
+    /** LUMI Space: sentences written beside daily reunions and finished books. */
+    val MIGRATION_30_31 = object : Migration(30, 31) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS space_reflections (" +
+                    "id TEXT NOT NULL PRIMARY KEY, kind TEXT NOT NULL, text TEXT NOT NULL, " +
+                    "noteSyncId TEXT, bookId TEXT, createdAt INTEGER NOT NULL, " +
+                    "updatedAt INTEGER NOT NULL, deleted INTEGER NOT NULL)"
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_space_reflections_createdAt ON space_reflections (createdAt)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_space_reflections_noteSyncId ON space_reflections (noteSyncId)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS index_space_reflections_bookId ON space_reflections (bookId)")
+        }
+    }
+
+    val MIGRATION_29_30 = object : Migration(29, 30) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS personal_dictionary_entries (" +
+                    "normalized TEXT NOT NULL PRIMARY KEY, headword TEXT NOT NULL, definition TEXT NOT NULL, " +
+                    "updatedAt INTEGER NOT NULL, deleted INTEGER NOT NULL)"
+            )
+        }
+    }
+
+    /** Foreign-language mode: the global vocabulary book. */
+    val MIGRATION_28_29 = object : Migration(28, 29) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                "CREATE TABLE IF NOT EXISTS vocabulary_words (" +
+                    "id TEXT NOT NULL PRIMARY KEY, normalized TEXT NOT NULL, displayWord TEXT NOT NULL, " +
+                    "headword TEXT NOT NULL, pronunciation TEXT NOT NULL, language TEXT NOT NULL, " +
+                    "gloss TEXT NOT NULL, glossSource TEXT NOT NULL, customGloss TEXT, entryJson TEXT, " +
+                    "firstBookId TEXT, lastBookId TEXT, contextSentence TEXT, chapterIndex INTEGER NOT NULL, " +
+                    "charOffset INTEGER NOT NULL, locatorJson TEXT, lookupCount INTEGER NOT NULL, " +
+                    "mastered INTEGER NOT NULL, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, " +
+                    "deleted INTEGER NOT NULL)"
+            )
+            db.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS index_vocabulary_words_normalized " +
+                    "ON vocabulary_words (normalized)"
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS index_vocabulary_words_updatedAt " +
+                    "ON vocabulary_words (updatedAt)"
+            )
+        }
+    }
+
     /** Reading journal: to-read marks, book-wide highlight positions and journal events. */
     val MIGRATION_27_28 = object : Migration(27, 28) {
         override fun migrate(db: SupportSQLiteDatabase) {

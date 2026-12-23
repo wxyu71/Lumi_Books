@@ -56,16 +56,12 @@
     <string name="tts_start_setting">듣기 시작 위치</string>
     <string name="tts_start_ask_each_time">매번 확인</string>
     <string name="tts_listening_resume_show_prompt">돌아갈 때 확인 표시</string>
-    <string name="native_epub_css_title">네이티브 CSS 레이아웃(실험적)</string>
-    <string name="native_epub_css_hint">이 책에만 적용됩니다. 일반적인 레이아웃은 네이티브 엔진을 사용하고 복잡한 장이나 지원하지 않는 설정에서는 자동으로 WebView를 사용합니다.</string>
     <string name="remote_library_legal_title">원격 서재 이용 안내</string>
     <string name="remote_library_legal_message">이 서재에 접근할 권한과 작품을 열람, 다운로드 및 가져올 권리가 있는지 확인하세요. 관련 법률, 저작권 및 서비스 약관을 준수하고 권리 침해, 불법 또는 무단 콘텐츠를 가져오거나 배포하지 마세요. 서재 주소와 콘텐츠는 사용자가 직접 제공하고 관리하며 Lumi는 이를 제공하거나 심사하지 않고 적법성, 정확성 또는 가용성을 보장하지 않습니다. 계속하면 서재와 관련 사용 행위가 합법적임을 확인하고 책임을 부담하는 데 동의하는 것입니다.</string>
     <string name="remote_library_legal_confirm_wait">안내를 읽어 주세요(%1$d초)</string>
     <string name="remote_library_legal_confirm">읽고 확인했습니다</string>
     <string name="remote_library_feedback">문제 및 위반 신고</string>
     <string name="remote_library_feedback_hint">문제가 있거나 불법 서재를 발견하면 오른쪽 아래 버튼으로 신고해 주세요.</string>
-    <string name="remote_library_settings_opds_summary">OPDS 원격 서재 탐색 및 관리</string>
-    <string name="remote_library_settings_webdav_summary">WebDAV 원격 서재 탐색 및 관리</string>
     <string name="selection_menu_settings_description">선택한 텍스트에 표시할 버튼과 순서를 설정합니다</string>
     <string name="selection_menu_drag">길게 눌러 드래그하여 %1$s의 위치 변경</string>
     <string name="selection_menu_txt_only">TXT만</string>
@@ -259,7 +255,6 @@
     <string name="reader_settings_page_image">페이지와 이미지</string>
     <string name="reader_settings_page_image_summary">만화 모드, 페이지 자르기 및 이미지 조정</string>
     <string name="reader_settings_text_layout">텍스트 레이아웃</string>
-    <string name="reader_settings_text_layout_summary">정렬 방식과 텍스트 레이아웃</string>
     <string name="reader_settings_text_spacing">텍스트 간격</string>
     <string name="reader_settings_text_spacing_summary">줄 간격, 글자 간격, 문단 간격 및 들여쓰기</string>
     <string name="reader_settings_page_layout">페이지 여백</string>

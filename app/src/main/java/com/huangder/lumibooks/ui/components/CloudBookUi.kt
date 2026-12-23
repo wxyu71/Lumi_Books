@@ -35,6 +35,7 @@ import java.util.Locale
 import com.huangder.lumibooks.R
 import com.huangder.lumibooks.data.sync.BookDownloadState
 import com.huangder.lumibooks.domain.model.Book
+import com.huangder.lumibooks.ui.home.needsBackupFile
 import com.huangder.lumibooks.domain.model.BookDeleteMode
 import com.huangder.lumibooks.ui.theme.AppColors
 import com.huangder.lumibooks.ui.theme.LocalCoverReadingProgressEnabled
@@ -105,6 +106,10 @@ fun CloudAwareBookDeleteDialog(
                     add(AppDialogAction(stringResource(R.string.delete_local_only),
                         { onDelete(BookDeleteMode.LOCAL_ONLY) }, AppDialogActionRole.Destructive))
                 }
+                if (hasLocalCopies) {
+                    add(AppDialogAction(stringResource(R.string.delete_cloud_only),
+                        { onDelete(BookDeleteMode.CLOUD_ONLY) }, AppDialogActionRole.Destructive))
+                }
                 add(AppDialogAction(stringResource(R.string.delete_local_and_cloud),
                     { onDelete(BookDeleteMode.LOCAL_AND_CLOUD) }, AppDialogActionRole.Destructive))
             } else {
@@ -139,8 +144,8 @@ fun BookCoverStatusBadge(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = AppIcons.CloudArrowDown,
-                    contentDescription = stringResource(R.string.download_book_file),
+                    imageVector = if (book.needsBackupFile) AppIcons.Link else AppIcons.CloudArrowDown,
+                    contentDescription = stringResource(if (book.needsBackupFile) R.string.backup_file_choose else R.string.download_book_file),
                     tint = Color.White,
                     modifier = Modifier.size(if (compact) 15.dp else 18.dp)
                 )
@@ -198,7 +203,7 @@ fun BookProgressStatus(
     val downloading = downloadState as? BookDownloadState.Downloading
     if (LocalCoverReadingProgressEnabled.current && !book.isCloudOnly && downloading == null) return
     when {
-        downloading != null -> Text(
+        downloading != null -> LumiMorphText(
             text = stringResource(
                 R.string.book_download_progress,
                 (downloading.progress * 100f).toInt().coerceIn(0, 100)
@@ -208,7 +213,7 @@ fun BookProgressStatus(
             color = color,
             maxLines = 1
         )
-        book.isCloudOnly -> Text(
+        book.isCloudOnly && !book.needsBackupFile -> Text(
             text = stringResource(R.string.book_detail_cloud_only),
             modifier = modifier,
             fontSize = if (compact) 10.sp else 12.sp,

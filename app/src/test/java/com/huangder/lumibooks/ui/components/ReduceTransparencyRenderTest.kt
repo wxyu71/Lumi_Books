@@ -42,8 +42,8 @@ class ReduceTransparencyRenderTest {
         var inherited = false
         var motionEnabled = false
         compose.setContent {
-            EBookReaderTheme(reduceTransparencyEnabled = reduceTransparency.value) {
-                EBookReaderTheme(motionPreference = MotionPreference.STANDARD) {
+            EBookReaderTheme(cardOutlinesEnabled = false, reduceTransparencyEnabled = reduceTransparency.value) {
+                EBookReaderTheme(cardOutlinesEnabled = false, motionPreference = MotionPreference.STANDARD) {
                     inherited = LocalReduceTransparency.current
                     motionEnabled = LocalMotionEnabled.current
                 }

@@ -1,5 +1,6 @@
 package com.huangder.lumibooks.data.sync
 
+import com.huangder.lumibooks.domain.model.NotePhotos
 import android.content.Context
 import com.huangder.lumibooks.data.backup.PortableAsset
 import com.huangder.lumibooks.data.backup.PortableAssetSource
@@ -25,7 +26,8 @@ data class PortableStateSyncResult(
     val uploadedAssets: Int,
     val downloadedAssets: Int,
     val readerThemeDeferred: Boolean = false,
-    val remoteStateFingerprint: String? = null
+    val remoteStateFingerprint: String? = null,
+    val remotePersonalDictionaryFingerprint: String? = null
 )
 
 @Singleton
@@ -37,16 +39,23 @@ class WebdavPortableStateSync @Inject constructor(
     suspend fun localFingerprint(config: WebdavConfig): String {
         val local = snapshotManager.capture(
             includeBookFiles = false,
-            includePreferences = config.syncProfileAndSettings
+            includePreferences = config.syncProfileAndSettings,
+            includePersonalDictionary = false,
+            includeCovers = config.syncLibraryOrganization && config.syncBookCovers
         ).forWebdav(config).snapshot
-        return webdavStateFingerprint(selectForRemote(local, emptySnapshot(local.sourceDeviceId), local, config))
+        val stateFingerprint = webdavStateFingerprint(selectForRemote(local, emptySnapshot(local.sourceDeviceId), local, config))
+        if (!config.syncReadingDetails) return stateFingerprint
+        return syncFingerprint(stateFingerprint + personalDictionaryPayload(snapshotManager.capturePersonalDictionary()))
     }
 
     suspend fun sync(
         config: WebdavConfig,
         password: String,
         wireBookIds: Map<String, String> = emptyMap(),
-        deletedBookIds: Set<String> = emptySet()
+        deletedBookIds: Set<String> = emptySet(),
+        duplicateRows: Set<String> = emptySet(),
+        duplicateWireOwners: Map<String, String> = emptyMap(),
+        archiveOwners: Set<String> = emptySet()
     ): PortableStateSyncResult {
         val serverUrl = config.serverUrl
         val root = "${config.syncPath}/state-v1"
@@ -54,7 +63,9 @@ class WebdavPortableStateSync @Inject constructor(
         client.ensureDirectory(serverUrl, config.username, password, "$root/assets")
         val captured = snapshotManager.capture(
             includeBookFiles = false,
-            includePreferences = config.syncProfileAndSettings
+            includePreferences = config.syncProfileAndSettings,
+            includePersonalDictionary = false,
+            includeCovers = config.syncLibraryOrganization && config.syncBookCovers
         ).forWebdav(config)
         // A legacy placeholder and a newly imported body may represent the same verified wire ID.
         // Keep every reference for merging, but use the physical book's descriptor only once.
@@ -63,9 +74,10 @@ class WebdavPortableStateSync @Inject constructor(
         }.mapTo(mutableSetOf()) { it.id }
         val physicalSnapshot = captured.snapshot.copy(
             books = captured.snapshot.books.filter { it.id !in placeholderIds }
-        )
+        ).withoutWebdavBookIds(duplicateRows)
         val localSnapshot = physicalSnapshot.remapWebdavBookIds(wireBookIds)
-        val currentIds = captured.snapshot.books.mapTo(mutableSetOf()) { it.id }
+        val currentIds = physicalSnapshot.books.mapTo(mutableSetOf()) { it.id }
+        val aliases = duplicateWireOwners.keys
         val localBookIds = wireBookIds.filterKeys { it in currentIds }
             .entries.associate { (local, wire) -> wire to local }
         var uploadedAssets = 0
@@ -85,10 +97,6 @@ class WebdavPortableStateSync @Inject constructor(
             val merged = PortableSnapshotMerger.merge(local, remoteForMerge)
             val candidate = selectForRemote(local, remoteForMerge, merged, config)
             val shadowedIds = currentIds.filterTo(mutableSetOf()) { wireBookIds[it]?.let { wire -> wire != it } == true }
-            // A progress record is not a downloadable book. Wait for the user's local import.
-            if (config.syncReadingProgressOnly && !config.syncBookFiles) {
-                shadowedIds += candidate.books.map { it.id }.toSet() - local.books.map { it.id }.toSet()
-            }
             val workDir = File(context.cacheDir, "webdav_state_${UUID.randomUUID()}").apply { mkdirs() }
             try {
                 val files = mutableMapOf<String, File>()
@@ -113,9 +121,43 @@ class WebdavPortableStateSync @Inject constructor(
                 } else if (!config.syncProfileAndSettings) {
                     candidate.retainingReaderThemeAssetsFrom(remote)
                 } else candidate
-                val physicalPayload = selectForLocal(local, remotePayload, config, themeDeferred)
-                    .withoutWebdavBookIds(shadowedIds + deletedBookIds)
+                val selected = selectForLocal(local, remotePayload, config, themeDeferred)
+                val archiveById = physicalSnapshot.books.filter { it.id in archiveOwners }.associateBy { it.id }
+                val selectedPhysical = selected.withoutWebdavBookIds(shadowedIds + deletedBookIds + aliases)
                     .remapWebdavBookIds(localBookIds)
+                // Only the body manifest can introduce a book. Keep state-only descriptors on
+                // the server for a future import, but never apply their dependent rows here.
+                val unknownIds = (selectedPhysical.books.map { it.id } + selectedPhysical.bookFolderLinks.map { it.bookId } +
+                    selectedPhysical.bookTagLinks.map { it.bookId } + selectedPhysical.readingRecords.map { it.bookId } +
+                    selectedPhysical.bookmarks.map { it.bookId } + selectedPhysical.notes.map { it.bookId } +
+                    selectedPhysical.journalEvents.map { it.bookId } + selectedPhysical.highlightRuleExclusions.map { it.bookId })
+                    .toSet() - currentIds
+                val allowed = selectedPhysical.withoutWebdavBookIds(unknownIds)
+                val physicalPayload = duplicateWireOwners.entries.fold(allowed) { payload, (wire, owner) ->
+                    if (wire in deletedBookIds || owner !in currentIds) return@fold payload
+                    val base = payload.books.firstOrNull { it.id == owner } ?: return@fold payload
+                    val alias = selected.books.firstOrNull { it.id == wire }
+                    val fragment = selected.copy(
+                        preferences = emptyList(),
+                        books = listOf(if (alias == null || !config.syncReadingData) base else base.copy(
+                            lastReadTime = readingPositionTimestamp(alias.lastReadTime, alias.createdAt,
+                                alias.readingProgress, alias.locatorJson, alias.isManuallyMarkedRead),
+                            readingProgress = alias.readingProgress, locatorJson = alias.locatorJson,
+                            isManuallyMarkedRead = alias.isManuallyMarkedRead
+                        )),
+                        bookFolderLinks = selected.bookFolderLinks.filter { it.bookId == wire }.map { it.copy(bookId = owner) },
+                        bookTagLinks = selected.bookTagLinks.filter { it.bookId == wire }.map { it.copy(bookId = owner) },
+                        readingRecords = selected.readingRecords.filter { it.bookId == wire }.map { it.copy(bookId = owner) },
+                        bookmarks = selected.bookmarks.filter { it.bookId == wire }.map { it.copy(bookId = owner) },
+                        notes = selected.notes.filter { it.bookId == wire }.map { it.copy(bookId = owner) },
+                        journalEvents = selected.journalEvents.filter { it.bookId == wire }.map { it.copy(bookId = owner) },
+                        highlightRuleExclusions = selected.highlightRuleExclusions.filter { it.bookId == wire }.map { it.copy(bookId = owner) },
+                        tombstones = emptyList(), assets = emptyList()
+                    )
+                    PortableSnapshotMerger.merge(payload, fragment)
+                }.let { payload -> payload.copy(books = payload.books.map { book ->
+                    archiveById[book.id]?.let { book.copy(isArchived = it.isArchived) } ?: book
+                }) }
                 val physicalBaseline = if (themeDeferred) {
                     physicalSnapshot.copy(preferences = physicalSnapshot.preferences.withoutReaderTheme())
                 } else physicalSnapshot
@@ -218,12 +260,16 @@ class WebdavPortableStateSync @Inject constructor(
                 if (!themeDeferred && remotePayload.readerThemeAssetsOrNull() != null) {
                     cleanupUnreferencedAssets(serverUrl, root, config.username, password, remote, remotePayload)
                 }
-                if (config.syncReadingDetails) {
+                val personalDictionaryFingerprint = if (config.syncReadingDetails) {
+                    val dictionary = client.syncPersonalDictionary(config, password, snapshotManager.capturePersonalDictionary())
+                    snapshotManager.mergePersonalDictionary(dictionary.entries)
                     com.huangder.lumibooks.reading.journal.ReadingJournalSettings.recordBackup(context)
-                }
+                    dictionary.fingerprint
+                } else null
                 return PortableStateSyncResult(
                     uploadedAssets, downloadedAssets, themeDeferred,
-                    webdavStateFingerprint(remotePayload)
+                    webdavStateFingerprint(remotePayload),
+                    personalDictionaryFingerprint
                 )
             } finally {
                 workDir.deleteRecursively()
@@ -244,15 +290,27 @@ class WebdavPortableStateSync @Inject constructor(
     }
 
     private fun PortableSnapshotBundle.forWebdav(config: WebdavConfig): PortableSnapshotBundle {
+        val syncCovers = config.syncLibraryOrganization && config.syncBookCovers
         val allowedKinds = buildSet {
+            if (config.syncReadingDetails) add(NotePhotos.KIND)
+            // Wall items always sync, so the photos they show have to come along.
+            add(com.huangder.lumibooks.data.backup.SPACE_PHOTO_ASSET_KIND)
             if (config.syncProfileAndSettings) addAll(listOf("avatar", "font", "reader_background"))
-            if (config.syncLibraryOrganization) addAll(listOf("book_cover", "folder_cover"))
+            if (syncCovers) addAll(listOf("book_cover", "folder_cover"))
         }
         val allowedAssets = snapshot.assets.filter { it.kind in allowedKinds }
         val allowedIds = allowedAssets.mapTo(mutableSetOf()) { it.id }
         return copy(
             snapshot = stripHighlightRuleLibraryForWebdav(snapshot.copy(
-                books = snapshot.books.map { it.copy(bodyAssetId = null) },
+                books = snapshot.books.map { book ->
+                    book.copy(
+                        bodyAssetId = null,
+                        coverAssetId = if (syncCovers) book.coverAssetId else null
+                    )
+                },
+                folders = if (syncCovers) snapshot.folders else snapshot.folders.map { folder ->
+                    if (folder.coverPath?.startsWith("asset://") == true) folder.copy(coverPath = null) else folder
+                },
                 assets = allowedAssets
             )),
             assetSources = assetSources.filterKeys { it in allowedIds }
@@ -267,10 +325,16 @@ class WebdavPortableStateSync @Inject constructor(
     ): PortableSnapshot {
         val readingNamespaces = setOf("bookmark", "note")
         val libraryNamespaces = setOf("book", "folder", "tag", "book_folder", "book_tag")
+        val remoteFolderCovers = remote.folders.associate { it.id to it.coverPath }
+        val selectedFolders = when {
+            !config.syncLibraryOrganization -> remote.folders
+            config.syncBookCovers -> merged.folders
+            else -> merged.folders.map { folder -> folder.copy(coverPath = remoteFolderCovers[folder.id]) }
+        }
         val selected = merged.copy(
             preferences = if (config.syncProfileAndSettings) merged.preferences else remote.preferences,
             books = chooseBooks(local, remote, merged, config, forLocal = false),
-            folders = if (config.syncLibraryOrganization) merged.folders else remote.folders,
+            folders = selectedFolders,
             bookFolderLinks = if (config.syncLibraryOrganization) merged.bookFolderLinks else remote.bookFolderLinks,
             tags = if (config.syncLibraryOrganization) merged.tags else remote.tags,
             annotationTags = if (config.syncReadingDetails) merged.annotationTags else remote.annotationTags,
@@ -310,7 +374,13 @@ class WebdavPortableStateSync @Inject constructor(
             else -> remotePayload.preferences
         },
         books = chooseBooks(local, remotePayload, remotePayload, config, forLocal = true),
-        folders = if (config.syncLibraryOrganization) remotePayload.folders else local.folders,
+        folders = when {
+            !config.syncLibraryOrganization -> local.folders
+            config.syncBookCovers -> remotePayload.folders
+            else -> remotePayload.folders.map { folder ->
+                if (folder.coverPath?.startsWith("asset://") == true) folder.copy(coverPath = null) else folder
+            }
+        },
         bookFolderLinks = if (config.syncLibraryOrganization) remotePayload.bookFolderLinks else local.bookFolderLinks,
         tags = if (config.syncLibraryOrganization) remotePayload.tags else local.tags,
         annotationTags = if (config.syncReadingDetails) remotePayload.annotationTags else local.annotationTags,
@@ -341,7 +411,8 @@ class WebdavPortableStateSync @Inject constructor(
         mergedBooks = merged.books,
         syncLibraryOrganization = config.syncLibraryOrganization,
         syncReadingData = config.syncReadingData,
-        forLocal = forLocal
+        forLocal = forLocal,
+        syncBookCovers = config.syncBookCovers
     )
 
     private fun materialize(source: PortableAssetSource, directory: File): File {
@@ -483,7 +554,8 @@ internal fun chooseWebdavBooksForDevice(
     mergedBooks: List<PortableBook>,
     syncLibraryOrganization: Boolean,
     syncReadingData: Boolean,
-    forLocal: Boolean
+    forLocal: Boolean,
+    syncBookCovers: Boolean = true
 ): List<PortableBook> {
     val localMap = localBooks.associateBy { it.id }
     val remoteMap = remoteBooks.associateBy { it.id }
@@ -498,7 +570,12 @@ internal fun chooseWebdavBooksForDevice(
             readingProgress = progress?.readingProgress ?: base.readingProgress,
             locatorJson = if (progress != null) progress.locatorJson else base.locatorJson,
             isManuallyMarkedRead = progress?.isManuallyMarkedRead ?: base.isManuallyMarkedRead,
-            isCloudOnly = fallback[id]?.isCloudOnly ?: base.isCloudOnly
+            isCloudOnly = fallback[id]?.isCloudOnly ?: base.isCloudOnly,
+            coverAssetId = when {
+                syncBookCovers -> base.coverAssetId
+                forLocal -> null
+                else -> remoteMap[id]?.coverAssetId
+            }
         )
     }
 }
