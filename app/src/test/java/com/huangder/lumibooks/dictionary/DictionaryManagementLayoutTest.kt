@@ -37,7 +37,7 @@ class DictionaryManagementLayoutTest {
         compose.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, 1.5f)) {
-                EBookReaderTheme(appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
+                EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
                     Box(Modifier.padding(horizontal = 40.dp)) {
                         DictionaryManagementActions(false, {}, {},
                             importButton = { DictionaryManagementButton("Import dictionary", {}, it.testTag("import")) },

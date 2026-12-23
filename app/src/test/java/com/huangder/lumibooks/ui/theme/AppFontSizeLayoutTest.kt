@@ -67,7 +67,7 @@ class AppFontSizeLayoutTest {
             view = LocalView.current
             val current = appearance
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, current.systemScale)) {
-                EBookReaderTheme(appFontSize = current.size, appTheme = current.theme,
+                EBookReaderTheme(cardOutlinesEnabled = false, appFontSize = current.size, appTheme = current.theme,
                     darkTheme = current.dark, dynamicColor = current.theme == "material3",
                     eInkMode = current.ink, motionPreference = MotionPreference.REDUCED,
                     showBottomBarLabels = true) {
@@ -206,9 +206,9 @@ class AppFontSizeLayoutTest {
         lateinit var original: Density
         compose.setContent {
             CompositionLocalProvider(LocalDensity provides system) {
-                EBookReaderTheme(appFontSize = size) {
+                EBookReaderTheme(cardOutlinesEnabled = false, appFontSize = size) {
                     outer = LocalDensity.current
-                    EBookReaderTheme {
+                    EBookReaderTheme(cardOutlinesEnabled = false) {
                         inner = LocalDensity.current
                         original = LocalAppBaseDensity.current!!
                     }

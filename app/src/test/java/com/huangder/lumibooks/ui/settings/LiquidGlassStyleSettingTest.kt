@@ -41,7 +41,7 @@ class LiquidGlassStyleSettingTest {
         compose.setContent {
             val style by manager.liquidGlassStyle.collectAsState(initial = LiquidGlassStyle.DEFAULT)
             val scope = rememberCoroutineScope()
-            EBookReaderTheme(appTheme = "liquid_glass", liquidGlassStyle = style) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "liquid_glass", liquidGlassStyle = style) {
                 edgeEnabled = LocalLiquidGlassControlEdgeEnabled.current
                 LiquidGlassStyleSettingRow(style) { value ->
                     scope.launch { manager.saveLiquidGlassStyle(LiquidGlassStyle.fromStoredValue(value)) }

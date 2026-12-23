@@ -46,7 +46,7 @@ class AppDialogPresentationTest {
         val rtl = mutableStateOf(false)
         var clicks = 0
         compose.setContent {
-            EBookReaderTheme {
+            EBookReaderTheme(cardOutlinesEnabled = false) {
                 CompositionLocalProvider(LocalDensity provides Density(1f, if (large.value) 2f else 1f),
                     LocalLayoutDirection provides if (rtl.value) LayoutDirection.Rtl else LayoutDirection.Ltr) {
                     Column(Modifier.width(272.dp)) {
@@ -76,7 +76,7 @@ class AppDialogPresentationTest {
     @Test fun singleActionFillsWidthAndDisabledActionDoesNotSubmit() {
         var clicks = 0
         compose.setContent {
-            EBookReaderTheme {
+            EBookReaderTheme(cardOutlinesEnabled = false) {
                 CompositionLocalProvider(LocalDensity provides Density(1f)) {
                     Box(Modifier.width(272.dp)) {
                         AppDialogActions(listOf(AppDialogAction("下载", { clicks++ }, enabled = false)))
@@ -100,7 +100,7 @@ class AppDialogPresentationTest {
         lateinit var view: View
         compose.setContent {
             view = LocalView.current
-            EBookReaderTheme(darkTheme = dark.value) {
+            EBookReaderTheme(cardOutlinesEnabled = false, darkTheme = dark.value) {
                 CompositionLocalProvider(LocalAppTheme provides "liquid_glass",
                     LocalLiquidGlassCapability provides LiquidGlassCapability(false, false)) {
                     val backdrop = rememberLayerBackdrop()
@@ -147,7 +147,7 @@ class AppDialogPresentationTest {
     @Test fun contentSurfacesDoNotAcquireGlassDepthOrSampleBehindTheirText() {
         var depth = -1
         compose.setContent {
-            EBookReaderTheme {
+            EBookReaderTheme(cardOutlinesEnabled = false) {
                 CompositionLocalProvider(LocalAppTheme provides "liquid_glass",
                     LocalLiquidGlassCapability provides LiquidGlassCapability(true, false),
                     LocalLiquidGlassLayer provides 2) {
@@ -171,7 +171,7 @@ class AppDialogPresentationTest {
         val showing = mutableStateOf(false)
         val context = ApplicationProvider.getApplicationContext<Application>()
         compose.setContent {
-            EBookReaderTheme {
+            EBookReaderTheme(cardOutlinesEnabled = false) {
                 CompositionLocalProvider(
                     LocalAppTheme provides if (glass) "liquid_glass" else "lumi",
                     LocalLiquidGlassCapability provides LiquidGlassCapability(false, false)
@@ -219,7 +219,7 @@ class AppDialogPresentationTest {
         lateinit var host: LiquidGlassDialogHostState
         val context = ApplicationProvider.getApplicationContext<Application>()
         compose.setContent {
-            EBookReaderTheme {
+            EBookReaderTheme(cardOutlinesEnabled = false) {
                 CompositionLocalProvider(LocalAppTheme provides "liquid_glass",
                     LocalLiquidGlassCapability provides LiquidGlassCapability(false, false)) {
                     val backdrop = rememberLayerBackdrop()

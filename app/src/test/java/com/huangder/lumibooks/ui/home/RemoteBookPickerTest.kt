@@ -52,7 +52,7 @@ class RemoteBookPickerTest {
     private fun page(layout: Int = 1, books: List<RemoteBookItem> = listOf(first, second)) {
         compose.setContent {
             view = LocalView.current
-            EBookReaderTheme(appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
                 RemoteBrowserScreen(
                     levels = listOf(RemoteLevel("https://example.com", "Remote library", loading = false,
                         page = RemotePage("Remote library", "https://example.com",

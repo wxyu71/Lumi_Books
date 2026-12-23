@@ -41,7 +41,7 @@ class BookshelfSearchOverlayTest {
                 readingProgress = 0f, createdAt = 0L)
         }
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", eInkMode = true) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", eInkMode = true) {
                 view = LocalView.current
                 expected = AppColors.WindowBg.toArgb()
                 Box(Modifier.fillMaxSize().background(Color.Magenta)) {

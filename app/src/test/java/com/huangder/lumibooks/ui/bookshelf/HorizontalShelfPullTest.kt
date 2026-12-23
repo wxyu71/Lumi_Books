@@ -47,7 +47,7 @@ class HorizontalShelfPullTest {
     private fun content(spine: Boolean, capture: Boolean = true) {
         flow.updateBooks(books.map { it.id })
         compose.setContent {
-            EBookReaderTheme(darkTheme = false, eInkMode = true) {
+            EBookReaderTheme(cardOutlinesEnabled = false, darkTheme = false, eInkMode = true) {
                 OverscrollBounce(
                     modifier = Modifier.size(360.dp, 700.dp).testTag("shelf"),
                     state = bounce,

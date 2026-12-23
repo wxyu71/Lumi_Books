@@ -32,7 +32,7 @@ class AnnotationFeedSearchFieldTest {
 
     private fun page(eInk: Boolean = false, reduced: Boolean = false) {
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", darkTheme = false, eInkMode = eInk,
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = false, eInkMode = eInk,
                 motionPreference = if (reduced) MotionPreference.REDUCED else MotionPreference.STANDARD) {
                 Column {
                     AnnotationFeedSearchField(open.value, query.value, { query.value = it }, { open.value = false },

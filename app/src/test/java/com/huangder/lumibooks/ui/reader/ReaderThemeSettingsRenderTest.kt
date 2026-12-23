@@ -42,7 +42,7 @@ class ReaderThemeSettingsRenderTest {
         val mask = mutableStateOf(0f)
         compose.setContent {
             view = LocalView.current
-            EBookReaderTheme(appTheme = theme, darkTheme = dark) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = theme, darkTheme = dark) {
                 Box(Modifier.fillMaxSize().testTag("reader-preview-root")) {
                     Column(Modifier.fillMaxSize()
                         .background(if (dark) Color(0xFF17191D) else Color(0xFFF7F4ED))
@@ -122,7 +122,7 @@ class ReaderThemeSettingsRenderTest {
         val lightWeight = mutableStateOf(400f)
         val darkWeight = mutableStateOf(550f)
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", darkTheme = false) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = false) {
                 val weight = if (editing.value) darkWeight else lightWeight
                 ThemeSettingsSheet(visible = true, currentFontSize = 20f,
                     currentTheme = "publisher", isAppDark = false, supportsBookLayout = true,
@@ -147,7 +147,7 @@ class ReaderThemeSettingsRenderTest {
 
     @Test fun epubOffersOnlyTheTwoLayoutChoices() {
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", darkTheme = false) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = false) {
                 ThemeSettingsSheet(visible = true, currentFontSize = 20f,
                     currentTheme = "day", isAppDark = false, supportsBookLayout = true,
                     currentRenderMode = com.huangder.lumibooks.util.epub.EpubRenderMode.BOOK_LAYOUT,

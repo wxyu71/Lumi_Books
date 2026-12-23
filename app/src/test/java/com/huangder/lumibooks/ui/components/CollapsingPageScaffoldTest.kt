@@ -48,7 +48,7 @@ class CollapsingPageScaffoldTest {
     private fun page(grid: Boolean = false, scrollEnabled: Boolean = true, fontScale: Float = 1f,
         dark: Boolean = false, eInk: Boolean = false, reduceTransparency: Boolean = false) {
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", darkTheme = dark, eInkMode = eInk,
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = dark, eInkMode = eInk,
                 reduceTransparencyEnabled = reduceTransparency, motionPreference = MotionPreference.REDUCED) {
                 CompositionLocalProvider(LocalDensity provides Density(1f, fontScale)) {
                     view = LocalView.current
@@ -115,7 +115,7 @@ class CollapsingPageScaffoldTest {
     @Test fun documentMovesWithoutResizingOrSamplingTheNativeSurface() {
         var sampled = true
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
                 CompositionLocalProvider(
                     LocalAppTheme provides "liquid_glass",
                     LocalLiquidGlassCapability provides LiquidGlassCapability(true, false)
@@ -148,7 +148,7 @@ class CollapsingPageScaffoldTest {
 
     @Test fun toolbarActionsHaveSeparateTouchTargetsWithVisibleSpace() {
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
                 CompositionLocalProvider(
                     LocalAppTheme provides "liquid_glass",
                     LocalLiquidGlassCapability provides LiquidGlassCapability(true, false)

@@ -42,7 +42,7 @@ class AppShapesRenderTest {
         val theme = mutableStateOf("lumi")
         val dark = mutableStateOf(false)
         compose.setContent {
-            EBookReaderTheme(appTheme = theme.value, darkTheme = dark.value) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = theme.value, darkTheme = dark.value) {
                 // A software snapshot cannot provide the hardware backdrop. Keep
                 // the glass theme selected to verify its fallback mask and real rim.
                 CompositionLocalProvider(LocalAppTheme provides theme.value) {

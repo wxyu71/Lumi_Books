@@ -35,7 +35,7 @@ class AdaptiveSettingsOverviewTest {
         var height by mutableStateOf(800.dp)
         var notificationClicks = 0
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
                 Box(Modifier.width(width).height(height)) {
                     AdaptiveSettingsOverview(
                         onBack = {},

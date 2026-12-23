@@ -54,7 +54,7 @@ class AdaptiveWindowFoldTest {
                 LocalConfiguration provides staleConfiguration,
                 LocalWindowInfo provides window
             ) {
-                EBookReaderTheme(appTheme = "lumi", darkTheme = false) {
+                EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = false) {
                     observed = currentAdaptiveWindowInfo()
                     Box(Modifier.size(window.containerDpSize).testTag("root")) {
                         Box(adaptiveSheetFrame(heightFraction = 0.7f).testTag("sheet"))

@@ -54,7 +54,7 @@ class AuthorizedFoldersScreenTest {
         var state by mutableStateOf(AuthorizedFoldersUiState(listOf(first, second), loading = false))
         val removed = mutableListOf<String>()
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", darkTheme = false) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = false) {
                 CompositionLocalProvider(
                     LocalMotionEnabled provides false,
                     LocalLiquidGlassCapability provides LiquidGlassCapability(false, false)
@@ -91,7 +91,7 @@ class AuthorizedFoldersScreenTest {
         val entries = (1..12).map { AuthorizedFolderEntry("uri-$it", "Folder $it", "primary:Books/Folder $it") }
         var backed = false
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", darkTheme = true) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = true) {
                 CompositionLocalProvider(
                     LocalMotionEnabled provides false,
                     LocalLiquidGlassCapability provides LiquidGlassCapability(false, false)

@@ -33,7 +33,7 @@ class SettingsNavigationTest {
         val navigator = SettingsSectionNavigator()
         val showDialog = mutableStateOf(false)
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
                 CompositionLocalProvider(LocalSettingsSectionNavigator provides navigator) {
                     Column(Modifier.onGloballyPositioned(navigator::updateContent)) {
                         CompositionLocalProvider(LocalSettingsTargetSection provides "page") {
@@ -61,7 +61,7 @@ class SettingsNavigationTest {
 
     @Test fun movedLinksOpenTheRightPageAndSection() {
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi") {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi") {
                 Column {
                     MovedSettingsLink("Reading layout?", category = "reading", targetSection = "reading_layout")
                     MovedSettingsLink("Listening?", category = "listening_preferences")
@@ -92,7 +92,7 @@ class SettingsNavigationTest {
         var revision by mutableIntStateOf(0)
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
-            EBookReaderTheme(appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
                 CompositionLocalProvider(LocalSettingsTargetSection provides "destination") {
                     CollapsingSettingsScaffold("Settings", {}) {
                         Spacer(Modifier.height(1000.dp))
@@ -117,7 +117,7 @@ class SettingsNavigationTest {
 
     @Test fun searchDestinationPositionsTheExactRow() {
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
                 val target = settingsSearchRowKey(LocalContext.current, R.string.label_app_font_size)
                 CompositionLocalProvider(LocalSettingsTargetSection provides target) {
                     CollapsingSettingsScaffold("Display", {}) {

@@ -85,7 +85,7 @@ class TtsPlayerPanelTest {
     private fun show(glass: Boolean = false, dark: Boolean = false, motion: Boolean = false,
         floating: Boolean = true, eInk: Boolean = false, width: Int = 360, androidTts: Boolean = true) {
         compose.setContent {
-            EBookReaderTheme(appTheme = if (glass) "liquid_glass" else "lumi", darkTheme = dark) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = if (glass) "liquid_glass" else "lumi", darkTheme = dark) {
                 CompositionLocalProvider(
                     LocalMotionEnabled provides motion,
                     LocalEInkMode provides eInk,

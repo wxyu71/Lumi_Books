@@ -46,6 +46,7 @@ class WelcomeThemeRenderTest {
             view = LocalView.current
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
                 EBookReaderTheme(
+                    cardOutlinesEnabled = false,
                     appTheme = theme,
                     darkTheme = dark,
                     dynamicColor = theme == "material3",
@@ -97,7 +98,7 @@ class WelcomeThemeRenderTest {
             DisposableEffect(Unit) {
                 onDispose { compose.mainClock.autoAdvance = false }
             }
-            EBookReaderTheme(darkTheme = false, eInkMode = false) {
+            EBookReaderTheme(cardOutlinesEnabled = false, darkTheme = false, eInkMode = false) {
                 WelcomeScreen(
                     isNewInstallation = true,
                     shouldShowLanguageSetup = shouldShowLanguageSetup,

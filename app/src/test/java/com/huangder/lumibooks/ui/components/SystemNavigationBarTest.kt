@@ -30,7 +30,7 @@ class SystemNavigationBarTest {
         compose.setContent {
             activity = generateSequence(LocalView.current.context) { (it as? ContextWrapper)?.baseContext }
                 .filterIsInstance<Activity>().first()
-            EBookReaderTheme(darkTheme = dark.value) {
+            EBookReaderTheme(cardOutlinesEnabled = false, darkTheme = dark.value) {
                 when (route.value) {
                     1 -> ReaderSystemBarStyle(useDarkIcons = !dark.value)
                     2 -> ImmersiveMode()

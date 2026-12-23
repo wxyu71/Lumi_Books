@@ -46,9 +46,9 @@ class LiquidGlassSamplingSettingTest {
         compose.setContent {
             val quality by manager.liquidGlassSamplingQuality.collectAsState(initial = LiquidGlassSamplingQuality.BALANCED)
             val scope = rememberCoroutineScope()
-            EBookReaderTheme(appTheme = "liquid_glass", liquidGlassSamplingQuality = quality) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "liquid_glass", liquidGlassSamplingQuality = quality) {
                 // Reader and other nested themes must inherit the setting.
-                EBookReaderTheme(appTheme = "liquid_glass") {
+                EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "liquid_glass") {
                     activeQuality = LocalLiquidGlassSamplingQuality.current
                     selectedQuality = LocalSelectedLiquidGlassSamplingQuality.current
                     bufferScale = LocalBackdropSamplingScale.current

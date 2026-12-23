@@ -42,7 +42,7 @@ class CollapsingSettingsListTest {
 
     @Test fun largeTitleAndLazyRowsHaveSeparateVerticalSpaceAtLargeFont() {
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
                 CompositionLocalProvider(LocalDensity provides Density(1f, 1.5f)) {
                     CollapsingSettingsScaffold("Tag management", {}, modifier = Modifier.testTag("page"),
                         lazyListState = rememberLazyListState(), lazyContent = {
@@ -75,7 +75,7 @@ class CollapsingSettingsListTest {
         lateinit var view: View
         compose.setContent {
             view = LocalView.current
-            EBookReaderTheme(appTheme = "lumi", reduceTransparencyEnabled = true, motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", reduceTransparencyEnabled = true, motionPreference = MotionPreference.REDUCED) {
                 CompositionLocalProvider(LocalAppSurfaceBackground provides pageBackground, LocalLumiBackgroundPresent provides true) {
                     Box(Modifier.fillMaxSize()) {
                         pageBackground.Layer(Modifier.matchParentSize())

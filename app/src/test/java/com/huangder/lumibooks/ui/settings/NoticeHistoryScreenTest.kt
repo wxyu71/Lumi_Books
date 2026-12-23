@@ -44,7 +44,7 @@ class NoticeHistoryScreenTest {
         Coil.setImageLoader(loader)
         try {
             compose.setContent {
-                EBookReaderTheme(appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
+                EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
                     NoticeHistoryScreen(notices.value, onBack = {})
                 }
             }

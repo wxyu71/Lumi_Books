@@ -29,7 +29,7 @@ class ArchivedBooksScreenTest {
         var state by mutableStateOf(ArchivedBooksUiState(listOf(book), isLoading = false))
         var restored: String? = null
         compose.setContent {
-            EBookReaderTheme(motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, motionPreference = MotionPreference.REDUCED) {
                 ArchivedBooksContent(state, {}, { restored = it; state = state.copy(books = emptyList()) }, {})
             }
         }
@@ -44,7 +44,7 @@ class ArchivedBooksScreenTest {
     @Test fun loadFailureOffersRetryAndRestoringDisablesTheButton() {
         var state by mutableStateOf(ArchivedBooksUiState(isLoading = false, errorRes = R.string.archive_load_failed))
         compose.setContent {
-            EBookReaderTheme(motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, motionPreference = MotionPreference.REDUCED) {
                 ArchivedBooksContent(state, {}, {}, {
                     state = ArchivedBooksUiState(listOf(book), false, restoringIds = setOf(book.id))
                 })
@@ -57,7 +57,7 @@ class ArchivedBooksScreenTest {
     @Test fun privacyArchiveEntryWorksWithoutAPasscode() {
         var opened = false
         compose.setContent {
-            EBookReaderTheme(motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, motionPreference = MotionPreference.REDUCED) {
                 PrivacySettingsContent(false, false, false,
                     onOpenHiddenLibrary = { error("Hidden-library gate must not open") },
                     onOpenArchivedBooks = { opened = true }, onChangePasscode = {}, onBiometricChange = {})

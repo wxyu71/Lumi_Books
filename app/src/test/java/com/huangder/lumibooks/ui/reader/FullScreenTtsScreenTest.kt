@@ -65,7 +65,7 @@ class FullScreenTtsScreenTest {
     private fun control(id: Int) = compose.onNodeWithContentDescription(RuntimeEnvironment.getApplication().getString(id))
     private fun show(animated: Boolean = false, entered: Boolean = true, ended: State<Boolean>? = null) {
         compose.setContent {
-            EBookReaderTheme(darkTheme = darkTheme.value) {
+            EBookReaderTheme(cardOutlinesEnabled = false, darkTheme = darkTheme.value) {
                 CompositionLocalProvider(LocalMotionEnabled provides animated, LocalPredictiveBackEnabled provides false) {
                     view = LocalView.current
                     dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher

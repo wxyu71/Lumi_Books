@@ -27,7 +27,7 @@ class AutoReadingSpeedSliderTest {
 
     private fun mount(initial: Float = 1f) {
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", darkTheme = false, eInkMode = true) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = false, eInkMode = true) {
                 Box(Modifier.width(220.dp)) {
                     AutoReadingSpeedSlider(initial, Color.Black, enabled = true) { commits.add(it) }
                 }

@@ -69,7 +69,7 @@ class ReaderAnnotationPanelTest {
         val entry = mark(6, quote, emptyList(), type = "note").copy(note = remark)
         var jumps = 0
         compose.setContent {
-            EBookReaderTheme(appTheme = if (glass.value) "liquid_glass" else "lumi", darkTheme = false) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = if (glass.value) "liquid_glass" else "lumi", darkTheme = false) {
                 CompositionLocalProvider(
                     LocalAppTheme provides if (glass.value) "liquid_glass" else "lumi",
                     LocalLiquidGlassCapability provides LiquidGlassCapability(true, false),
@@ -113,7 +113,7 @@ class ReaderAnnotationPanelTest {
         var edited: Note? = null
         var jumped = false
         compose.setContent {
-            EBookReaderTheme(appTheme = if (glass.value) "liquid_glass" else "lumi", darkTheme = false) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = if (glass.value) "liquid_glass" else "lumi", darkTheme = false) {
                 CompositionLocalProvider(
                     LocalAppTheme provides if (glass.value) "liquid_glass" else "lumi",
                     LocalLiquidGlassCapability provides LiquidGlassCapability(true, false),
@@ -164,7 +164,7 @@ class ReaderAnnotationPanelTest {
     @Config(qualifiers = "en-w640dp-h320dp-land-mdpi")
     fun landscapeLargeFontKeepsFiltersAndTagsReachable() {
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", darkTheme = true) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = true) {
                 CompositionLocalProvider(LocalDensity provides Density(1f, 1.5f), LocalMotionEnabled provides false) {
                     view = LocalView.current
                     NotesListSheet(true, notes = entries, onNoteClick = {}, onShareNote = {}, onEditTags = {}, onDeleteNote = {}, onDismiss = {})

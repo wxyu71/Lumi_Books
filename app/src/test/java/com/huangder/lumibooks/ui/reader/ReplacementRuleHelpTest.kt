@@ -54,7 +54,7 @@ class ReplacementRuleHelpTest {
         compose.setContent {
             val current = scene.value
             key(current) {
-                EBookReaderTheme(appTheme = current.theme, darkTheme = current.dark, eInkMode = current.ink,
+                EBookReaderTheme(cardOutlinesEnabled = false, appTheme = current.theme, darkTheme = current.dark, eInkMode = current.ink,
                     motionPreference = MotionPreference.REDUCED) {
                     view = LocalView.current
                     ReplacementRuleHelpPage {}

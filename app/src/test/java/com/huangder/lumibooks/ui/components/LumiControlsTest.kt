@@ -28,7 +28,7 @@ class LumiControlsTest {
     @Test fun navigationRowShowsTrailingValueAndClicks() {
         var clicks = 0
         compose.setContent {
-            EBookReaderTheme(motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, motionPreference = MotionPreference.REDUCED) {
                 LumiNavigationRow("Language", onClick = { clicks++ }, value = "English")
             }
         }
@@ -40,7 +40,7 @@ class LumiControlsTest {
     @Test fun switchRowTogglesFromAnywhereOnTheRow() {
         var checked by mutableStateOf(false)
         compose.setContent {
-            EBookReaderTheme(motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, motionPreference = MotionPreference.REDUCED) {
                 LumiSwitchRow("Sync", checked, { checked = it })
             }
         }
@@ -51,7 +51,7 @@ class LumiControlsTest {
     @Test fun checkboxAndRadioExposeTheirRoles() {
         var checked by mutableStateOf(false)
         compose.setContent {
-            EBookReaderTheme(motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, motionPreference = MotionPreference.REDUCED) {
                 Column {
                     LumiCheckbox(checked, { checked = it })
                     LumiRadio(selected = true, onClick = {})
@@ -66,7 +66,7 @@ class LumiControlsTest {
     @Test fun segmentedControlUsesTabSemantics() {
         var selected by mutableStateOf(0)
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
                 LumiSegmentedControl(listOf("A", "B", "C"), selected, { selected = it })
             }
         }
@@ -78,7 +78,7 @@ class LumiControlsTest {
         var editing by mutableStateOf(false)
         var moved = 0
         compose.setContent {
-            EBookReaderTheme(motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, motionPreference = MotionPreference.REDUCED) {
                 Column {
                     SelectionHeader("3 books", editing, selectedCount = 1, allSelected = false,
                         onEditToggle = { editing = !editing }, onSelectAll = {})
@@ -97,7 +97,7 @@ class LumiControlsTest {
     @Test fun textFieldShowsLabelAndAcceptsInput() {
         var value by mutableStateOf("")
         compose.setContent {
-            EBookReaderTheme(motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, motionPreference = MotionPreference.REDUCED) {
                 LumiTextField(value, { value = it }, label = { androidx.compose.material3.Text("Server") }, singleLine = true)
             }
         }

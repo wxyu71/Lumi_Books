@@ -80,7 +80,7 @@ class ReadingInsightsScreenTest {
         lateinit var view: View
         compose.setContent {
             view = LocalView.current
-            EBookReaderTheme(appTheme="liquid_glass", motionPreference=MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme="liquid_glass", motionPreference=MotionPreference.REDUCED) {
                 CompositionLocalProvider(
                     LocalAppTheme provides "liquid_glass",
                     LocalLiquidGlassCapability provides LiquidGlassCapability(true, false),
@@ -116,7 +116,7 @@ class ReadingInsightsScreenTest {
         lateinit var view:View
         compose.setContent {
             view=LocalView.current
-            EBookReaderTheme(appTheme=theme,darkTheme=dark,eInkMode=eInk,appFontSize=if(large) AppFontSize.EXTRA_LARGE else AppFontSize.STANDARD,motionPreference=MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme=theme,darkTheme=dark,eInkMode=eInk,appFontSize=if(large) AppFontSize.EXTRA_LARGE else AppFontSize.STANDARD,motionPreference=MotionPreference.REDUCED) {
                 StatisticsScreen(viewModel = model, readingReviewEntry = { _, _ -> }, readingJournalCard = null, vocabularyCard = null)
             }
         }
@@ -156,7 +156,7 @@ class ReadingInsightsScreenTest {
         lateinit var view: View
         compose.setContent {
             view = LocalView.current
-            EBookReaderTheme(appTheme="lumi", motionPreference=MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme="lumi", motionPreference=MotionPreference.REDUCED) {
                 StatisticsScreen(viewModel = model, readingReviewEntry = { _, _ -> }, readingJournalCard = null, vocabularyCard = null)
             }
         }

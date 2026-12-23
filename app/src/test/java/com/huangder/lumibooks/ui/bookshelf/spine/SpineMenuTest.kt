@@ -59,7 +59,7 @@ class SpineMenuTest {
         compose.mainClock.autoAdvance = false
         compose.setContent {
             infoLabel = androidx.compose.ui.res.stringResource(R.string.coverflow_info)
-            EBookReaderTheme(appTheme = "lumi", darkTheme = false) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = false) {
                 SpineBookshelf(
                     params = SpineShelfParams(
                         books = listOf(book),
@@ -124,7 +124,7 @@ class SpineMenuTest {
         val sceneKey = "spine-folder-drag-test"
         compose.mainClock.autoAdvance = false
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", darkTheme = false) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = false) {
                 SpineBookshelf(
                     params = SpineShelfParams(
                         books = listOf(book),

@@ -51,7 +51,7 @@ class ReaderMenuLayoutTest {
 
     private fun mount() {
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", darkTheme = false) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = false) {
                 val context = LocalContext.current
                 listOf(R.string.reader_notes, R.string.reader_search, R.string.reader_theme,
                     R.string.tts_listen, R.string.reader_bookmark, R.string.more_options,

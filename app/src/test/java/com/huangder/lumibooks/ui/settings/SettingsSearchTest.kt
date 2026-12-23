@@ -87,7 +87,7 @@ class SettingsSearchTest {
         }
         val entries = catalog(navigationContext)
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
                 SettingsSearchLayout(entries) { Box(Modifier.fillMaxSize()) }
             }
         }
@@ -108,7 +108,7 @@ class SettingsSearchTest {
     @Test fun searchPillFollowsTheKeyboardAndLeavesResultsAboveIt() {
         val keyboardHeight = mutableIntStateOf(0)
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", motionPreference = MotionPreference.STANDARD) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", motionPreference = MotionPreference.STANDARD) {
                 SettingsSearchLayout(catalog(), keyboardInsets = WindowInsets(bottom = keyboardHeight.intValue)) {
                     Box(Modifier.fillMaxSize())
                 }

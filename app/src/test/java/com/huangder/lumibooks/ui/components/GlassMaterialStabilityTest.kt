@@ -38,7 +38,7 @@ class GlassMaterialStabilityTest {
         val clickable = mutableStateOf(true)
         compose.setContent {
             view = LocalView.current
-            EBookReaderTheme {
+            EBookReaderTheme(cardOutlinesEnabled = false) {
                 CompositionLocalProvider(LocalAppTheme provides "liquid_glass",
                     LocalLiquidGlassCapability provides LiquidGlassCapability(true, false),
                     LocalLiquidGlassBackdrop provides null, LocalLumiBackgroundBackdrop provides null) {
@@ -63,7 +63,7 @@ class GlassMaterialStabilityTest {
         val overlay = mutableStateOf(false)
         compose.setContent {
             view = LocalView.current
-            EBookReaderTheme {
+            EBookReaderTheme(cardOutlinesEnabled = false) {
                 CompositionLocalProvider(LocalAppTheme provides "liquid_glass",
                     LocalLiquidGlassCapability provides LiquidGlassCapability(true, false),
                     LocalLiquidGlassBackdrop provides null, LocalLumiBackgroundBackdrop provides null) {

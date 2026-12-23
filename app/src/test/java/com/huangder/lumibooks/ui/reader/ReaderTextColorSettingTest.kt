@@ -51,7 +51,7 @@ class ReaderTextColorSettingTest {
         darkTheme: Boolean = false
     ) {
         compose.setContent {
-            EBookReaderTheme(appTheme = appTheme, darkTheme = darkTheme) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = appTheme, darkTheme = darkTheme) {
                 CompositionLocalProvider(LocalMotionEnabled provides false) {
                     view = LocalView.current
                     Column(Modifier.fillMaxWidth().background(AppColors.CardBg)) {

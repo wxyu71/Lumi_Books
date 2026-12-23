@@ -22,7 +22,7 @@ class BottomBarLabelsTest {
         var title = ""
         compose.setContent {
             title = stringResource(tabs[1].titleRes)
-            EBookReaderTheme(darkTheme = false, showBottomBarLabels = visible.value) {
+            EBookReaderTheme(cardOutlinesEnabled = false, darkTheme = false, showBottomBarLabels = visible.value) {
                 FloatingTabBar(selectedIndex = 1, onTabSelected = {})
             }
         }

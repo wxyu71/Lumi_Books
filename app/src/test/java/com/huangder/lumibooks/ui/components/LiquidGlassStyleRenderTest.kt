@@ -62,9 +62,9 @@ class LiquidGlassStyleRenderTest {
         val hasBackdrop = mutableStateOf(false)
         compose.setContent {
             view = LocalView.current
-            EBookReaderTheme(appTheme = "liquid_glass", liquidGlassStyle = style.value, darkTheme = dark.value) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "liquid_glass", liquidGlassStyle = style.value, darkTheme = dark.value) {
                 // Reader routes wrap the app theme again without an explicit style.
-                EBookReaderTheme(appTheme = "liquid_glass", darkTheme = dark.value) {
+                EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "liquid_glass", darkTheme = dark.value) {
                     assertEquals(style.value, LocalLiquidGlassStyle.current)
                     assertEquals(style.value == LiquidGlassStyle.DEFAULT, LocalLiquidGlassControlEdgeEnabled.current)
                     val backdrop = rememberLayerBackdrop()
@@ -123,7 +123,7 @@ class LiquidGlassStyleRenderTest {
         compose.mainClock.autoAdvance = false
         compose.setContent {
             view = LocalView.current
-            EBookReaderTheme(appTheme = "liquid_glass", liquidGlassStyle = LiquidGlassStyle.ORIGINAL) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "liquid_glass", liquidGlassStyle = LiquidGlassStyle.ORIGINAL) {
                 CompositionLocalProvider(
                     LocalAppTheme provides "liquid_glass",
                     LocalLiquidGlassCapability provides LiquidGlassCapability(true, false),

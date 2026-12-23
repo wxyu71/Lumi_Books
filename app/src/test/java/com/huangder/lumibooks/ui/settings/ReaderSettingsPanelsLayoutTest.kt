@@ -51,7 +51,7 @@ class ReaderSettingsPanelsLayoutTest {
         content: @androidx.compose.runtime.Composable () -> Unit
     ) {
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", motionPreference = motionPreference) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", motionPreference = motionPreference) {
                 view = LocalView.current
                 Box(Modifier.width(360.dp).height(800.dp).background(Color(0xFFFBFBFC))) { content() }
             }

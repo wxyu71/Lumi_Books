@@ -20,7 +20,7 @@ class NotePhotoToolsTest {
 
     @Test fun glassSheetHugsInputAndAnimatesStyles() {
         compose.setContent {
-            EBookReaderTheme(appTheme = "liquid_glass") {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "liquid_glass") {
                 androidx.compose.runtime.CompositionLocalProvider(
                     com.huangder.lumibooks.ui.theme.LocalAppTheme provides "liquid_glass",
                     com.huangder.lumibooks.ui.theme.LocalMotionEnabled provides true
@@ -51,7 +51,7 @@ class NotePhotoToolsTest {
         val draft = NoteDraft(RuntimeEnvironment.getApplication(), null)
         var tags = false
         compose.setContent {
-            EBookReaderTheme(darkTheme = true) {
+            EBookReaderTheme(cardOutlinesEnabled = false, darkTheme = true) {
                 Column { NoteTools(draft) { tags = true } }
             }
         }

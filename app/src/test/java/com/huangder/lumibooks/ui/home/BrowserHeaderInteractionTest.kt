@@ -39,7 +39,7 @@ class BrowserHeaderInteractionTest {
         val query = mutableStateOf<String?>(null)
         var submissions = 0
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", motionPreference = MotionPreference.STANDARD) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", motionPreference = MotionPreference.STANDARD) {
                 CompositionLocalProvider(LocalDensity provides Density(1f, 1.5f)) {
                     Box(Modifier.width(360.dp)) {
                         if (remote) RemoteBrowserHeader(

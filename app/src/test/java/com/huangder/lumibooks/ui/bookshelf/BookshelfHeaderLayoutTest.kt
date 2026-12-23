@@ -33,7 +33,7 @@ class BookshelfHeaderLayoutTest {
     private val state = CollapsingPageState()
 
     private fun shelf(theme: String = "lumi") = compose.setContent {
-        EBookReaderTheme(appTheme = theme, motionPreference = MotionPreference.REDUCED) {
+        EBookReaderTheme(cardOutlinesEnabled = false, appTheme = theme, motionPreference = MotionPreference.REDUCED) {
             var editing by remember { mutableStateOf(false) }
             Column {
                 BookshelfCapsuleHeader(

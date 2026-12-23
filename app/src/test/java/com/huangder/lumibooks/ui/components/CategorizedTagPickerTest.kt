@@ -37,7 +37,7 @@ class CategorizedTagPickerTest {
         var saved: List<String>? = null
         var dismissed = false
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", darkTheme = false) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = false) {
                 CompositionLocalProvider(LocalMotionEnabled provides false) {
                     AnnotationTagSheet(emptyList(), emptyList(), { saved = it }, { dismissed = true }, categoryCatalog = catalog)
                 }
@@ -60,7 +60,7 @@ class CategorizedTagPickerTest {
         var saves = 0
         var dismissed = false
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", darkTheme = false) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = false) {
                 CompositionLocalProvider(LocalMotionEnabled provides false) {
                     AnnotationTagSheet(emptyList(), emptyList(), { saves++ }, { dismissed = true }, categoryCatalog = catalog)
                 }
@@ -75,7 +75,7 @@ class CategorizedTagPickerTest {
     @Test fun removedCategoryReturnsItsLabelsToRoot() {
         val data = mutableStateOf(catalog)
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", darkTheme = false) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = false) {
                 CompositionLocalProvider(LocalMotionEnabled provides false) {
                     AnnotationTagSheet(listOf("Beta"), emptyList(), {}, {}, categoryCatalog = data.value)
                 }
@@ -94,7 +94,7 @@ class CategorizedTagPickerTest {
         ))
         var saved: List<String>? = null
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", darkTheme = false) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = false) {
                 CompositionLocalProvider(LocalMotionEnabled provides false) {
                     AnnotationTagSheet(listOf("book-id"), emptyList(), { saved = it }, {},
                         catalogType = TagTypes.BOOK, categoryCatalog = loose)
@@ -109,7 +109,7 @@ class CategorizedTagPickerTest {
 
     @Test fun emptyCatalogCanCreateWithoutEnteringAnArtificialFolder() {
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", darkTheme = false) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = false) {
                 CompositionLocalProvider(LocalMotionEnabled provides false) {
                     AnnotationTagSheet(emptyList(), emptyList(), {}, {},
                         categoryCatalog = TagPickerCatalog(emptyList(), emptyList()))
@@ -131,7 +131,7 @@ class CategorizedTagPickerTest {
                 ManagedTag("inside", "正在阅读的长名称标签", "folder", 0))
         )
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", darkTheme = true) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = true) {
                 CompositionLocalProvider(LocalMotionEnabled provides false,
                     LocalDensity provides Density(1f, 1.5f)) {
                     AnnotationTagSheet(emptyList(), emptyList(), { saved = it }, {},
@@ -152,7 +152,7 @@ class CategorizedTagPickerTest {
     fun landscapeShowsEmptyRealFolderWithoutInventingUncategorized() {
         val data = TagPickerCatalog(catalog.groups, emptyList())
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", darkTheme = false) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = false) {
                 CompositionLocalProvider(LocalMotionEnabled provides false) {
                     AnnotationTagSheet(emptyList(), emptyList(), {}, {}, categoryCatalog = data)
                 }
@@ -170,7 +170,7 @@ class CategorizedTagPickerTest {
         var attempts = 0
         var dismissed = false
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", darkTheme = false) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = false) {
                 CompositionLocalProvider(LocalMotionEnabled provides false) {
                     AnnotationTagSheet(listOf("Alpha"), emptyList(), {
                         attempts++

@@ -31,7 +31,7 @@ class ArchivedBookMenuTest {
         lateinit var state: BookContextMenuState
         var archived: Book? = null
         compose.setContent {
-            EBookReaderTheme(motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, motionPreference = MotionPreference.REDUCED) {
                 state = rememberBookContextMenuState()
                 BookContextMenuOverlay(state, onArchive = { archived = it })
             }
@@ -50,7 +50,7 @@ class ArchivedBookMenuTest {
     @Test fun hiddenLibraryNeverOffersArchive() {
         lateinit var state: BookContextMenuState
         compose.setContent {
-            EBookReaderTheme(motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, motionPreference = MotionPreference.REDUCED) {
                 state = rememberBookContextMenuState()
                 BookContextMenuOverlay(state, onArchive = {}, hiddenLibrary = true)
             }
@@ -65,7 +65,7 @@ class ArchivedBookMenuTest {
     @Test fun expandedListRowOffersArchive() {
         var archived = false
         compose.setContent {
-            EBookReaderTheme(motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, motionPreference = MotionPreference.REDUCED) {
                 BookshelfSearchResultItem(book, emptyList(), expanded = true, isDeleting = false,
                     onExpandedChange = {}, onClick = {}, onDelete = {}, onFavorite = {},
                     onCustomCover = {}, onRemoveCustomCover = {}, onTags = {}, onBookmarksNotes = {},
@@ -81,7 +81,7 @@ class ArchivedBookMenuTest {
     @Test fun coverFlowMoreMenuArchivesTheSelectedBook() {
         var archived: Book? = null
         compose.setContent {
-            EBookReaderTheme(motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, motionPreference = MotionPreference.REDUCED) {
                 LiquidGlassMenuHost {
                     CoverFlowActionBar(book, CoverFlowBookActions(
                         open = { _, _ -> }, details = {}, favorite = {}, customCover = {},

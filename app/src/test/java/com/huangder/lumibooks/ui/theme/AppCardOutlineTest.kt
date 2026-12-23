@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -33,6 +34,23 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class AppCardOutlineTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun injectedOutlinePreferenceRemainsLiveWithoutOpeningDataStore() {
+        val outlines = mutableStateOf(false)
+        var observed = true
+        compose.setContent {
+            EBookReaderTheme(cardOutlinesEnabled = outlines.value) {
+                val current = LocalCardOutlinesEnabled.current
+                SideEffect { observed = current }
+                Box(Modifier.size(60.dp))
+            }
+        }
+        compose.runOnIdle {
+            assertEquals(false, observed)
+            outlines.value = true
+        }
+        compose.runOnIdle { assertEquals(true, observed) }
+    }
 
     @Test fun contentCardsDrawAnOutlineWithEitherThemeAndControlSurfacesKeepTheirEdge() {
         val outlines = mutableStateOf(false)

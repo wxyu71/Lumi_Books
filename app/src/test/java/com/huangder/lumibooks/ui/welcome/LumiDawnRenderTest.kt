@@ -56,10 +56,10 @@ class LumiDawnRenderTest {
         compose.setContent {
             view = LocalView.current
             if (accent == null) {
-                EBookReaderTheme(appTheme = theme, darkTheme = dark, eInkMode = ink,
+                EBookReaderTheme(cardOutlinesEnabled = false, appTheme = theme, darkTheme = dark, eInkMode = ink,
                     motionPreference = MotionPreference.REDUCED) { content() }
             } else {
-                EBookReaderTheme(appTheme = theme, darkTheme = dark, eInkMode = ink, appAccentColor = accent,
+                EBookReaderTheme(cardOutlinesEnabled = false, appTheme = theme, darkTheme = dark, eInkMode = ink, appAccentColor = accent,
                     motionPreference = MotionPreference.REDUCED) { content() }
             }
         }

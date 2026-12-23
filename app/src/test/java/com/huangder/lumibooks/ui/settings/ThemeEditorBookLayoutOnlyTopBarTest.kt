@@ -26,7 +26,7 @@ class ThemeEditorBookLayoutOnlyTopBarTest {
 
     @Test fun publisherSuiteHidesReaderLayoutOption() {
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
                 Box(Modifier.size(360.dp, 180.dp)) {
                     ThemeEditorTopBar(
                         layout = ReaderLayoutTarget.BOOK_LAYOUT,

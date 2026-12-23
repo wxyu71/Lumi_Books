@@ -1,5 +1,6 @@
 package com.huangder.lumibooks.ui.reader
 
+import android.app.Application
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,6 +16,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -23,6 +25,7 @@ class EpubRenderFailureOverlayTest {
     @get:Rule val compose = createComposeRule()
 
     @Test fun scrollingProgressDoesNotCoverTheBookAndCanBeCancelled() {
+        assertEquals(Application::class.java, RuntimeEnvironment.getApplication().javaClass)
         var cancelled = 0
         compose.setContent {
             Box(Modifier.fillMaxSize()) {

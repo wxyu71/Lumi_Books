@@ -37,7 +37,7 @@ class BookReviewContentTest {
         val original = (1..60).joinToString("\n") { "书评第${it}段：这是用于验证长文字编辑和滚动的内容。" }
         val review = mutableStateOf(original)
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", darkTheme = false) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = false) {
                 Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                     ReviewEditor(review.value, { review.value = it }, editorHeight = 240.dp)
                 }
@@ -55,7 +55,7 @@ class BookReviewContentTest {
         val original = (1..60).joinToString("\n") { "Review paragraph $it with enough text to scroll." }
         val review = mutableStateOf(original)
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", darkTheme = false) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = false) {
                 CollapsingPageScaffold(
                     title = "Book review",
                     onBack = {},
@@ -82,7 +82,7 @@ class BookReviewContentTest {
     @Test fun longReviewCardCanExpandAndCollapseWithoutLosingParagraphs() {
         val review = (1..50).joinToString("\n") { "第${it}段书评，保留全文和段落。" }
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", darkTheme = false) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = false) {
                 CompositionLocalProvider(LocalMotionEnabled provides true) {
                     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                         ReviewEntryCard(review, 4f, {})

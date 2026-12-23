@@ -49,7 +49,7 @@ class SettingsPreferenceScreensTest {
         lateinit var view: View
         compose.setContent {
             view = LocalView.current
-            EBookReaderTheme(appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
                 ListeningPageSettingsScreen(settings,
                     onStyle = { settings = settings.copy(defaultDisplayStyle = it) },
                     onGesture = { settings = settings.copy(seekGesture = it) }, onBack = {})
@@ -80,7 +80,7 @@ class SettingsPreferenceScreensTest {
             val resume by manager.ttsReaderResumeChoice.collectAsState(TtsReaderResumeChoice.KEEP_READING)
             val exit by manager.ttsContinueOnReaderExit.collectAsState(true)
             val scope = rememberCoroutineScope()
-            EBookReaderTheme(appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", motionPreference = MotionPreference.REDUCED) {
                 if (showPreferences) {
                     DetailPage(label(R.string.settings_listening_preferences), {}) {
                         ListeningPreferencesContent(
@@ -140,7 +140,7 @@ class SettingsPreferenceScreensTest {
         lateinit var view: View
         compose.setContent {
             view = LocalView.current
-            EBookReaderTheme(appTheme = "lumi", darkTheme = dark, eInkMode = eInk, motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = state.cardOutlinesEnabled, appTheme = "lumi", darkTheme = dark, eInkMode = eInk, motionPreference = MotionPreference.REDUCED) {
                 CompositionLocalProvider(
                     LocalLiquidGlassCapability provides LiquidGlassCapability(supported = supported, hdrSupported = hdr),
                     LocalDensity provides Density(1f, 1.5f)

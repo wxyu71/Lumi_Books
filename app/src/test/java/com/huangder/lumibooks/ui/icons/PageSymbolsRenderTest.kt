@@ -55,7 +55,7 @@ class PageSymbolsRenderTest {
         lateinit var view: View
         compose.setContent {
             view = LocalView.current
-            EBookReaderTheme(darkTheme = false) {
+            EBookReaderTheme(cardOutlinesEnabled = false, darkTheme = false) {
                 Column(Modifier.background(Color.White).padding(14.dp), Arrangement.spacedBy(16.dp)) {
                     for (style in styles) CompositionLocalProvider(LocalAppUiIconStyle provides style) {
                         Column {

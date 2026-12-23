@@ -35,7 +35,7 @@ class AnnotationFilterSizingTest {
         val tags = (1..500).map { "Tag %03d".format(it) }
         val selected = mutableStateOf<String?>(null)
         compose.setContent {
-            EBookReaderTheme(appTheme = "lumi", darkTheme = false) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = "lumi", darkTheme = false) {
                 CompositionLocalProvider(LocalMotionEnabled provides false) {
                     LiquidGlassMenuHost(Modifier.fillMaxSize()) {
                         AnnotationListFilters(tags, selected.value, { selected.value = it },
@@ -60,7 +60,7 @@ class AnnotationFilterSizingTest {
         lateinit var view: View
         compose.setContent {
             view = LocalView.current
-            EBookReaderTheme(appTheme = if (glass.value) "liquid_glass" else "lumi", darkTheme = false) {
+            EBookReaderTheme(cardOutlinesEnabled = false, appTheme = if (glass.value) "liquid_glass" else "lumi", darkTheme = false) {
                 CompositionLocalProvider(LocalAppTheme provides if (glass.value) "liquid_glass" else "lumi") {
                     LiquidGlassMenuHost(Modifier.fillMaxSize()) {
                         host = LocalLiquidGlassMenuHost.current!!

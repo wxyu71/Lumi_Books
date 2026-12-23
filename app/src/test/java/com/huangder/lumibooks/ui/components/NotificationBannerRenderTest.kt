@@ -58,7 +58,7 @@ class NotificationBannerRenderTest {
         compose.mainClock.autoAdvance = false
         compose.setContent {
             view = LocalView.current
-            EBookReaderTheme(darkTheme = dark, dynamicColor = m3, appTheme = if (theme == "liquid_glass") "lumi" else theme,
+            EBookReaderTheme(cardOutlinesEnabled = false, darkTheme = dark, dynamicColor = m3, appTheme = if (theme == "liquid_glass") "lumi" else theme,
                 eInkMode = eink, motionPreference = MotionPreference.REDUCED) {
                 CompositionLocalProvider(
                     LocalAppTheme provides theme,

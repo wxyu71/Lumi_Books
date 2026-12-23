@@ -47,7 +47,7 @@ class ReaderThemeColorPanelsTest {
         var view: View? = null
         compose.setContent {
             view = LocalView.current
-            EBookReaderTheme(motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, motionPreference = MotionPreference.REDUCED) {
                 Box(Modifier.width(320.dp).height(360.dp).background(Color.White)) {
                     BackgroundPanel(settings.value, custom, false, false, false,
                         onThemeModeChange = {}, onPreviewUpdate = {}, onUpdate = {},
@@ -74,7 +74,7 @@ class ReaderThemeColorPanelsTest {
     @Test fun publisherLayoutKeepsTextPaletteLocked() {
         var selectedDark = false
         compose.setContent {
-            EBookReaderTheme(motionPreference = MotionPreference.REDUCED) {
+            EBookReaderTheme(cardOutlinesEnabled = false, motionPreference = MotionPreference.REDUCED) {
                 TextPanel(ReaderThemeSettings(), emptyList(), emptyList(), true, false,
                     onThemeModeChange = { selectedDark = it }, lockTextColor = true,
                     onPreviewUpdate = {}, onUpdate = {})

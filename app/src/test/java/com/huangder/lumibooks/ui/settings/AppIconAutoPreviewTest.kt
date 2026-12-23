@@ -30,7 +30,7 @@ class AppIconAutoPreviewTest {
     private fun showAutoPreview() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         compose.setContent {
-            EBookReaderTheme {
+            EBookReaderTheme(cardOutlinesEnabled = false) {
                 AppIconStyleOptions(selectedStyle = "lumi2_auto", onSelect = {})
             }
         }

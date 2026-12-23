@@ -124,6 +124,7 @@ class ReaderSearchSheetTest {
         val results = mutableStateOf<List<ReaderViewModel.SearchResult>>(emptyList())
         compose.setContent {
             EBookReaderTheme(
+                cardOutlinesEnabled = false,
                 appTheme = "lumi", darkTheme = true,
                 motionPreference = MotionPreference.REDUCED
             ) {
