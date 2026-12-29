@@ -63,7 +63,7 @@ jobs:
           docker run --rm -v "$PWD:/repo:ro" -w /repo \
             rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 \
               -shellcheck='shellcheck -S warning' -color
-          shellcheck --severity=warning tools/ci_run_device_smoke.sh tools/ci_sync_upstream.sh tools/ci_run_extended_device.sh tools/ci_classify_changes.sh
+          shellcheck --severity=warning tools/ci_run_device_smoke.sh tools/ci_sync_upstream.sh tools/ci_run_extended_device.sh tools/ci_classify_changes.sh tools/ci_verify_signing_identity.sh
 
       - name: Inventory hard-coded UI emoji candidates
         shell: bash
@@ -494,6 +494,14 @@ jobs:
                     "", "## Changes", "", changes, ""]
           pathlib.Path("release-input/beta-notes.md").write_text("\n".join(notes))
           PY
+
+      - name: Verify stable signing identity contract with disposable CI keys
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^lumi.communityVersionName=//p' gradle.properties)"
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}/build-tools/37.0.0"
+          bash tools/ci_verify_signing_identity.sh "$sdk" "release-input/Lumi-Community-v$version-armeabi-v7a-unsigned.apk"
 
       - name: Upload release build diagnostics
         if: always()
